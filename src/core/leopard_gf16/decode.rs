@@ -293,8 +293,6 @@ struct DecodePlanCache {
     retained_bytes: usize,
     max_bytes: usize,
     pending: Vec<PendingPlan>,
-    #[cfg(test)]
-    hash_builder: hashlink::DefaultHashBuilder,
 }
 
 #[cfg(feature = "std")]
@@ -305,25 +303,13 @@ struct SharedDecodePlanCache {
 
 #[cfg(feature = "std")]
 impl DecodePlanCache {
-    #[cfg(test)]
-    fn new(max_bytes: usize) -> Self {
-        Self::with_hasher(max_bytes, hashlink::DefaultHashBuilder::default())
-    }
-
     fn with_hasher(max_bytes: usize, hash_builder: hashlink::DefaultHashBuilder) -> Self {
         Self {
-            entries: hashlink::LruCache::with_hasher(16, hash_builder.clone()),
+            entries: hashlink::LruCache::with_hasher(16, hash_builder),
             retained_bytes: 0,
             max_bytes,
             pending: Vec::new(),
-            #[cfg(test)]
-            hash_builder,
         }
-    }
-
-    #[cfg(test)]
-    fn get(&mut self, key: &DecodePlanKey) -> Option<alloc::sync::Arc<LeopardGf16DecodePlan>> {
-        self.entries.get(key).map(|(plan, _)| plan.clone())
     }
 
     fn get_hashed(
@@ -389,18 +375,6 @@ impl DecodePlanCache {
             .retain(|entry| entry.value.as_ptr() != alloc::sync::Arc::as_ptr(value));
     }
 
-    #[cfg(test)]
-    fn insert(
-        &mut self,
-        key: DecodePlanKey,
-        plan: alloc::sync::Arc<LeopardGf16DecodePlan>,
-    ) -> alloc::sync::Arc<LeopardGf16DecodePlan> {
-        use core::hash::BuildHasher;
-
-        let hash = self.hash_builder.hash_one(&key);
-        self.insert_hashed(hash, key, plan)
-    }
-
     fn insert_hashed(
         &mut self,
         hash: u64,
@@ -442,6 +416,66 @@ impl DecodePlanCache {
         }
         self.retained_bytes += bytes;
         plan
+    }
+}
+
+#[cfg(feature = "std")]
+impl SharedDecodePlanCache {
+    fn new(max_bytes: usize) -> Self {
+        // The builder is randomly seeded per instance. Cloning it into the LRU
+        // keeps every precomputed hash consistent with the LRU's own.
+        let hash_builder = hashlink::DefaultHashBuilder::default();
+        Self {
+            cache: parking_lot::Mutex::new(DecodePlanCache::with_hasher(
+                max_bytes,
+                hash_builder.clone(),
+            )),
+            hash_builder,
+        }
+    }
+
+    #[inline]
+    fn get_hashed(
+        &self,
+        hash: u64,
+        data: usize,
+        parity: usize,
+        present: &[bool],
+    ) -> Option<alloc::sync::Arc<LeopardGf16DecodePlan>> {
+        self.cache.lock().get_hashed(hash, data, parity, present)
+    }
+
+    /// Share a cold build with callers of the same internal, non-recursive builder.
+    fn get_or_build(
+        &self,
+        hash: u64,
+        key: DecodePlanKey,
+        build: impl FnOnce() -> LeopardGf16DecodePlan,
+    ) -> alloc::sync::Arc<LeopardGf16DecodePlan> {
+        use alloc::sync::Arc;
+
+        let pending = {
+            let mut cache = self.cache.lock();
+            if let Some(plan) = cache.get_hashed(hash, key.0, key.1, &key.2) {
+                return plan;
+            }
+            cache.pending_for(&key)
+        };
+        let build_and_insert = || {
+            // The internal plan builder is non-recursive. Neither computation nor
+            // waiting holds the shared cache mutex, so other keys remain available.
+            let plan = Arc::new(build());
+            self.cache.lock().insert_hashed(hash, key, plan)
+        };
+        if let Some(pending) = pending {
+            // Only callers in this wave own the cell and its result. Oversized
+            // results are shared with waiters and released when those calls finish.
+            let plan = pending.get_or_init(build_and_insert).clone();
+            self.cache.lock().finish_pending(&pending);
+            plan
+        } else {
+            build_and_insert()
+        }
     }
 }
 
@@ -581,52 +615,6 @@ fn build_decode_plan(
     }
 }
 
-/// Share a cold build with callers of the same internal, non-recursive builder.
-#[cfg(feature = "std")]
-fn with_cached_decode_plan_hashed(
-    cache: &parking_lot::Mutex<DecodePlanCache>,
-    key: DecodePlanKey,
-    hash: u64,
-    build: impl FnOnce() -> LeopardGf16DecodePlan,
-) -> alloc::sync::Arc<LeopardGf16DecodePlan> {
-    use alloc::sync::Arc;
-
-    let pending = {
-        let mut cache = cache.lock();
-        if let Some(plan) = cache.get_hashed(hash, key.0, key.1, &key.2) {
-            return plan;
-        }
-        cache.pending_for(&key)
-    };
-    let build_and_insert = || {
-        // The internal plan builder is non-recursive. Neither computation nor
-        // waiting holds the shared cache mutex, so other keys remain available.
-        let plan = Arc::new(build());
-        cache.lock().insert_hashed(hash, key, plan)
-    };
-    if let Some(pending) = pending {
-        // Only callers in this wave own the cell and its result. Oversized
-        // results are shared with waiters and released when those calls finish.
-        let plan = pending.get_or_init(build_and_insert).clone();
-        cache.lock().finish_pending(&pending);
-        plan
-    } else {
-        build_and_insert()
-    }
-}
-
-#[cfg(all(test, feature = "std"))]
-fn with_cached_decode_plan(
-    cache: &parking_lot::Mutex<DecodePlanCache>,
-    key: DecodePlanKey,
-    build: impl FnOnce() -> LeopardGf16DecodePlan,
-) -> alloc::sync::Arc<LeopardGf16DecodePlan> {
-    use core::hash::BuildHasher;
-
-    let hash = cache.lock().hash_builder.hash_one(&key);
-    with_cached_decode_plan_hashed(cache, key, hash, build)
-}
-
 /// Memoise plans by `(data_shards, parity_shards, present)` and coalesce misses.
 #[cfg(feature = "std")]
 fn decode_plan_for(
@@ -637,32 +625,19 @@ fn decode_plan_for(
     tables: &LeopardGf16Tables,
 ) -> alloc::sync::Arc<LeopardGf16DecodePlan> {
     use core::hash::BuildHasher;
-    use parking_lot::Mutex;
     use std::sync::OnceLock;
 
     const MAX_CACHED_PLAN_BYTES: usize = 8 * 1024 * 1024;
     static CACHE: OnceLock<SharedDecodePlanCache> = OnceLock::new();
 
-    let shared = CACHE.get_or_init(|| {
-        let hash_builder = hashlink::DefaultHashBuilder::default();
-        let cache = DecodePlanCache::with_hasher(MAX_CACHED_PLAN_BYTES, hash_builder.clone());
-        SharedDecodePlanCache {
-            hash_builder,
-            cache: Mutex::new(cache),
-        }
-    });
+    let shared = CACHE.get_or_init(|| SharedDecodePlanCache::new(MAX_CACHED_PLAN_BYTES));
     // SmallVec hashes its slice, so the borrowed tuple has the same hash as an
     // owned key. Lookup hashing runs outside the mutex and warm hits borrow the
     // caller's presence mask directly.
     let hash = shared
         .hash_builder
         .hash_one((driver.data_shards, driver.parity_shards, present));
-    if let Some(plan) =
-        shared
-            .cache
-            .lock()
-            .get_hashed(hash, driver.data_shards, driver.parity_shards, present)
-    {
+    if let Some(plan) = shared.get_hashed(hash, driver.data_shards, driver.parity_shards, present) {
         return plan;
     }
 
@@ -671,7 +646,7 @@ fn decode_plan_for(
         driver.parity_shards,
         present.iter().copied().collect::<SmallVec<[bool; 256]>>(),
     );
-    with_cached_decode_plan_hashed(&shared.cache, key, hash, || {
+    shared.get_or_build(hash, key, || {
         build_decode_plan(driver, present, missing_parity, missing_data, tables)
     })
 }
@@ -1375,6 +1350,7 @@ mod decode_buffer_tests {
 mod decode_plan_budget_tests {
     use super::*;
     use alloc::sync::Arc;
+    use core::hash::BuildHasher;
 
     fn plan(data: usize, missing: usize) -> (DecodePlanKey, Arc<LeopardGf16DecodePlan>) {
         let driver = build_leopard_gf16_decode_driver(data, 4, 64).unwrap();
@@ -1390,6 +1366,22 @@ mod decode_plan_budget_tests {
         ((data, 4, present), Arc::new(plan))
     }
 
+    fn insert(
+        cache: &SharedDecodePlanCache,
+        key: DecodePlanKey,
+        plan: Arc<LeopardGf16DecodePlan>,
+    ) -> Arc<LeopardGf16DecodePlan> {
+        let hash = cache.hash_builder.hash_one(&key);
+        cache.cache.lock().insert_hashed(hash, key, plan)
+    }
+
+    fn get(
+        cache: &SharedDecodePlanCache,
+        key: &DecodePlanKey,
+    ) -> Option<Arc<LeopardGf16DecodePlan>> {
+        cache.get_hashed(cache.hash_builder.hash_one(key), key.0, key.1, &key.2)
+    }
+
     #[test]
     fn plan_budget_evicts_lru_and_charges_duplicate_inserts_once() {
         let (first_key, first) = plan(10, 0);
@@ -1398,48 +1390,51 @@ mod decode_plan_budget_tests {
         let entry_bytes = first.retained_bytes() + core::mem::size_of::<DecodePlanKey>();
         assert_eq!(first.retained_bytes(), second.retained_bytes());
         assert_eq!(first.retained_bytes(), third.retained_bytes());
-        let mut cache = DecodePlanCache::new(entry_bytes * 2);
-        cache.insert(first_key.clone(), first.clone());
-        cache.insert(second_key.clone(), second);
-        assert!(Arc::ptr_eq(&cache.get(&first_key).unwrap(), &first));
-        cache.insert(third_key.clone(), third);
-        assert!(cache.get(&second_key).is_none());
+        let cache = SharedDecodePlanCache::new(entry_bytes * 2);
+        insert(&cache, first_key.clone(), first.clone());
+        insert(&cache, second_key.clone(), second);
+        assert!(Arc::ptr_eq(&get(&cache, &first_key).unwrap(), &first));
+        insert(&cache, third_key.clone(), third);
+        assert!(get(&cache, &second_key).is_none());
         let (_, duplicate) = plan(10, 0);
         assert!(Arc::ptr_eq(
-            &cache.insert(first_key.clone(), duplicate),
+            &insert(&cache, first_key.clone(), duplicate),
             &first
         ));
-        assert_eq!(cache.retained_bytes, entry_bytes * 2);
-        assert_eq!(cache.entries.len(), 2);
-        assert!(cache.get(&third_key).is_some());
+        {
+            let state = cache.cache.lock();
+            assert_eq!(state.retained_bytes, entry_bytes * 2);
+            assert_eq!(state.entries.len(), 2);
+        }
+        assert!(get(&cache, &third_key).is_some());
     }
 
     #[test]
     fn oversized_plan_preserves_hot_entries_and_spilled_keys_are_charged() {
         let (small_key, small) = plan(10, 0);
         let small_bytes = small.retained_bytes() + core::mem::size_of::<DecodePlanKey>();
-        let mut cache = DecodePlanCache::new(small_bytes);
-        cache.insert(small_key.clone(), small.clone());
+        let cache = SharedDecodePlanCache::new(small_bytes);
+        insert(&cache, small_key.clone(), small.clone());
         let (large_key, large) = plan(300, 0);
         assert!(large_key.2.spilled());
         assert!(large.retained_bytes() > small_bytes);
         assert!(Arc::ptr_eq(
-            &cache.insert(large_key.clone(), large.clone()),
+            &insert(&cache, large_key.clone(), large.clone()),
             &large
         ));
-        assert!(cache.get(&large_key).is_none());
-        assert!(Arc::ptr_eq(&cache.get(&small_key).unwrap(), &small));
-        assert_eq!(cache.retained_bytes, small_bytes);
+        assert!(get(&cache, &large_key).is_none());
+        assert!(Arc::ptr_eq(&get(&cache, &small_key).unwrap(), &small));
+        assert_eq!(cache.cache.lock().retained_bytes, small_bytes);
 
         let exact_key = large_key.clone();
         let large_bytes =
             large.retained_bytes() + core::mem::size_of::<DecodePlanKey>() + exact_key.2.capacity();
-        let mut exact = DecodePlanCache::new(large_bytes);
-        exact.insert(exact_key, large.clone());
-        assert_eq!(exact.retained_bytes, large_bytes);
-        let mut short = DecodePlanCache::new(large_bytes - 1);
-        short.insert(large_key.clone(), large);
-        assert_eq!(short.retained_bytes, 0);
+        let exact = SharedDecodePlanCache::new(large_bytes);
+        insert(&exact, exact_key, large.clone());
+        assert_eq!(exact.cache.lock().retained_bytes, large_bytes);
+        let short = SharedDecodePlanCache::new(large_bytes - 1);
+        insert(&short, large_key.clone(), large);
+        assert_eq!(short.cache.lock().retained_bytes, 0);
     }
 }
 
