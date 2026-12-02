@@ -1,6 +1,7 @@
 use super::*;
 use alloc::sync::Arc;
-use parking_lot::{Condvar, Mutex};
+use core::hash::BuildHasher;
+use parking_lot::Condvar;
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
@@ -11,9 +12,23 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// [`SharedDecodePlanCache::get_hashed`] for callers that own the whole key.
+fn get(cache: &SharedDecodePlanCache, key: &DecodePlanKey) -> Option<Arc<LeopardGf16DecodePlan>> {
+    cache.get_hashed(cache.hash_builder.hash_one(key), key.0, key.1, &key.2)
+}
+
+/// [`SharedDecodePlanCache::get_or_build`] for callers that own the whole key.
+fn cached_plan(
+    cache: &SharedDecodePlanCache,
+    key: DecodePlanKey,
+    build: impl FnOnce() -> LeopardGf16DecodePlan,
+) -> Arc<LeopardGf16DecodePlan> {
+    cache.get_or_build(cache.hash_builder.hash_one(&key), key, build)
+}
+
 #[derive(Default)]
 struct BuildGate {
-    open: Mutex<bool>,
+    open: parking_lot::Mutex<bool>,
     changed: Condvar,
 }
 
@@ -50,12 +65,12 @@ fn build(key: &DecodePlanKey) -> LeopardGf16DecodePlan {
     )
 }
 
-fn await_pending_callers(cache: &Mutex<DecodePlanCache>, callers: usize) -> bool {
+fn await_pending_callers(cache: &SharedDecodePlanCache, callers: usize) -> bool {
     let deadline = Instant::now() + Duration::from_secs(10);
     while Instant::now() < deadline {
-        if let Some(cache) = cache.try_lock()
-            && cache.pending.len() == 1
-            && cache.pending[0].value.strong_count() == callers
+        if let Some(state) = cache.cache.try_lock()
+            && state.pending.len() == 1
+            && state.pending[0].value.strong_count() == callers
         {
             return true;
         }
@@ -65,7 +80,7 @@ fn await_pending_callers(cache: &Mutex<DecodePlanCache>, callers: usize) -> bool
 }
 
 fn cold_wave(
-    cache: &Mutex<DecodePlanCache>,
+    cache: &SharedDecodePlanCache,
     key: &DecodePlanKey,
     panic_first: bool,
 ) -> (usize, usize, Vec<Arc<LeopardGf16DecodePlan>>) {
@@ -79,7 +94,7 @@ fn cold_wave(
                 scope.spawn(|| {
                     start.wait();
                     catch_unwind(AssertUnwindSafe(|| {
-                        with_cached_decode_plan(cache, key.clone(), || {
+                        cached_plan(cache, key.clone(), || {
                             let attempt = builds.fetch_add(1, Ordering::Relaxed);
                             gate.wait();
                             assert!(
@@ -106,13 +121,13 @@ fn cold_wave(
     let failures = results.iter().filter(|result| result.is_err()).count();
     let plans: Vec<_> = results.into_iter().filter_map(Result::ok).collect();
     assert!(plans.iter().all(|plan| Arc::ptr_eq(plan, &plans[0])));
-    assert!(cache.lock().pending.is_empty());
+    assert!(cache.cache.lock().pending.is_empty());
     (builds.load(Ordering::Relaxed), failures, plans)
 }
 
 #[test]
 fn same_key_cold_wave_builds_once_and_warm_hits_skip_coordination() {
-    let cache = Mutex::new(DecodePlanCache::new(8 * 1024 * 1024));
+    let cache = SharedDecodePlanCache::new(8 * 1024 * 1024);
     let key = key(300, 0);
     let expected = build(&key);
     let (builds, failures, plans) = cold_wave(&cache, &key, false);
@@ -120,12 +135,12 @@ fn same_key_cold_wave_builds_once_and_warm_hits_skip_coordination() {
     assert_eq!(failures, 0);
     assert_eq!(plans[0].err_locs, expected.err_locs);
     assert_eq!(plans[0].input_count, expected.input_count);
-    assert_eq!(cache.lock().entries.len(), 1);
-    let retained = cache.lock().retained_bytes;
-    let warm = with_cached_decode_plan(&cache, key, || panic!("warm plan rebuilt"));
+    assert_eq!(cache.cache.lock().entries.len(), 1);
+    let retained = cache.cache.lock().retained_bytes;
+    let warm = cached_plan(&cache, key, || panic!("warm plan rebuilt"));
     assert!(Arc::ptr_eq(&warm, &plans[0]));
-    assert_eq!(cache.lock().retained_bytes, retained);
-    assert!(cache.lock().pending.is_empty());
+    assert_eq!(cache.cache.lock().retained_bytes, retained);
+    assert!(cache.cache.lock().pending.is_empty());
     eprintln!("GF16_COLD_PLAN_COALESCED callers=8 builds={builds} cached=1");
 }
 
@@ -135,56 +150,56 @@ fn oversized_and_zero_budget_results_are_shared_for_the_current_wave() {
         0,
         build(&key(10, 0)).retained_bytes() + core::mem::size_of::<DecodePlanKey>(),
     ] {
-        let cache = Mutex::new(DecodePlanCache::new(budget));
+        let cache = SharedDecodePlanCache::new(budget);
         let small_key = key(10, 0);
-        let small = with_cached_decode_plan(&cache, small_key.clone(), || build(&small_key));
-        let before = cache.lock().retained_bytes;
+        let small = cached_plan(&cache, small_key.clone(), || build(&small_key));
+        let before = cache.cache.lock().retained_bytes;
         let large_key = key(300, 0);
         let (builds, failures, plans) = cold_wave(&cache, &large_key, false);
         assert_eq!(builds, 1);
         assert_eq!(failures, 0);
-        assert!(cache.lock().get(&large_key).is_none());
-        assert_eq!(cache.lock().retained_bytes, before);
+        assert!(get(&cache, &large_key).is_none());
+        assert_eq!(cache.cache.lock().retained_bytes, before);
         if budget != 0 {
-            assert!(Arc::ptr_eq(&cache.lock().get(&small_key).unwrap(), &small));
+            assert!(Arc::ptr_eq(&get(&cache, &small_key).unwrap(), &small));
         }
-        let next = with_cached_decode_plan(&cache, large_key.clone(), || build(&large_key));
+        let next = cached_plan(&cache, large_key.clone(), || build(&large_key));
         assert!(!Arc::ptr_eq(&next, &plans[0]));
-        assert_eq!(cache.lock().retained_bytes, before);
+        assert_eq!(cache.cache.lock().retained_bytes, before);
     }
 }
 
 #[test]
 fn a_panicking_initializer_allows_waiters_to_retry_the_same_cell() {
-    let cache = Mutex::new(DecodePlanCache::new(8 * 1024 * 1024));
+    let cache = SharedDecodePlanCache::new(8 * 1024 * 1024);
     let (builds, failures, plans) = cold_wave(&cache, &key(300, 0), true);
     assert_eq!(builds, 2);
     assert_eq!(failures, 1);
     assert_eq!(plans.len(), 7);
-    assert_eq!(cache.lock().entries.len(), 1);
+    assert_eq!(cache.cache.lock().entries.len(), 1);
 }
 
 #[test]
 fn abandoned_panic_registrations_are_reclaimed_on_the_next_miss() {
-    let cache = Mutex::new(DecodePlanCache::new(8 * 1024 * 1024));
+    let cache = SharedDecodePlanCache::new(8 * 1024 * 1024);
     for missing in 0..32 {
         let failed = catch_unwind(AssertUnwindSafe(|| {
-            with_cached_decode_plan(&cache, key(300, missing), || panic!("injected panic"))
+            cached_plan(&cache, key(300, missing), || panic!("injected panic"))
         }));
         assert!(failed.is_err());
-        let cache = cache.lock();
-        assert_eq!(cache.pending.len(), 1);
-        assert_eq!(cache.pending[0].value.strong_count(), 0);
+        let state = cache.cache.lock();
+        assert_eq!(state.pending.len(), 1);
+        assert_eq!(state.pending[0].value.strong_count(), 0);
     }
     let key = key(300, 0);
-    with_cached_decode_plan(&cache, key.clone(), || build(&key));
-    assert!(cache.lock().pending.is_empty());
-    assert_eq!(cache.lock().entries.len(), 1);
+    cached_plan(&cache, key.clone(), || build(&key));
+    assert!(cache.cache.lock().pending.is_empty());
+    assert_eq!(cache.cache.lock().entries.len(), 1);
 }
 
 #[test]
 fn distinct_keys_build_concurrently_without_holding_the_cache_mutex() {
-    let cache = Mutex::new(DecodePlanCache::new(8 * 1024 * 1024));
+    let cache = SharedDecodePlanCache::new(8 * 1024 * 1024);
     let gate = BuildGate::default();
     let (ready, received) = mpsc::channel();
     let both_ready = std::thread::scope(|scope| {
@@ -195,7 +210,7 @@ fn distinct_keys_build_concurrently_without_holding_the_cache_mutex() {
                 let gate = &gate;
                 scope.spawn(move || {
                     let key = key(300, missing);
-                    with_cached_decode_plan(cache, key.clone(), || {
+                    cached_plan(cache, key.clone(), || {
                         ready.send(()).unwrap();
                         gate.wait();
                         build(&key)
@@ -212,35 +227,36 @@ fn distinct_keys_build_concurrently_without_holding_the_cache_mutex() {
         first && second
     });
     assert!(both_ready);
-    assert_eq!(cache.lock().entries.len(), 2);
-    assert!(cache.lock().pending.is_empty());
+    assert_eq!(cache.cache.lock().entries.len(), 2);
+    assert!(cache.cache.lock().pending.is_empty());
 }
 
 #[test]
 fn registration_limits_allow_existing_waiters_and_independent_overflow_builds() {
-    let cache = Mutex::new(DecodePlanCache::new(8 * 1024 * 1024));
+    let cache = SharedDecodePlanCache::new(8 * 1024 * 1024);
     let owners: Vec<_> = (0..MAX_PENDING_DECODE_PLANS)
-        .map(|missing| cache.lock().pending_for(&key(32, missing)).unwrap())
+        .map(|missing| cache.cache.lock().pending_for(&key(32, missing)).unwrap())
         .collect();
-    assert_eq!(cache.lock().pending.len(), MAX_PENDING_DECODE_PLANS);
+    assert_eq!(cache.cache.lock().pending.len(), MAX_PENDING_DECODE_PLANS);
     assert!(Arc::ptr_eq(
-        &cache.lock().pending_for(&key(32, 0)).unwrap(),
+        &cache.cache.lock().pending_for(&key(32, 0)).unwrap(),
         &owners[0],
     ));
     let other = key(300, 0);
-    assert!(cache.lock().pending_for(&other).is_none());
-    let plan = with_cached_decode_plan(&cache, other.clone(), || build(&other));
-    assert!(Arc::ptr_eq(&cache.lock().get(&other).unwrap(), &plan));
-    assert_eq!(cache.lock().pending.len(), MAX_PENDING_DECODE_PLANS);
+    assert!(cache.cache.lock().pending_for(&other).is_none());
+    let plan = cached_plan(&cache, other.clone(), || build(&other));
+    assert!(Arc::ptr_eq(&get(&cache, &other).unwrap(), &plan));
+    assert_eq!(cache.cache.lock().pending.len(), MAX_PENDING_DECODE_PLANS);
     drop(owners);
     let next = key(300, 1);
-    with_cached_decode_plan(&cache, next.clone(), || build(&next));
-    assert!(cache.lock().pending.is_empty());
+    cached_plan(&cache, next.clone(), || build(&next));
+    assert!(cache.cache.lock().pending.is_empty());
 }
 
 #[test]
 fn registration_key_bytes_are_bounded_and_reclaimed_after_owners_drop() {
-    let mut cache = DecodePlanCache::new(8 * 1024 * 1024);
+    let mut cache =
+        DecodePlanCache::with_hasher(8 * 1024 * 1024, hashlink::DefaultHashBuilder::default());
     let mut owners = Vec::new();
     let slots = MAX_PENDING_DECODE_KEY_BYTES / decode_key_bytes(&key(20000, 0).clone());
     assert!(slots > 0 && slots < MAX_PENDING_DECODE_PLANS);
@@ -272,7 +288,7 @@ fn registration_key_bytes_are_bounded_and_reclaimed_after_owners_drop() {
 
 #[test]
 fn completion_of_an_older_wave_preserves_a_new_registration_for_the_same_key() {
-    let mut cache = DecodePlanCache::new(0);
+    let mut cache = DecodePlanCache::with_hasher(0, hashlink::DefaultHashBuilder::default());
     let key = key(10, 0);
     let first = cache.pending_for(&key).unwrap();
     cache.finish_pending(&first);
@@ -286,8 +302,6 @@ fn completion_of_an_older_wave_preserves_a_new_registration_for_the_same_key() {
 
 #[test]
 fn borrowed_presence_hash_matches_owned_keys_across_inline_and_heap_boundaries() {
-    use core::hash::BuildHasher;
-
     let hash_builder = hashlink::DefaultHashBuilder::default();
     for len in [14, 256, 257, 304, 512, 65536] {
         let mut present = SmallVec::from_elem(true, len);
@@ -304,14 +318,12 @@ fn borrowed_presence_hash_matches_owned_keys_across_inline_and_heap_boundaries()
 
 #[test]
 fn borrowed_lookup_checks_every_key_component_when_hashes_collide() {
-    use core::hash::BuildHasher;
-
     let hash_builder = hashlink::DefaultHashBuilder::default();
     let mut cache = DecodePlanCache::with_hasher(8 * 1024 * 1024, hash_builder.clone());
     let key = key(300, 0);
     let plan = Arc::new(build(&key));
     let hash = hash_builder.hash_one(&key);
-    cache.insert(key.clone(), plan.clone());
+    cache.insert_hashed(hash, key.clone(), plan.clone());
     let bytes = cache.retained_bytes;
     assert!(Arc::ptr_eq(
         &cache.get_hashed(hash, key.0, key.1, &key.2).unwrap(),
@@ -332,8 +344,6 @@ fn borrowed_lookup_checks_every_key_component_when_hashes_collide() {
 
 #[test]
 fn borrowed_hits_refresh_recency_before_byte_budget_eviction() {
-    use core::hash::BuildHasher;
-
     let first_key = key(10, 0);
     let second_key = key(10, 1);
     let third_key = key(10, 2);
@@ -343,8 +353,12 @@ fn borrowed_hits_refresh_recency_before_byte_budget_eviction() {
     let bytes = first.retained_bytes() + decode_key_bytes(&first_key);
     let hash_builder = hashlink::DefaultHashBuilder::default();
     let mut cache = DecodePlanCache::with_hasher(bytes * 2, hash_builder.clone());
-    cache.insert(first_key.clone(), first.clone());
-    cache.insert(second_key.clone(), second);
+    let store =
+        |cache: &mut DecodePlanCache, key: &DecodePlanKey, plan: Arc<LeopardGf16DecodePlan>| {
+            cache.insert_hashed(hash_builder.hash_one(key), key.clone(), plan)
+        };
+    store(&mut cache, &first_key, first.clone());
+    store(&mut cache, &second_key, second);
     let hash = hash_builder.hash_one(&first_key);
     assert!(Arc::ptr_eq(
         &cache
@@ -352,9 +366,15 @@ fn borrowed_hits_refresh_recency_before_byte_budget_eviction() {
             .unwrap(),
         &first
     ));
-    cache.insert(third_key.clone(), third);
-    assert!(cache.get(&second_key).is_none());
-    assert!(Arc::ptr_eq(&cache.get(&first_key).unwrap(), &first));
-    assert!(cache.get(&third_key).is_some());
+    store(&mut cache, &third_key, third);
+    let lookup = |cache: &mut DecodePlanCache, key: &DecodePlanKey| {
+        cache.get_hashed(hash_builder.hash_one(key), key.0, key.1, &key.2)
+    };
+    assert!(lookup(&mut cache, &second_key).is_none());
+    assert!(Arc::ptr_eq(
+        &lookup(&mut cache, &first_key).unwrap(),
+        &first
+    ));
+    assert!(lookup(&mut cache, &third_key).is_some());
     assert_eq!(cache.retained_bytes, bytes * 2);
 }
