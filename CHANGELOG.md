@@ -10,6 +10,12 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Add Classic `encode_idx` to accumulate data shards into parity in any index order.
+  For Classic `decode_idx`, select the first `k` survivors from overcomplete masks,
+  reject supplied shards outside the input mask, and accept equal-length merge lists.
+- Skip Leopard GF8 forward FFT branches with no requested recovery outputs when
+  repairing a small subset of shards.
+
 ## 9.1.0 - 2026-11-13
 
 ### Release highlights

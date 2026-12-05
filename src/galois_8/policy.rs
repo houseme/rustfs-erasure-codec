@@ -530,6 +530,9 @@ impl crate::ReedSolomon<super::Field> {
     /// With `Some(expected)`, the mask selects the decoding inputs and each call
     /// may supply a subset of those inputs. Initialize output buffers to zero
     /// before the first contribution, and apply each successful contribution once.
+    /// Supplied inputs must be marked in the mask. The decoder uses the first
+    /// `data_shard_count()` selected indices. Destination slots may also be
+    /// selected by the mask, for example to assemble a full set of shards.
     ///
     /// With `None`, merge partial results by XOR at matching shard indices. Each
     /// present input requires an equally sized destination. Lengths may differ
@@ -537,7 +540,9 @@ impl crate::ReedSolomon<super::Field> {
     /// is validated before writing, so an invalid batch leaves destinations
     /// unchanged and can be retried after its layout is repaired.
     ///
-    /// Counts must match the codec's total shard count. Leopard is unsupported.
+    /// In recovery mode, counts must match the codec's total shard count.
+    /// In merge mode, the two lists must have the same length.
+    /// Only Classic codecs support this operation.
     #[cfg(feature = "std")]
     #[allow(clippy::needless_range_loop)]
     pub fn decode_idx(
@@ -549,12 +554,18 @@ impl crate::ReedSolomon<super::Field> {
         if self.is_leopard_family() {
             return Err(crate::Error::UnsupportedCodecFamily);
         }
-        for count in [dst.len(), input.len()] {
-            self.validate_opt_shard_count(count)?;
-        }
-
         if let Some(expect_input) = expect_input {
+            for count in [dst.len(), input.len()] {
+                self.validate_opt_shard_count(count)?;
+            }
             if expect_input.len() != self.total_shard_count() {
+                return Err(crate::Error::InvalidShardFlags);
+            }
+            if expect_input
+                .iter()
+                .zip(input)
+                .any(|(&expected, input)| !expected && input.is_some())
+            {
                 return Err(crate::Error::InvalidShardFlags);
             }
 
@@ -574,12 +585,15 @@ impl crate::ReedSolomon<super::Field> {
             if valid_indices.len() < self.data_shard_count() {
                 return Err(crate::Error::TooFewShardsPresent);
             }
+            valid_indices.truncate(self.data_shard_count());
 
             let shard_len = input
                 .iter()
                 .chain(dst.iter())
-                .find_map(|shard| shard.as_ref().map(|shard| shard.len()))
-                .ok_or(crate::Error::TooFewShardsPresent)?;
+                .find_map(|shard| shard.as_ref().map(|shard| shard.len()));
+            let Some(shard_len) = shard_len else {
+                return Ok(());
+            };
 
             for shard in input.iter().flatten() {
                 if shard.len() != shard_len {
@@ -607,11 +621,7 @@ impl crate::ReedSolomon<super::Field> {
 
             let mut input_positions = smallvec::SmallVec::<[usize; 32]>::new();
             let mut input_refs = smallvec::SmallVec::<[&[u8]; 32]>::new();
-            for (col, &idx) in valid_indices
-                .iter()
-                .take(self.data_shard_count())
-                .enumerate()
-            {
+            for (col, &idx) in valid_indices.iter().enumerate() {
                 if let Some(shard) = input[idx].as_deref() {
                     input_positions.push(col);
                     input_refs.push(shard);
@@ -646,40 +656,21 @@ impl crate::ReedSolomon<super::Field> {
                 reduced_rows.push(row);
             }
 
-            let mut output_ptrs: smallvec::SmallVec<[(*mut u8, usize); 32]> =
-                smallvec::SmallVec::with_capacity(output_indices.len());
-            for &idx in &output_indices {
-                let dst_shard = dst[idx]
-                    .as_deref_mut()
-                    .expect("output index was collected only for present destinations");
-                if dst_shard.len() != shard_len {
-                    return Err(crate::Error::IncorrectShardSize);
-                }
-                output_ptrs.push((dst_shard.as_mut_ptr(), dst_shard.len()));
-            }
-
-            {
-                let mut output_refs: smallvec::SmallVec<[&mut [u8]; 32]> = output_ptrs
-                    .iter()
-                    .map(|&(ptr, len)| {
-                        // SAFETY: each pointer/length pair was captured from a distinct
-                        // destination shard collected in `output_indices`. Those shards
-                        // remain alive for this scope and are only mutated through these
-                        // temporary slices.
-                        unsafe { core::slice::from_raw_parts_mut(ptr, len) }
-                    })
-                    .collect();
-
-                self.decode_idx_accumulate_reduced_outputs(
-                    &reduced_rows,
-                    &input_refs,
-                    &mut output_refs,
-                );
-            }
+            let mut output_refs: smallvec::SmallVec<[&mut [u8]; 32]> =
+                dst.iter_mut().flatten().map(Vec::as_mut_slice).collect();
+            self.decode_idx_accumulate_reduced_outputs(
+                &reduced_rows,
+                &input_refs,
+                &mut output_refs,
+            );
 
             return Ok(());
         }
 
+        if dst.len() != input.len() {
+            self.validate_opt_shard_count(dst.len())?;
+            self.validate_opt_shard_count(input.len())?;
+        }
         // Validate every active pair before applying any XOR. A later layout
         // error must not leave earlier contributions applied, since retrying
         // that batch would apply them twice and cancel their recovered bytes.
@@ -692,10 +683,10 @@ impl crate::ReedSolomon<super::Field> {
             }
         }
         for (dst_shard, input_shard) in dst.iter_mut().zip(input) {
-            if let (Some(dst), Some(input)) = (dst_shard.as_deref_mut(), input_shard.as_deref()) {
-                for (dst_byte, input_byte) in dst.iter_mut().zip(input) {
-                    *dst_byte ^= *input_byte;
-                }
+            if let (Some(dst), Some(input)) = (dst_shard.as_deref_mut(), input_shard.as_deref())
+                && !input.is_empty()
+            {
+                super::mul_slice_xor(1, input, dst);
             }
         }
 
