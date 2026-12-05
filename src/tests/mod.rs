@@ -4005,6 +4005,184 @@ fn test_galois_8_decode_idx_progressive_matches_reconstruct_some() {
     assert_eq!(expected[4], dst[4]);
 }
 
+#[test]
+fn encode_idx_accumulates_index_zero_last_and_validates_before_writing() {
+    let codec = ReedSolomon::new(3, 2).unwrap();
+    let data = make_random_shards!(64 * 1024 + 1, 3);
+    let mut expected = vec![vec![0; data[0].len()]; 2];
+    codec.encode_sep(&data, &mut expected).unwrap();
+
+    let mut parity = vec![vec![0; data[0].len()]; 2];
+    for index in [2, 1, 0] {
+        codec.encode_idx(index, &data[index], &mut parity).unwrap();
+    }
+    assert_eq!(parity, expected);
+
+    parity[1].pop();
+    let before = parity.clone();
+    assert_eq!(
+        codec.encode_idx(0, &data[0], &mut parity),
+        Err(Error::IncorrectShardSize)
+    );
+    assert_eq!(parity, before);
+}
+
+#[test]
+fn go_classic_and_leopard_parity_prefixes_match() {
+    // First parity shard bytes from klauspost/reedsolomon at 25e5c5227103.
+    let cases = [
+        (
+            6,
+            3,
+            CodecOptions::default(),
+            [
+                0x42, 0xd3, 0xb4, 0xf0, 0x15, 0x08, 0x14, 0x0b, 0x48, 0x59, 0x51, 0x5a, 0x8f, 0x7f,
+                0xf6, 0x81,
+            ],
+        ),
+        (
+            6,
+            3,
+            CodecOptions::builder()
+                .matrix_mode(MatrixMode::Cauchy)
+                .build(),
+            [
+                0xaa, 0x01, 0xed, 0x1b, 0x16, 0xb0, 0x89, 0xae, 0xe9, 0x7a, 0x09, 0xc9, 0xd2, 0xc9,
+                0xcf, 0x0f,
+            ],
+        ),
+        (
+            6,
+            3,
+            CodecOptions::builder()
+                .matrix_mode(MatrixMode::JerasureLike)
+                .build(),
+            [
+                0x9b, 0x21, 0x5d, 0xfe, 0x25, 0x26, 0x62, 0x61, 0x20, 0x20, 0xe0, 0xe7, 0x20, 0xdf,
+                0x7f, 0xe0,
+            ],
+        ),
+        (
+            64,
+            16,
+            CodecOptions::builder()
+                .codec_family(CodecFamily::LeopardGF8)
+                .build(),
+            [
+                0x71, 0x4f, 0xf0, 0x75, 0x3e, 0xd5, 0x81, 0xfa, 0x63, 0x5c, 0x29, 0xb1, 0x4c, 0x63,
+                0xa6, 0x8c,
+            ],
+        ),
+        (
+            32,
+            7,
+            CodecOptions::builder()
+                .codec_family(CodecFamily::LeopardGF16)
+                .build(),
+            [
+                0x8e, 0x11, 0x5c, 0x83, 0x96, 0x9c, 0x64, 0xd9, 0xf1, 0x67, 0xda, 0x22, 0x5a, 0xc5,
+                0x3c, 0x60,
+            ],
+        ),
+        (
+            254,
+            3,
+            CodecOptions::builder()
+                .leopard_mode(LeopardMode::AsNeeded)
+                .build(),
+            [
+                0xb0, 0x13, 0x22, 0x64, 0x1e, 0x83, 0x6f, 0x93, 0x42, 0xf8, 0x06, 0xd2, 0xe8, 0x0a,
+                0xc3, 0x69,
+            ],
+        ),
+    ];
+    for (data, parity, options, expected) in cases {
+        let codec = ReedSolomon::with_options(data, parity, options).unwrap();
+        let mut shards = vec![vec![0; 64]; data + parity];
+        for (i, shard) in shards[..data].iter_mut().enumerate() {
+            for (j, byte) in shard.iter_mut().enumerate() {
+                *byte = (i * 31 + j * 17 + ((i * j) >> 3)) as u8;
+            }
+        }
+        codec.encode(&mut shards).unwrap();
+        assert_eq!(&shards[data][..expected.len()], expected, "{data}+{parity}");
+    }
+}
+
+#[cfg(feature = "std")]
+#[test]
+fn decode_idx_uses_first_k_expected_inputs_and_rejects_unexpected_input() {
+    let codec = ReedSolomon::new(3, 3).unwrap();
+    let mut shards = make_random_shards!(65, 6);
+    codec.encode(&mut shards).unwrap();
+
+    let expected = [false, true, true, true, true, false];
+    let mut input = vec![None; 6];
+    for index in 1..=4 {
+        input[index] = Some(shards[index].clone());
+    }
+    let mut dst = vec![None; 6];
+    dst[0] = Some(vec![0; 65]);
+    dst[5] = Some(vec![0; 65]);
+    let before = dst.clone();
+
+    input[5] = Some(shards[5].clone());
+    assert_eq!(
+        codec.decode_idx(&mut dst, Some(&expected), &input),
+        Err(Error::InvalidShardFlags)
+    );
+    assert_eq!(dst, before);
+    input[5] = None;
+
+    // Rust also lets callers assemble a selected input in the destination list.
+    dst[3] = Some(vec![0; 65]);
+    codec.decode_idx(&mut dst, Some(&expected), &input).unwrap();
+    assert_eq!(dst[0].as_ref(), Some(&shards[0]));
+    assert_eq!(dst[3].as_ref(), Some(&shards[3]));
+    assert_eq!(dst[5].as_ref(), Some(&shards[5]));
+
+    // A merge can operate on only the requested output slots.
+    let mut part = [Some(vec![0x5a; 65])];
+    codec.decode_idx(&mut part, None, &[dst[0].take()]).unwrap();
+    assert_eq!(
+        part[0].as_ref().unwrap(),
+        &shards[0].iter().map(|byte| byte ^ 0x5a).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn leopard_gf8_sparse_recovery_handles_data_and_parity_across_fft_stages() {
+    for (data, parity) in [(32, 16), (63, 15), (129, 32)] {
+        let codec = ReedSolomon::with_options(
+            data,
+            parity,
+            CodecOptions::builder()
+                .codec_family(CodecFamily::LeopardGF8)
+                .build(),
+        )
+        .unwrap();
+        let mut shards = make_random_shards!(32 * 1024 + 64, data + parity);
+        codec.encode(&mut shards).unwrap();
+        let missing_indices = [0, data - 1, data, data + parity - 1];
+        for target in missing_indices {
+            let mut missing = shards_to_option_shards(&shards);
+            for index in missing_indices {
+                missing[index] = None;
+            }
+            let mut required = vec![false; data + parity];
+            required[target] = true;
+            codec.reconstruct_some(&mut missing, &required).unwrap();
+            for (index, shard) in missing.iter().enumerate() {
+                if index == target || !missing_indices.contains(&index) {
+                    assert_eq!(shard.as_ref(), Some(&shards[index]));
+                } else {
+                    assert!(shard.is_none());
+                }
+            }
+        }
+    }
+}
+
 #[cfg(feature = "std")]
 #[test]
 fn test_galois_8_decode_idx_merge_mode_accumulates_partial_results() {

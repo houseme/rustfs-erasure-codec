@@ -110,13 +110,19 @@ fn expectation_count_validation_preserves_no_input_and_no_output_behavior() {
     let before = dst.clone();
     let mut input = vec![None; 6];
     input[1] = Some(vec![1; 64]);
-    let overcomplete = [true; 6];
+    let exact = [false, true, true, true, true, false];
+    let overcomplete = [false, true, true, true, true, true];
+    let mut reference = dst.clone();
+    codec
+        .decode_idx(&mut reference, Some(&exact), &input)
+        .unwrap();
     assert_eq!(
         codec.decode_idx(&mut dst, Some(&overcomplete), &input),
-        Err(Error::TooFewShardsPresent)
+        Ok(())
     );
-    assert_eq!(dst, before);
+    assert_eq!(dst, reference);
 
+    dst.clone_from(&before);
     input[1] = None;
     assert_eq!(
         codec.decode_idx(&mut dst, Some(&overcomplete), &input),

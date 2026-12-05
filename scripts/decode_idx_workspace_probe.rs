@@ -372,14 +372,36 @@ fn main() -> Result<(), String> {
     dst[0] = Some(vec![0; 64]);
     let mut input = vec![None; 6];
     input[1] = Some(vec![1; 64]);
-    let expect = [true; 6];
-    assert_eq!(
-        rs.decode_idx(&mut dst, Some(&expect), &input),
-        Err(Error::TooFewShardsPresent)
-    );
-    println!(
-        r#"{{"kind":"contract","case":"overcomplete expected inputs with active input/output","error":"TooFewShardsPresent"}}"#
-    );
+    let expect = [false, true, true, true, true, true];
+    let before = dst.clone();
+    match rs.decode_idx(&mut dst, Some(&expect), &input) {
+        Ok(()) => {
+            let mut exact = before;
+            rs.decode_idx(
+                &mut exact,
+                Some(&[false, true, true, true, true, false]),
+                &input,
+            )
+            .unwrap();
+            assert_eq!(dst, exact);
+            input[0] = Some(vec![1; 64]);
+            assert_eq!(
+                rs.decode_idx(&mut dst, Some(&expect), &input),
+                Err(Error::InvalidShardFlags)
+            );
+            assert_eq!(dst, exact);
+            println!(
+                r#"{{"kind":"contract","case":"overcomplete expected inputs with active input/output","result":"matched_exact_mask"}}"#
+            );
+        }
+        Err(Error::TooFewShardsPresent) => {
+            assert_eq!(dst, before);
+            println!(
+                r#"{{"kind":"contract","case":"overcomplete expected inputs with active input/output","error":"TooFewShardsPresent"}}"#
+            );
+        }
+        Err(error) => return Err(format!("unexpected overcomplete mask error: {error}")),
+    }
     Ok(())
 }
 

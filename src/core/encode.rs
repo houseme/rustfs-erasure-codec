@@ -929,6 +929,41 @@ impl<F: Field> ReedSolomon<F> {
         Ok(())
     }
 
+    /// Accumulate one indexed data shard into separate parity shards.
+    ///
+    /// Start with zeroed parity and supply each data index once, in any order.
+    /// Every call adds its contribution, including index zero. Only Classic
+    /// codecs support this operation.
+    pub fn encode_idx<U: AsRef<[F::Elem]> + AsMut<[F::Elem]>>(
+        &self,
+        i_data: usize,
+        data: &[F::Elem],
+        parity: &mut [U],
+    ) -> Result<(), Error> {
+        if self.is_leopard_family() {
+            return Err(Error::UnsupportedCodecFamily);
+        }
+        check_slice_index!(data => self, i_data);
+        check_piece_count!(parity => self, parity);
+        check_slices!(multi => parity, single => data);
+
+        // Reuse each input chunk while it is hot across the parity rows.
+        let rows = self.get_parity_rows();
+        let chunk_len = self.code_chunk_len(data.len());
+        for (chunk, input) in data.chunks(chunk_len).enumerate() {
+            let start = chunk * chunk_len;
+            let end = start + input.len();
+            for (row, output) in parity.iter_mut().enumerate() {
+                F::mul_slice_add(
+                    rows.get_row(row)[i_data],
+                    input,
+                    &mut output.as_mut()[start..end],
+                );
+            }
+        }
+        Ok(())
+    }
+
     /// Encode data shards in-place, filling parity shards.
     ///
     /// The first `data_shard_count` slices are data (read-only), the rest are parity (written).

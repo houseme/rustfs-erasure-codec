@@ -169,7 +169,7 @@ GF8 `Option<Vec<u8>>` 可通过 `reconstruct_opt_with_workspace_par(...)` 使用
 | 恢复复用 | `ReconstructWorkspace<F>`, `prepare_reconstruct_workspace`, `reconstruct_with_workspace`, `OptionVecReconstructWorkspace`, `ShardSlot<T>` |
 | 定向恢复 | `reconstruct_some`, `reconstruct_some_opt` |
 | 渐进式恢复 | `decode_idx` |
-| 增量编码 | `ShardByShard` |
+| 增量编码 | `ShardByShard`、`encode_idx` |
 | 流式处理 | `stream::encode_stream`, `stream::verify_stream`, `stream::reconstruct_stream`, `reconstruct_stream_from` |
 
 ## 编解码器族

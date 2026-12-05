@@ -202,7 +202,7 @@ concurrent call supplies its own destination buffers and may share an immutable 
 | Reconstruction reuse | `ReconstructWorkspace<F>`, `prepare_reconstruct_workspace`, `reconstruct_with_workspace`, `OptionVecReconstructWorkspace`, `ShardSlot<T>` |
 | Targeted recovery | `reconstruct_some`, `reconstruct_some_opt` |
 | Progressive recovery | `decode_idx` |
-| Incremental encoding | `ShardByShard` |
+| Incremental encoding | `ShardByShard`, `encode_idx` |
 | Streaming | `stream::encode_stream`, `stream::verify_stream`, `stream::reconstruct_stream`, `reconstruct_stream_from` |
 
 ## Codec Families

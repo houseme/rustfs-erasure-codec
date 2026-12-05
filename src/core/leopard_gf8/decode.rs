@@ -336,6 +336,36 @@ fn reconstruct_with_resources(
     } = plan;
     let DecodeBuffers { work, scratch } = buffers;
 
+    // Like the Go Leopard decoder, skip forward FFT blocks that cannot feed a
+    // requested output. Count requested outputs separately from the erasures
+    // used by the locator, including when the caller only wants data shards.
+    let needed = if driver.shard_size.saturating_mul(total_shards) >= 64 << 10
+        && outputs
+            .iter()
+            .zip(present)
+            .filter(|(output, is_present)| !**is_present && !output.is_empty())
+            .count()
+            <= (parity_shards / 4).max(1)
+    {
+        let mut needed = [false; 2 * super::ORDER8];
+        for (index, (output, &is_present)) in outputs.iter().zip(present).enumerate() {
+            if !is_present && !output.is_empty() {
+                let lane = if index < data_shards {
+                    driver.m + index
+                } else {
+                    index - data_shards
+                };
+                needed[driver.n + lane] = true;
+            }
+        }
+        for node in (1..driver.n).rev() {
+            needed[node] = needed[2 * node] || needed[2 * node + 1];
+        }
+        Some(needed)
+    } else {
+        None
+    };
+
     // Process in chunks.
     let mut offset = 0usize;
     while offset < driver.shard_size {
@@ -397,7 +427,15 @@ fn reconstruct_with_resources(
         compute_formal_derivative(work, driver.n, size);
 
         // Step 4: FFT on work buffer.
-        fft_dit_decode8_with_plan(work, size, fft_plan, tables, driver.n, &mut scratch[..size]);
+        fft_dit_decode8_with_plan(
+            work,
+            size,
+            fft_plan,
+            tables,
+            driver.n,
+            &mut scratch[..size],
+            needed.as_ref(),
+        );
 
         // Step 5: Recover missing shards.
         for i in 0..total_shards {
@@ -502,8 +540,14 @@ fn fft_dit_decode8_with_plan(
     tables: &LeopardGf8Tables,
     n: usize,
     scratch: &mut [u8],
+    needed: Option<&[bool; 2 * super::ORDER8]>,
 ) {
     for block in &plan.stage4_blocks {
+        // A radix-4 block feeds exactly the leaves in this contiguous subtree.
+        let width = 4 * block.dist;
+        if needed.is_some_and(|needed| !needed[(n + block.r) / width]) {
+            continue;
+        }
         dit4_decode_at(
             TransformDir::Forward,
             work,
@@ -519,6 +563,9 @@ fn fft_dit_decode8_with_plan(
     }
 
     for stage in &plan.final_stage {
+        if needed.is_some_and(|needed| !needed[(n + stage.r) / 2]) {
+            continue;
+        }
         let a = stage.r;
         let b = stage.r + stage.dist;
         if b < n
