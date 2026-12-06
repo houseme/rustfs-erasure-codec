@@ -53,6 +53,8 @@ All notable changes to this project are documented in this file.
   radix-4 block counts.
 - Reserve the GF16 decoder’s forward radix-4 schedule on `std` for FFT widths
   of 64 lanes and above.
+- For `std` FFT widths of 64 lanes and above, locate the required radix-4
+  block directly at every stage when FFT pruning selects one output lane.
 - Add `ReedSolomon::shard_size_multiple()`, `join_to_writer()`, `with_par1_matrix()`,
   and programmatic parallel tuning options (`CodecOptionsBuilder::min_parallel_shard_bytes`,
   `min_bytes_per_job`, `auto_parallel_for_shard_size`). Leopard decoders honor

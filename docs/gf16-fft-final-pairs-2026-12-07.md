@@ -169,3 +169,37 @@ the parity and recovered bytes. All reported rows passed the 5% drift gate.
 | 16+8 recovery, 1 MiB | 7561.007 | 7563.647 | +0.03% | +0.00% |
 | 16,382+4 warm recovery, 64 B | 4476.558 | 4467.638 | −0.20% | −0.23% |
 | 16,382+4 cold recovery, 64 B | 4575.680 | 4534.883 | −0.89% | −0.86% |
+
+## Direct radix-4 lookup for a single output
+
+In a `std` build, a forward FFT of at least 64 lanes can locate each
+radix-4 block directly when pruning selects one output. Blocks are ordered
+by descending span and increasing lane within each stage. Shifting the
+output lane by the stage span’s base-2 exponent gives its block index
+within that stage. Shifting the last active lane gives the last block
+index and therefore the offset to the next stage.
+
+For 16,382 data shards and four parity shards, this lookup visits seven
+radix-4 records in the 32,768-lane transform. The previous loop inspected
+2,737 records. Both paths execute the same seven selected blocks and
+reuse the same plan vector.
+
+The ARM64 benchmark used baseline `e7b45e62`, Rust 1.100.1, and
+`std` with `simd-accel`. Both revisions shared one process and alternated
+ABBA and BAAB batches. The isolated FFT cases used prebuilt plans and
+initialized workspaces for the 16,382+4 layout with 64-byte shards.
+The full recovery probe requested one data shard and checked reconstructed
+bytes. The cold wide case rotated 64 erasure masks. The wide cases use
+64-byte shards. All reported rows passed the 5% same-side drift gate.
+
+| Workload | Baseline µs | Candidate µs | Elapsed change | Thread CPU change |
+| --- | ---: | ---: | ---: | ---: |
+| Forward FFT, first data shard | 347.761 | 344.483 | −0.94% | −0.93% |
+| Forward FFT, last data shard | 557.386 | 559.994 | +0.47% | +0.47% |
+| 10+4 recovery, 64 B | 1.543 | 1.539 | −0.29% | −0.32% |
+| 16+8 recovery, 64 B | 3.136 | 3.100 | −1.15% | −1.13% |
+| 15+7 recovery, 64 KiB + 64 B | 450.712 | 450.645 | −0.01% | −0.01% |
+| 16+8 recovery, 1 MiB | 7097.077 | 7107.233 | +0.14% | +0.15% |
+| 16,382+4 warm recovery, first data shard | 4374.954 | 4372.044 | −0.07% | −0.06% |
+| 16,382+4 warm recovery, last data shard | 4609.070 | 4607.013 | −0.04% | −0.04% |
+| 16,382+4 cold recovery, rotating masks | 4607.950 | 4598.599 | −0.20% | −0.20% |

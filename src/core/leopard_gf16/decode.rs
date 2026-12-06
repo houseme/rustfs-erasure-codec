@@ -1157,7 +1157,7 @@ fn compute_reconstruct_chunk(
     // Step 3: formal derivative.
     compute_formal_derivative16(work, driver.n, size);
     // Step 4: FFT.
-    fft_dit_decode16_with_plan(work, size, fft_plan, tables, driver.n, needed);
+    fft_dit_decode16_with_plan(work, size, fft_plan, tables, driver, needed);
 
     Ok(())
 }
@@ -1303,16 +1303,31 @@ fn fft_dit_decode16_with_plan(
     size: usize,
     plan: &FftDit16Plan,
     tables: &LeopardGf16Tables,
-    n: usize,
+    driver: &LeopardGf16DecodeDriver,
     needed: Option<&FftTargets>,
 ) {
-    for block in &plan.stage4_blocks {
-        // A radix-4 block feeds exactly the leaves in this contiguous subtree.
-        let width = 4 * block.dist();
-        if needed.is_some_and(|needed| !needed.needs(n, block.r(), width)) {
-            continue;
+    let n = driver.n;
+    if let (true, Some(FftTargets::Single(lane))) = (cfg!(feature = "std") && n >= 64, needed) {
+        let mut shift = n.trailing_zeros();
+        let mut first = 0;
+        let last_lane = driver.work_size - 1;
+        while shift >= 2 {
+            // Each stage stores its blocks consecutively in lane order.
+            // The target belongs to one block at each power-of-two span.
+            let block = &plan.stage4_blocks[first + (lane >> shift)];
+            dit4_decode_at_16::<true>(work, size, block, tables);
+            first += (last_lane >> shift) + 1;
+            shift -= 2;
         }
-        dit4_decode_at_16::<true>(work, size, block, tables);
+    } else {
+        for block in &plan.stage4_blocks {
+            // A radix-4 block feeds exactly the leaves in this contiguous subtree.
+            let width = 4 * block.dist();
+            if needed.is_some_and(|needed| !needed.needs(n, block.r(), width)) {
+                continue;
+            }
+            dit4_decode_at_16::<true>(work, size, block, tables);
+        }
     }
 
     #[cfg(feature = "std")]
