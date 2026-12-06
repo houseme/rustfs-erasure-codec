@@ -899,3 +899,21 @@ fn compact_radix4_blocks_cover_the_full_field() {
         Some(ORDER16 - 4)
     );
 }
+
+#[cfg(feature = "std")]
+#[test]
+fn decode_ifft_reservations_match_scheduled_blocks() {
+    use super::{build_ifft_decode_dit16_plan, ifft_decode_stage4_counts};
+
+    let tables = super::init_leopard_gf16_tables();
+    for width in [2usize, 4, 8, 16, 32, 64, 128, 8_192, super::ORDER16] {
+        for active in [1, width / 2 + 1, width - 1, width] {
+            let plan = build_ifft_decode_dit16_plan(active, width, &tables.fft_skew);
+            assert_eq!(
+                (plan.initial_blocks.len(), plan.later_blocks.len()),
+                ifft_decode_stage4_counts(active, width),
+                "{width} lanes, {active} active",
+            );
+        }
+    }
+}

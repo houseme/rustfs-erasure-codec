@@ -94,3 +94,43 @@ row passed the 5% drift gate on both sides.
 | Elapsed | 16+8 recovery, 1 MiB | 7349.851 | 7379.874 | 7387.713 | 7377.341 | +0.27% |
 | CPU | 16,382+4 recovery, 64 B | 4700.553 | 4659.775 | 4607.885 | 4673.983 | −1.14% |
 | Elapsed | 16,382+4 recovery, 64 B | 4710.977 | 4666.020 | 4614.255 | 4680.836 | −1.19% |
+
+## Preallocated decoder IFFT schedules
+
+On `std` the decoder counts its inverse radix-4 blocks before building
+the schedule. Each stage contributes one block per span that intersects
+the active prefix. The initial stage starts at a span of four lanes.
+Later stages start at 16 lanes and grow by four up to the transform width.
+The two vectors reserve their counts up front.
+
+The ARM64 comparison used baseline `4c8cfca2` and Rust 1.100.1 release
+builds with `simd-accel`. Field tables and shard buffers were ready before
+the cold allocation probe. It counted allocation and reallocation requests
+during one selective recovery with an empty decode-plan cache.
+
+| Cold operation | Baseline requests | Candidate requests | Baseline bytes | Candidate bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 16,382+4 selective recovery, 64 B | 45 | 25 | 2,869,754 | 2,629,690 |
+
+The timing probe linked both revisions in one process and alternated ABBA
+and BAAB rounds with one worker. The cold row rotated 64 distinct erasure
+patterns across a 16-entry plan cache. The warm row reused one pattern.
+The 1 MiB recovery row uses a repeat after the first elapsed run exceeded
+the 5% drift gate. Both builds checked recovered bytes and encoded parity.
+
+| Workload | Baseline µs | Candidate µs | Elapsed change | Thread CPU change |
+| --- | ---: | ---: | ---: | ---: |
+| 10+4 encoding, 64 B | 0.525 | 0.521 | −0.90% | −0.90% |
+| 16+8 encoding, 64 B | 1.003 | 0.996 | −0.64% | −0.74% |
+| 16+7 encoding, 64 KiB + 64 B | 159.148 | 159.023 | −0.08% | −0.14% |
+| 16+8 encoding, 1 MiB | 2564.043 | 2558.622 | −0.21% | −0.13% |
+| 10+4 recovery, 64 B | 1.600 | 1.587 | −0.82% | −0.84% |
+| 16+8 recovery, 64 B | 3.186 | 3.156 | −0.95% | −0.72% |
+| 15+7 recovery, 64 KiB + 64 B | 464.813 | 464.677 | −0.03% | −0.10% |
+| 16,382+4 warm recovery, 64 B | 4478.034 | 4473.335 | −0.10% | −0.07% |
+| 16,382+4 cold recovery, 64 B | 4555.360 | 4556.650 | +0.03% | −0.02% |
+| 16+8 recovery, 1 MiB | 7275.537 | 7283.983 | +0.12% | +0.08% |
+
+The initial preallocation prototype also changed the encoder and forward
+FFT plan builders. Its 16+8, 64 B encoding took 6.36% longer in a
+drift-qualified run. The shipped reservation applies to the decoder IFFT.

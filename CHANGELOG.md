@@ -49,6 +49,8 @@ All notable changes to this project are documented in this file.
 - Store the GF16 forward FFT’s final stage as a pair count on `std` and jump
   directly to the required pair for single-shard recovery.
 - Use 32-bit lane indexes in cached GF16 radix-4 plans on `std`.
+- Reserve GF16 decoder IFFT schedules up front on `std` using the scheduled
+  radix-4 block counts.
 - Add `ReedSolomon::shard_size_multiple()`, `join_to_writer()`, `with_par1_matrix()`,
   and programmatic parallel tuning options (`CodecOptionsBuilder::min_parallel_shard_bytes`,
   `min_bytes_per_job`, `auto_parallel_for_shard_size`). Leopard decoders honor

@@ -335,6 +335,18 @@ fn build_ifft_dit16_plan(mtrunc: usize, m: usize, skew_lut: &[u16]) -> IfftDit16
     }
 }
 
+#[cfg(feature = "std")]
+fn ifft_decode_stage4_counts(active: usize, lanes: usize) -> (usize, usize) {
+    let initial = if lanes >= 4 { active.div_ceil(4) } else { 0 };
+    let mut later = 0;
+    let mut span = 16;
+    while span <= lanes {
+        later += active.div_ceil(span);
+        span *= 4;
+    }
+    (initial, later)
+}
+
 fn build_ifft_decode_dit16_plan(
     mtrunc: usize,
     m: usize,
@@ -344,8 +356,13 @@ fn build_ifft_decode_dit16_plan(
     // skewLUT = fftSkew[:] (full table, no base offset)
     // skewLUT[iend-1] = fftSkew[iend-1]
     // Final stage: skewLUT[dist-1] = fftSkew[dist-1]
-    let mut initial_blocks = Vec::new();
-    let mut later_blocks = Vec::new();
+    #[cfg(feature = "std")]
+    let (mut initial_blocks, mut later_blocks) = {
+        let (initial, later) = ifft_decode_stage4_counts(mtrunc, m);
+        (Vec::with_capacity(initial), Vec::with_capacity(later))
+    };
+    #[cfg(not(feature = "std"))]
+    let (mut initial_blocks, mut later_blocks) = (Vec::new(), Vec::new());
     let mut dist = 1usize;
     let mut dist4 = 4usize;
 
