@@ -73,7 +73,7 @@ impl ReedSolomon<crate::galois_8::Field> {
         required: impl Fn(usize) -> bool,
         decode: impl FnOnce(&[bool], &mut [&mut [u8]], &[Option<&[u8]>]) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        let Some(len) = self.validate_leopard_reconstruction(shards, &required)? else {
+        let Some((len, _)) = self.validate_leopard_reconstruction(shards, &required)? else {
             return Ok(());
         };
         let present: SmallVec<[bool; 32]> = shards.iter().map(Option::is_some).collect();
@@ -806,12 +806,12 @@ impl<F: Field> ReedSolomon<F> {
         &self,
         slices: &mut [T],
         required: &impl Fn(usize) -> bool,
-    ) -> Result<Option<usize>, Error> {
+    ) -> Result<Option<(usize, usize)>, Error> {
         check_piece_count!(all => self, slices);
 
         let mut shard_len = None;
         let mut number_present = 0;
-        let mut has_required_missing = false;
+        let mut requested_outputs = 0;
         for (index, shard) in slices.iter_mut().enumerate() {
             let declared_len = shard.len();
             if let Some(data) = shard.get() {
@@ -835,16 +835,19 @@ impl<F: Field> ReedSolomon<F> {
                 if declared_len.is_some() {
                     return Err(Error::IncorrectShardSize);
                 }
-                has_required_missing |= required(index);
+                requested_outputs += usize::from(required(index));
             }
         }
         if number_present < self.data_shard_count() {
             return Err(Error::TooFewShardsPresent);
         }
-        if !has_required_missing {
+        if requested_outputs == 0 {
             return Ok(None);
         }
-        Ok(Some(shard_len.ok_or(Error::TooFewShardsPresent)?))
+        Ok(Some((
+            shard_len.ok_or(Error::TooFewShardsPresent)?,
+            requested_outputs,
+        )))
     }
 
     /// Validate every present shard before initializing recovery destinations.
@@ -862,11 +865,19 @@ impl<F: Field> ReedSolomon<F> {
             usize,
         ) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        let Some(shard_len) = self.validate_leopard_reconstruction(slices, &required)? else {
+        let Some((shard_len, requested_outputs)) =
+            self.validate_leopard_reconstruction(slices, &required)?
+        else {
             return Ok(());
         };
 
-        self.reconstruct_leopard_staged(slices, &required, reconstruct_fn, shard_len)
+        self.reconstruct_leopard_staged(
+            slices,
+            &required,
+            reconstruct_fn,
+            shard_len,
+            requested_outputs,
+        )
     }
 
     #[cfg_attr(all(feature = "std", target_arch = "x86_64"), inline(never))]
@@ -883,6 +894,7 @@ impl<F: Field> ReedSolomon<F> {
             usize,
         ) -> Result<(), Error>,
         shard_len: usize,
+        requested_outputs: usize,
     ) -> Result<(), Error> {
         // Bound inline staging to std x86; other targets retain the
         // existing heap-based staging path.
@@ -913,7 +925,10 @@ impl<F: Field> ReedSolomon<F> {
 
         let mut present: SmallVec<[bool; 32]> = SmallVec::with_capacity(slices.len());
         let mut input_data: SmallVec<[Option<&[u8]>; 32]> = SmallVec::with_capacity(slices.len());
-        let mut recovered: SmallVec<[Vec<u8>; 32]> = SmallVec::with_capacity(slices.len());
+        // Only requested destinations need staging storage. Preserve their
+        // shard indices and ascending publication order for fallible slots.
+        let mut recovered: SmallVec<[(usize, Vec<u8>); 32]> =
+            SmallVec::with_capacity(requested_outputs);
         for (index, shard) in slices.iter_mut().enumerate() {
             let data = shard.get();
             let is_present = data.is_some();
@@ -924,18 +939,18 @@ impl<F: Field> ReedSolomon<F> {
                     return Err(Error::IncorrectShardSize);
                 }
                 input_data.push(Some(bytes));
-                recovered.push(Vec::new());
             } else {
                 input_data.push(None);
-                recovered.push(if required(index) {
-                    vec![0; shard_len]
-                } else {
-                    Vec::new()
-                });
+                if required(index) {
+                    recovered.push((index, vec![0; shard_len]));
+                }
             }
         }
-        let mut outputs: SmallVec<[&mut [u8]; 32]> =
-            recovered.iter_mut().map(Vec::as_mut_slice).collect();
+        let mut outputs: SmallVec<[&mut [u8]; 32]> = SmallVec::with_capacity(present.len());
+        outputs.resize_with(present.len(), || &mut []);
+        for (index, bytes) in &mut recovered {
+            outputs[*index] = bytes;
+        }
         reconstruct_fn(
             &present,
             &mut outputs,
@@ -950,11 +965,8 @@ impl<F: Field> ReedSolomon<F> {
         // buffer). Decode first so that every slot marked present during
         // publication immediately receives valid bytes, even if a later slot
         // rejects its buffer. Unrequested shards are never initialized.
-        for (shard, bytes) in slices.iter_mut().zip(recovered) {
-            if bytes.is_empty() {
-                continue;
-            }
-            let data = match shard.get_or_initialize(shard_len) {
+        for (index, bytes) in recovered {
+            let data = match slices[index].get_or_initialize(shard_len) {
                 Ok(data) | Err(Ok(data)) => data,
                 Err(Err(error)) => return Err(error),
             };

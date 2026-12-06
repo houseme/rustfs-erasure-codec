@@ -160,3 +160,58 @@ fn expanded_small_staging_preserves_fallible_tuple_and_option_destinations() {
         assert_eq!(options[0].as_ref().unwrap().0.len(), 64);
     }
 }
+
+#[test]
+fn wide_leopard_staging_publishes_requested_slots_in_shard_order() {
+    let (data, parity, len) = (64, 8, 128);
+    for &family in FAMILIES {
+        let codec = ReedSolomon::with_options(
+            data,
+            parity,
+            CodecOptions::builder()
+                .codec_family(family)
+                .max_parallel_jobs(1)
+                .build(),
+        )
+        .unwrap();
+        let mut original: Vec<Vec<u8>> = (0..data + parity)
+            .map(|shard| {
+                (0..len)
+                    .map(|byte| (shard * 31 + byte * 17 + byte / 13) as u8)
+                    .collect()
+            })
+            .collect();
+        codec.encode(&mut original).unwrap();
+        let mut shards: Vec<_> = original
+            .iter()
+            .map(|bytes| {
+                (
+                    DifferingViews {
+                        declared: bytes.clone(),
+                        writable: bytes.clone(),
+                    },
+                    true,
+                )
+            })
+            .collect();
+        let (first, skipped, last) = (3, 11, data + 2);
+        for index in [first, skipped, last] {
+            shards[index].1 = false;
+            shards[index].0.writable.fill(0xa5);
+        }
+        shards[last].0.writable.truncate(len / 2);
+        let mut required = vec![false; data + parity];
+        required[first] = true;
+        required[last] = true;
+        assert_eq!(
+            codec.reconstruct_some(&mut shards, &required),
+            Err(Error::IncorrectShardSize)
+        );
+        assert!(shards[first].1);
+        assert_eq!(shards[first].0.writable, original[first]);
+        assert!(!shards[skipped].1);
+        assert_eq!(shards[skipped].0.writable, vec![0xa5; len]);
+        assert!(!shards[last].1);
+        assert_eq!(shards[last].0.writable, vec![0xa5; len / 2]);
+    }
+}

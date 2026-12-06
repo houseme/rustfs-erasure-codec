@@ -146,6 +146,21 @@ pub fn decode(text: &str) -> Result<String> {
             "    fn reconstruct_leopard_impl<"
         };
         text = source::method(&text, staging, |original, edit| {
+            if original.contains("let mut recovered: SmallVec<[(usize, Vec<u8>); 32]>") {
+                let observe = |phase| {
+                    format!(
+                        "        for (index, bytes) in &recovered {{ {LIB}span(\"leopard_decoded\",\"{phase}\",*index,bytes.as_ptr(),bytes.len(),Some(bytes.capacity()),\"heap\",true); }}"
+                    )
+                };
+                edit.before(
+                    "        let mut outputs: SmallVec<[&mut [u8]; 32]> =",
+                    &format!("{}\n", observe("prepared")),
+                )?;
+                return edit.after(
+                    "        drop(input_data);",
+                    &format!("\n{}", observe("decoded")),
+                );
+            }
             let (buffers, prepared, decoded, after) =
                 if original.contains("let mut recovered: SmallVec<[Vec<u8>; 32]>") {
                     (

@@ -38,7 +38,7 @@ fn complete_plans_bind_generated_bytes_and_every_written_member() {
         (
             // Current production source, including bounded caches and parallel workspaces.
             "dynamic",
-            "908470eba4023958b756ab2d3caeb0444a3307feb7d2b47a6caa52c2b89e013d",
+            "8e153235d8dc7c583cfe607d800f35f47e23287ce253e1c6eb76024ce982ec4c",
         ),
     ] {
         let original = original(root, variant);
@@ -338,8 +338,8 @@ fn leopard_observer_instruments_the_validated_heap_staging_helper() {
         .split_once("    fn reconstruct_leopard_small<")
         .unwrap()
         .0;
-    assert!(staged.contains("buffers(\"leopard_decoded\",\"prepared\",&recovered)"));
-    assert!(staged.contains("buffers(\"leopard_decoded\",\"decoded\",&recovered)"));
+    assert!(staged.contains("span(\"leopard_decoded\",\"prepared\",*index,bytes.as_ptr()"));
+    assert!(staged.contains("span(\"leopard_decoded\",\"decoded\",*index,bytes.as_ptr()"));
 }
 
 #[test]
