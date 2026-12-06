@@ -250,7 +250,8 @@ The radix-4 plan entries also use 32-bit lane indexes. The decoder reserves
 its inverse radix-4 schedules up front, and reserves the forward schedule at
 FFT widths of 64 lanes and above. For those widths, single-output pruning
 locates the radix-4 block at each stage directly. When pruning selects multiple
-outputs, the decoder visits the marked nodes in the stage’s bitmap range.
+outputs, the decoder follows marked radix-4 blocks and the corresponding
+pairs in the final radix-2 stage.
 [GF16 FFT plan measurements](docs/gf16-fft-final-pairs-2026-12-07.md)
 
 With all data shards available and at least twice as many data shards as parity

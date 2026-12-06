@@ -1414,6 +1414,19 @@ fn fft_dit_decode16_with_plan(
         let first_lane = 2 * pairs.start;
         let stride = work.lane_len();
         let lanes = work.lanes_mut(first_lane..2 * pairs.end);
+        if let (true, Some(FftTargets::Packed(words))) = (n >= 64, needed) {
+            // At the final stage each bitmap node corresponds to two adjacent lanes.
+            let first_node = (n + first_lane) / 2;
+            let span = 2 * stride;
+            for_each_marked_fft_node(words, first_node..first_node + pairs.len(), |node| {
+                let pair = node - first_node;
+                let offset = pair * span;
+                let (a, b) = lanes[offset..offset + span].split_at_mut(stride);
+                let log_m = tables.fft_skew[first_lane + 2 * pair];
+                fft_dit2_16(&mut a[..size], &mut b[..size], log_m, tables);
+            });
+            return;
+        }
         let skew = tables.fft_skew[first_lane..].iter().step_by(2);
         for (i, (lanes, &log_m)) in lanes.chunks_exact_mut(2 * stride).zip(skew).enumerate() {
             if needed.is_some_and(|needed| !needed.needs(n, first_lane + i * 2, 2)) {

@@ -57,6 +57,8 @@ All notable changes to this project are documented in this file.
   block directly at every stage when FFT pruning selects one output lane.
 - Traverse the marked bitmap nodes at each radix-4 stage for GF16 recovery
   with multiple pruned outputs on `std` and FFT widths of 64 lanes and above.
+- Visit marked pairs directly in the GF16 decoder’s final radix-2 stage on
+  that same multi-output path.
 - Add `ReedSolomon::shard_size_multiple()`, `join_to_writer()`, `with_par1_matrix()`,
   and programmatic parallel tuning options (`CodecOptionsBuilder::min_parallel_shard_bytes`,
   `min_bytes_per_job`, `auto_parallel_for_shard_size`). Leopard decoders honor
