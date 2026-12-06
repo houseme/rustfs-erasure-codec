@@ -895,8 +895,8 @@ fn leopard_gf16_wide_sparse_locator_recovers_mixed_erasures() {
 
 #[cfg(target_endian = "little")]
 #[test]
-fn leopard_gf16_bounded_transform_recovers_dense_and_wide_mixed_erasures() {
-    for (data, parity, lost_data) in [(480, 32, 16), (4093, 4, 1)] {
+fn leopard_gf16_transforms_recover_dense_and_wide_mixed_erasures() {
+    for (data, parity, lost_data) in [(480, 32, 16), (4093, 4, 1), (8190, 4, 1)] {
         let codec = galois_8::ReedSolomon::with_options(
             data,
             parity,

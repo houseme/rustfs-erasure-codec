@@ -328,6 +328,23 @@ pub(super) fn fwht16_mtrunc(data: &mut [u16], m: usize, mtrunc: usize) {
     }
 }
 
+/// Full-field locator transform for the std AArch64 wide-layout fallback.
+#[cfg(all(feature = "std", target_arch = "aarch64", target_endian = "little"))]
+#[inline(never)]
+pub(super) fn fwht16_wide_neon(data: &mut [u16; ORDER16], active: usize) {
+    assert!(active <= ORDER16);
+    let mut dist = 1;
+    while dist < ORDER16 {
+        let width = dist * 4;
+        // Every visited block is aligned to width, which divides ORDER16.
+        // The final visited block may extend past active but stays in data.
+        for start in (0..active).step_by(width) {
+            super::fwht_simd::radix4_block(data, start, dist);
+        }
+        dist = width;
+    }
+}
+
 /// Flexible-size FWHT for slices whose length is a power of 2 and <= ORDER16.
 ///
 /// Matches Go's `fwht(data, len)` — sequential radix-2 butterflies within each block.

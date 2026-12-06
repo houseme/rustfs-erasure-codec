@@ -80,3 +80,39 @@ unfavorable 16+8 encode results in at least one screen. No cause was isolated;
 the tests do not establish whether these effects arise from code layout,
 compiler decisions, scheduling or another factor. A future candidate needs
 fresh recovery, encode, target-matrix and compatibility validation.
+
+## Wide std AArch64 fallback
+
+The current path uses NEON radix-4 butterflies for the first full-field locator
+transform on little-endian AArch64 with `std` when the active work size exceeds
+8,192. The SIMD helper is outlined from the decode entry point. Its full-field
+array and aligned blocks preserve the truncated transform boundaries. Oracle
+tests compare the entire field with the scalar implementation, including
+nonzero input beyond the active prefix. Other targets, `no_std`, the bounded
+locator and the encoding transform continue to use their existing paths.
+
+The local macOS ARM64 release comparison uses `simd-accel`, one worker and
+`2c310c00` as the baseline. The locator probe directly invokes the existing
+full-field locator builder through an adapter. The recovery probe cycles 64
+erasure masks with one missing data shard and one missing parity shard,
+then requests the data shard. The warm control repeats one mask. Each process
+warms for 0.7–0.8 seconds and samples for at least 1.4 seconds. Both sides of
+each reported ABBA row stayed within 5% drift. Times are mean microseconds.
+
+| Layout width | Data+parity | Active positions | A1 | B1 | B2 | A2 | Locator change |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 16,384 | 8190+4 | 8,194 | 160.632 | 159.237 | 157.676 | 162.601 | −1.96% |
+| 32,768 | 16382+4 | 16,386 | 173.879 | 163.813 | 162.984 | 181.106 | −7.94% |
+| 65,536 | 32766+4 | 32,770 | 208.018 | 184.724 | 179.464 | 208.158 | −12.49% |
+
+| End-to-end workload | A1 | B1 | B2 | A2 | Mean change |
+|---|---:|---:|---:|---:|---:|
+| 8190+4, 64 B, cold recovery | 2544.887 | 2501.473 | 2453.854 | 2505.256 | −1.88% |
+| 16382+4, 64 B, cold recovery | 5127.371 | 5140.862 | 5182.968 | 5195.246 | +0.01% |
+| 32766+4, 64 B, cold recovery | 10768.104 | 10415.144 | 10799.389 | 10580.323 | −0.63% |
+| 8190+4, 64 B, warm recovery | 2330.266 | 2326.690 | 2293.702 | 2288.816 | +0.03% |
+| 4093+4, 64 B, bounded cold recovery | 1147.804 | 1158.520 | 1147.432 | 1136.310 | +0.96% |
+| 16+8, 64 KiB, encoding | 161.629 | 164.672 | 160.606 | 161.703 | +0.60% |
+The separate 16+8, 1 MiB encoding control measured A1–B1–B2–A2 means of
+2559.400, 2549.176, 2548.622, and 2559.765 µs. The mean change was −0.42%,
+with both same-side drifts below 0.03%.

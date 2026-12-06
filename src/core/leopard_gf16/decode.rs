@@ -203,6 +203,13 @@ fn compute_error_locs16(
 
     mark_locator_erasures(&mut err_locs, missing_parity, missing_data, driver);
 
+    #[cfg(all(feature = "std", target_arch = "aarch64", target_endian = "little"))]
+    if driver.work_size > MAX_BOUNDED_LOCATOR_ORDER {
+        super::ops::fwht16_wide_neon(&mut err_locs, driver.work_size);
+    } else {
+        fwht16_mtrunc(&mut err_locs, ORDER16, driver.work_size);
+    }
+    #[cfg(not(all(feature = "std", target_arch = "aarch64", target_endian = "little")))]
     fwht16_mtrunc(&mut err_locs, ORDER16, driver.work_size);
 
     #[cfg(all(target_arch = "aarch64", not(feature = "std")))]

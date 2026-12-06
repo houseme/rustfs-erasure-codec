@@ -836,3 +836,29 @@ fn gfni_layout_affine_model_matches_scalar_for_all_basis_and_multipliers() {
         }
     }
 }
+
+#[cfg(all(feature = "std", target_arch = "aarch64", target_endian = "little"))]
+#[test]
+fn wide_locator_neon_fwht_matches_scalar_at_partial_block_boundaries() {
+    let original = core::array::from_fn(|i| ((i * 7919) ^ (i >> 3)) as u16);
+    for active in [
+        0,
+        1,
+        15,
+        16,
+        127,
+        8192,
+        8193,
+        16384,
+        16385,
+        32769,
+        ORDER16 - 1,
+        ORDER16,
+    ] {
+        let mut expected = original;
+        let mut actual = original;
+        super::ops::fwht16_mtrunc(&mut expected, ORDER16, active);
+        super::ops::fwht16_wide_neon(&mut actual, active);
+        assert!(actual == expected, "active prefix {active}");
+    }
+}
