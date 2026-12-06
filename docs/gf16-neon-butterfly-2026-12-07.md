@@ -75,3 +75,34 @@ rotating 64 erasure masks. Every reported row passed the 5% drift gate.
 | `no_std` | 16+8 recovery, 64 B | 7.411 | 7.245 | −2.24% | −2.23% |
 | `no_std` | 16+8 recovery, 1 MiB | 6336.683 | 6334.488 | −0.03% | −0.05% |
 | `no_std` | 16,378+8 cold recovery, 64 B | 4105.940 | 3617.609 | −11.89% | −11.90% |
+
+## One NEON table load for 64-byte lanes
+
+When each work lane is 64 bytes, the two same-coefficient butterflies
+use one NEON kernel invocation. It loads eight vector lookup tables
+once and reuses them for both pairs across two 16-element iterations.
+The two pairs operate on disjoint lanes. Larger lane lengths keep the
+per-pair vector loops, including the existing scalar remainder handling.
+
+This comparison uses baseline `d45d660c` on macOS ARM64 with Rust
+1.100.1 and the single-worker ABBA/BAAB setup described above. The probe
+compared parity bytes and recovered shard contents for both builds.
+Times are mean microseconds per operation. Each row passed the 5%
+drift gate for both elapsed and thread CPU time.
+
+| Build | Workload | Baseline µs | Candidate µs | Elapsed change | Thread CPU change |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `std` | 10+4 encoding, 64 B | 0.391 | 0.389 | −0.48% | −0.48% |
+| `std` | 16+8 encoding, 64 B | 0.744 | 0.746 | +0.31% | +0.31% |
+| `std` | 16+8 encoding, 1 MiB | 2189.064 | 2196.706 | +0.35% | +0.27% |
+| `std` | 10+4 recovery, 64 B | 1.155 | 1.166 | +0.88% | +0.88% |
+| `std` | 16+8 recovery, 64 B | 2.304 | 2.276 | −1.21% | −1.20% |
+| `std` | 15+7 recovery, 64 KiB + 64 B | 413.108 | 412.836 | −0.07% | −0.07% |
+| `std` | 40+16 recovery, 64 KiB | 1016.352 | 1018.877 | +0.25% | +0.24% |
+| `std` | 16+8 recovery, 1 MiB | 6647.760 | 6675.019 | +0.41% | +0.40% |
+| `std` | 16,378+8 cold recovery, 64 B | 3338.703 | 3276.977 | −1.85% | −1.85% |
+| `no_std` | 16+8 encoding, 64 B | 0.828 | 0.817 | −1.40% | −1.41% |
+| `no_std` | 16+8 encoding, 1 MiB | 2191.344 | 2187.066 | −0.20% | −0.21% |
+| `no_std` | 16+8 recovery, 64 B | 7.963 | 7.893 | −0.87% | −0.84% |
+| `no_std` | 16+8 recovery, 1 MiB | 6736.806 | 6770.746 | +0.50% | +0.50% |
+| `no_std` | 16,378+8 cold recovery, 64 B | 4973.641 | 4586.340 | −7.79% | −7.77% |

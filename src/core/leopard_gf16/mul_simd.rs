@@ -47,6 +47,10 @@ use super::{ORDER16, ops::mul_log16};
 /// slices use the scalar path directly.
 pub(super) const SIMD_MIN_LEN: usize = 16;
 
+// A 64-byte lane occupies exactly two 16-element NEON iterations.
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+const PAIRED_NEON_LEN: usize = 32;
+
 /// Whether this target has a little-endian SIMD kernel (x86_64 with std for
 /// runtime feature detection, or aarch64 with its baseline NEON). Single source
 /// of truth for the dispatch gating in [`should_use_simd`].
@@ -301,8 +305,12 @@ pub(super) fn try_butterfly_pair_neon<const INVERSE: bool>(
     // SAFETY: NEON is baseline on AArch64. The four mutable slices are
     // disjoint and the checked lengths match.
     unsafe {
-        aarch64::butterfly_neon::<INVERSE>(x0, y0, &table);
-        aarch64::butterfly_neon::<INVERSE>(x1, y1, &table);
+        if len == PAIRED_NEON_LEN {
+            aarch64::butterfly_pair_neon::<INVERSE>(x0, y0, x1, y1, &table);
+        } else {
+            aarch64::butterfly_neon::<INVERSE>(x0, y0, &table);
+            aarch64::butterfly_neon::<INVERSE>(x1, y1, &table);
+        }
     }
     true
 }
@@ -569,7 +577,7 @@ mod gfni_butterfly {
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 mod aarch64 {
-    use super::{NibbleTables16, mulgf16_tabled_scalar};
+    use super::{NibbleTables16, PAIRED_NEON_LEN, mulgf16_tabled_scalar};
     use core::arch::aarch64::{
         vandq_u8, vdupq_n_u8, veorq_u8, vld1q_u8, vqtbl1q_u8, vshrq_n_u8, vst1q_u8, vuzp1q_u8,
         vuzp2q_u8, vzip1q_u8, vzip2q_u8,
@@ -584,7 +592,13 @@ mod aarch64 {
     ) {
         // SAFETY: The caller guarantees disjoint slices of equal length, and
         // multiplication mode only reads the input pointer.
-        unsafe { neon_core::<XOR, false, false>(out, input.as_ptr().cast_mut(), input.len(), t) };
+        unsafe {
+            neon_core::<XOR, false, false, 1>(
+                [(out.as_mut_ptr(), input.as_ptr().cast_mut())],
+                input.len(),
+                t,
+            )
+        };
     }
 
     #[target_feature(enable = "neon")]
@@ -594,17 +608,48 @@ mod aarch64 {
         t: &NibbleTables16,
     ) {
         // SAFETY: The caller guarantees two disjoint, equal-length mutable lanes.
-        unsafe { neon_core::<true, true, INVERSE>(out, input.as_mut_ptr(), input.len(), t) };
+        unsafe {
+            neon_core::<true, true, INVERSE, 1>(
+                [(out.as_mut_ptr(), input.as_mut_ptr())],
+                input.len(),
+                t,
+            )
+        };
     }
 
     #[target_feature(enable = "neon")]
-    unsafe fn neon_core<const XOR: bool, const BUTTERFLY: bool, const INVERSE: bool>(
-        out: &mut [u16],
-        input: *mut u16,
+    pub(super) unsafe fn butterfly_pair_neon<const INVERSE: bool>(
+        x0: &mut [u16],
+        y0: &mut [u16],
+        x1: &mut [u16],
+        y1: &mut [u16],
+        t: &NibbleTables16,
+    ) {
+        // SAFETY: The caller guarantees four disjoint 32-element mutable lanes.
+        unsafe {
+            neon_core::<true, true, INVERSE, 2>(
+                [
+                    (x0.as_mut_ptr(), y0.as_mut_ptr()),
+                    (x1.as_mut_ptr(), y1.as_mut_ptr()),
+                ],
+                PAIRED_NEON_LEN,
+                t,
+            )
+        };
+    }
+
+    #[target_feature(enable = "neon")]
+    unsafe fn neon_core<
+        const XOR: bool,
+        const BUTTERFLY: bool,
+        const INVERSE: bool,
+        const PAIRS: usize,
+    >(
+        pairs: [(*mut u16, *mut u16); PAIRS],
         n: usize,
         t: &NibbleTables16,
     ) {
-        // SAFETY: Both buffers cover n elements and are disjoint. Only the
+        // SAFETY: All buffers cover n elements and are disjoint. Only the
         // butterfly path writes to input. Full vector loads and stores are
         // contained within their 16-element chunks.
         unsafe {
@@ -619,80 +664,84 @@ mod aarch64 {
             let mask = vdupq_n_u8(0x0f);
 
             let chunks = n / 16;
-            let in_ptr = input.cast::<u8>();
-            let out_ptr = out.as_mut_ptr().cast::<u8>();
 
             for c in 0..chunks {
                 let off = c * 32; // 16 u16 = 32 bytes
-                let y0 = vld1q_u8(in_ptr.add(off));
-                let y1 = vld1q_u8(in_ptr.add(off + 16));
-                let (x0, x1) = if XOR || BUTTERFLY {
-                    (vld1q_u8(out_ptr.add(off)), vld1q_u8(out_ptr.add(off + 16)))
-                } else {
-                    (y0, y1)
-                };
-                let (p0, p1) = if INVERSE {
-                    (veorq_u8(y0, x0), veorq_u8(y1, x1))
-                } else {
-                    (y0, y1)
-                };
-                // De-interleave: even bytes = low plane, odd bytes = high plane.
-                let plane_lo = vuzp1q_u8(p0, p1);
-                let plane_hi = vuzp2q_u8(p0, p1);
-
-                let n0 = vandq_u8(plane_lo, mask);
-                let n1 = vshrq_n_u8::<4>(plane_lo);
-                let n2 = vandq_u8(plane_hi, mask);
-                let n3 = vshrq_n_u8::<4>(plane_hi);
-
-                let out_lo = veorq_u8(
-                    veorq_u8(vqtbl1q_u8(lo0, n0), vqtbl1q_u8(lo1, n1)),
-                    veorq_u8(vqtbl1q_u8(lo2, n2), vqtbl1q_u8(lo3, n3)),
-                );
-                let out_hi = veorq_u8(
-                    veorq_u8(vqtbl1q_u8(hi0, n0), vqtbl1q_u8(hi1, n1)),
-                    veorq_u8(vqtbl1q_u8(hi2, n2), vqtbl1q_u8(hi3, n3)),
-                );
-
-                // Re-interleave low/high planes back to LE u16 bytes.
-                let mut r0 = vzip1q_u8(out_lo, out_hi);
-                let mut r1 = vzip2q_u8(out_lo, out_hi);
-                if XOR || BUTTERFLY {
-                    r0 = veorq_u8(r0, x0);
-                    r1 = veorq_u8(r1, x1);
-                }
-                vst1q_u8(out_ptr.add(off), r0);
-                vst1q_u8(out_ptr.add(off + 16), r1);
-                if BUTTERFLY {
-                    let (r0, r1) = if INVERSE {
-                        (p0, p1)
+                for (output, input) in pairs {
+                    let in_ptr = input.cast::<u8>();
+                    let out_ptr = output.cast::<u8>();
+                    let y0 = vld1q_u8(in_ptr.add(off));
+                    let y1 = vld1q_u8(in_ptr.add(off + 16));
+                    let (x0, x1) = if XOR || BUTTERFLY {
+                        (vld1q_u8(out_ptr.add(off)), vld1q_u8(out_ptr.add(off + 16)))
                     } else {
-                        (veorq_u8(y0, r0), veorq_u8(y1, r1))
+                        (y0, y1)
                     };
-                    vst1q_u8(in_ptr.add(off), r0);
-                    vst1q_u8(in_ptr.add(off + 16), r1);
+                    let (p0, p1) = if INVERSE {
+                        (veorq_u8(y0, x0), veorq_u8(y1, x1))
+                    } else {
+                        (y0, y1)
+                    };
+                    // De-interleave: even bytes = low plane, odd bytes = high plane.
+                    let plane_lo = vuzp1q_u8(p0, p1);
+                    let plane_hi = vuzp2q_u8(p0, p1);
+
+                    let n0 = vandq_u8(plane_lo, mask);
+                    let n1 = vshrq_n_u8::<4>(plane_lo);
+                    let n2 = vandq_u8(plane_hi, mask);
+                    let n3 = vshrq_n_u8::<4>(plane_hi);
+
+                    let out_lo = veorq_u8(
+                        veorq_u8(vqtbl1q_u8(lo0, n0), vqtbl1q_u8(lo1, n1)),
+                        veorq_u8(vqtbl1q_u8(lo2, n2), vqtbl1q_u8(lo3, n3)),
+                    );
+                    let out_hi = veorq_u8(
+                        veorq_u8(vqtbl1q_u8(hi0, n0), vqtbl1q_u8(hi1, n1)),
+                        veorq_u8(vqtbl1q_u8(hi2, n2), vqtbl1q_u8(hi3, n3)),
+                    );
+
+                    // Re-interleave low/high planes back to LE u16 bytes.
+                    let mut r0 = vzip1q_u8(out_lo, out_hi);
+                    let mut r1 = vzip2q_u8(out_lo, out_hi);
+                    if XOR || BUTTERFLY {
+                        r0 = veorq_u8(r0, x0);
+                        r1 = veorq_u8(r1, x1);
+                    }
+                    vst1q_u8(out_ptr.add(off), r0);
+                    vst1q_u8(out_ptr.add(off + 16), r1);
+                    if BUTTERFLY {
+                        let (r0, r1) = if INVERSE {
+                            (p0, p1)
+                        } else {
+                            (veorq_u8(y0, r0), veorq_u8(y1, r1))
+                        };
+                        vst1q_u8(in_ptr.add(off), r0);
+                        vst1q_u8(in_ptr.add(off + 16), r1);
+                    }
                 }
             }
 
             let done = chunks * 16;
             if done < n {
-                let out = &mut out[done..];
-                if BUTTERFLY {
-                    let input = core::slice::from_raw_parts_mut(input.add(done), n - done);
-                    if INVERSE {
-                        for (&x, y) in out.iter().zip(input.iter_mut()) {
-                            *y ^= x;
+                for (output, input) in pairs {
+                    let out = core::slice::from_raw_parts_mut(output.add(done), n - done);
+                    if BUTTERFLY {
+                        let input = core::slice::from_raw_parts_mut(input.add(done), n - done);
+                        if INVERSE {
+                            for (&x, y) in out.iter().zip(input.iter_mut()) {
+                                *y ^= x;
+                            }
                         }
-                    }
-                    mulgf16_tabled_scalar::<true>(out, input, t);
-                    if !INVERSE {
-                        for (&x, y) in out.iter().zip(input.iter_mut()) {
-                            *y ^= x;
+                        mulgf16_tabled_scalar::<true>(out, input, t);
+                        if !INVERSE {
+                            for (&x, y) in out.iter().zip(input.iter_mut()) {
+                                *y ^= x;
+                            }
                         }
+                    } else {
+                        let input = core::slice::from_raw_parts(input.add(done), n - done);
+                        mulgf16_tabled_scalar::<XOR>(out, input, t);
                     }
-                } else {
-                    let input = core::slice::from_raw_parts(input.add(done), n - done);
-                    mulgf16_tabled_scalar::<XOR>(out, input, t);
                 }
             }
         }

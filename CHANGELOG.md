@@ -66,7 +66,8 @@ All notable changes to this project are documented in this file.
 - Fuse GF16 forward and inverse radix-2 butterflies into the NEON multiply
   loop on little-endian AArch64.
 - Reuse one GF16 lookup table for the two same-coefficient butterflies in
-  each little-endian AArch64 radix-4 block.
+  each little-endian AArch64 radix-4 block. For 64-byte lanes, load the table
+  into NEON registers once for both butterflies.
 - Cache the 16 fixed GF16 basis logarithms during little-endian AArch64
   table initialization.
 - Add `ReedSolomon::shard_size_multiple()`, `join_to_writer()`, `with_par1_matrix()`,
