@@ -224,6 +224,9 @@ pub(crate) fn encode_with_tables16<T: AsRef<[u8]>, U: AsRef<[u8]> + AsMut<[u8]>>
             // second whole-shard pass the split->user conversion used to need.
             for (idx, output) in parity.iter_mut().enumerate() {
                 let out_bytes = output.as_mut();
+                if out_bytes.is_empty() {
+                    continue;
+                }
                 super::ops::work_u16_to_user_bytes(
                     &work_views[idx][..size],
                     &mut out_bytes[offset * 2..end * 2],

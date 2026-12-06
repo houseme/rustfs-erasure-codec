@@ -702,6 +702,21 @@ pub(crate) fn reconstruct_with_tables16_with_options(
         return Ok(());
     }
 
+    // With all data present, a smaller parity transform replaces erasure
+    // planning and decoding. Keep multi-chunk workloads on the decode path.
+    if shard_size <= 2 * WORK_SIZE16
+        && data_shards / 2 >= parity_shards
+        && present[..data_shards].iter().all(|&present| present)
+    {
+        return super::super::leopard::regenerate_parity(
+            present,
+            outputs,
+            input_data,
+            data_shards,
+            super::super::leopard::leopard_gf16_encode,
+        );
+    }
+
     let driver = build_leopard_gf16_decode_driver(data_shards, parity_shards, shard_size)?;
     let shard_u16_len = shard_size / 2;
 

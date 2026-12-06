@@ -238,6 +238,11 @@ Leopard-family constraints:
 - all shard buffers must have the same length
 - `decode_idx(...)`, `update(...)`, and `encode_single*` remain Classic-only
 
+With all data shards available and at least twice as many data shards as parity
+shards, parity recovery can reuse the encoder for single-chunk shards (up to
+32 KiB for GF8 or 64 KiB for GF16). Selective recovery writes only the requested
+missing parity shards.
+
 ## Matrix Modes
 
 `CodecOptions::matrix_mode` applies to `CodecFamily::Classic`:

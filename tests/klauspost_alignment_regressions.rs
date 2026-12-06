@@ -747,3 +747,53 @@ fn strict_stream_validation_preserves_completed_blocks_and_can_be_reused() {
         assert!(permissive.verify(&mut [b"".as_slice(); 3]).unwrap());
     }
 }
+
+#[test]
+fn leopard_parity_only_recovery_preserves_present_and_unrequested_shards() {
+    for (family, data, parity, chunk_bytes) in [
+        (CodecFamily::LeopardGF8, 16, 5, 32 * 1024),
+        (CodecFamily::LeopardGF16, 32, 7, 64 * 1024),
+        (CodecFamily::LeopardGF16, 254, 3, 64 * 1024),
+    ] {
+        let codec = galois_8::ReedSolomon::with_options(
+            data,
+            parity,
+            CodecOptions::builder()
+                .codec_family(family)
+                .max_parallel_jobs(1)
+                .build(),
+        )
+        .unwrap();
+        let mut lengths = vec![64, chunk_bytes, chunk_bytes + 64];
+        if data > 64 {
+            lengths.truncate(1);
+        }
+        for len in lengths {
+            let mut shards: Vec<_> = (0..data + parity)
+                .map(|index| pattern_bytes(len, index))
+                .collect();
+            codec.encode(&mut shards).unwrap();
+            let mut recovered: Vec<_> = shards.iter().cloned().map(Some).collect();
+            let target = data + parity - 1;
+            recovered[data] = None;
+            recovered[target] = None;
+            let mut required = vec![false; data + parity];
+            required[target] = true;
+            codec.reconstruct_some(&mut recovered, &required).unwrap();
+            assert_eq!(recovered[target].as_ref(), Some(&shards[target]));
+            assert!(recovered[data].is_none());
+            for (index, shard) in recovered.iter().enumerate() {
+                if index != data {
+                    assert_eq!(shard.as_ref(), Some(&shards[index]));
+                }
+            }
+            codec.reconstruct(&mut recovered).unwrap();
+            assert!(
+                recovered
+                    .iter()
+                    .zip(shards.iter())
+                    .all(|(actual, expected)| actual.as_ref() == Some(expected))
+            );
+        }
+    }
+}

@@ -204,6 +204,9 @@ Leopard family 限制：
 - 所有分片缓冲区长度必须一致
 - `decode_idx(...)`、`update(...)`、`encode_single*` 仍然只适用于 Classic
 
+数据分片全部可用且数量至少为校验分片的两倍时，单块校验恢复可复用编码器。
+GF8 分片最大为 32 KiB，GF16 最大为 64 KiB。选择性恢复只写入请求的缺失校验分片。
+
 ## 矩阵模式
 
 `CodecOptions::matrix_mode` 只对 `CodecFamily::Classic` 生效：

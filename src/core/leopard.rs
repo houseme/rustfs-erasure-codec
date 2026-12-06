@@ -424,6 +424,32 @@ impl DecodeParallelism {
     }
 }
 
+pub(super) type EncodeShards = fn(usize, usize, &[&[u8]], &mut [&mut [u8]]) -> Result<(), Error>;
+
+// The decoder has already validated every present input and output length.
+// Treat present parity as read-only even when the caller supplied a view.
+pub(super) fn regenerate_parity(
+    present: &[bool],
+    outputs: &mut [&mut [u8]],
+    input_data: &[Option<&[u8]>],
+    data_shards: usize,
+    encode: EncodeShards,
+) -> Result<(), Error> {
+    use smallvec::SmallVec;
+
+    let data: SmallVec<[&[u8]; 64]> = input_data[..data_shards]
+        .iter()
+        .copied()
+        .collect::<Option<_>>()
+        .ok_or(Error::TooFewShardsPresent)?;
+    let mut parity: SmallVec<[&mut [u8]; 32]> = outputs[data_shards..]
+        .iter_mut()
+        .zip(&present[data_shards..])
+        .map(|(output, &present)| if present { &mut [][..] } else { &mut **output })
+        .collect();
+    encode(data_shards, parity.len(), &data, &mut parity)
+}
+
 /// Dispatch reconstruct to the Leopard GF16 Forney decoder.
 pub(crate) fn leopard_gf16_reconstruct(
     present: &[bool],

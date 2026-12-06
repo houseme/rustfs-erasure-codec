@@ -345,10 +345,20 @@ pub(super) fn encode_with_tables<T: AsRef<[u8]>, U: AsRef<[u8]> + AsMut<[u8]>>(
             );
 
             #[cfg(feature = "std")]
-            PROFILE8.add_output_writeback(parity.len() * size);
+            let mut outputs_written = 0;
             for (idx, output) in parity.iter_mut().enumerate() {
-                output.as_mut()[offset..end].copy_from_slice(&work[idx][..size]);
+                let output = output.as_mut();
+                if output.is_empty() {
+                    continue;
+                }
+                output[offset..end].copy_from_slice(&work[idx][..size]);
+                #[cfg(feature = "std")]
+                {
+                    outputs_written += 1;
+                }
             }
+            #[cfg(feature = "std")]
+            PROFILE8.add_output_writeback(outputs_written * size);
             offset = end;
         }
     });

@@ -1059,7 +1059,7 @@ impl<F: Field> ReedSolomon<F> {
         &self,
         data: &[T],
         parity: &mut [U],
-        encode_fn: fn(usize, usize, &[&[u8]], &mut [&mut [u8]]) -> Result<(), Error>,
+        encode_fn: leopard::EncodeShards,
     ) -> Result<(), Error> {
         let shard_len = data.first().ok_or(Error::TooFewDataShards)?.as_ref().len();
         let mut shards = LeopardByteShardViews::prepare::<F, _, _>(data, parity, shard_len)?;

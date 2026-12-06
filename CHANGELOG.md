@@ -16,6 +16,8 @@ All notable changes to this project are documented in this file.
 - Skip Leopard GF8 and GF16 forward FFT branches with no requested recovery outputs
   when repairing a small subset of shards (serial and parallel paths), and parallelize
   multi-chunk Leopard GF8 decoding across Rayon workers.
+- Reuse the Leopard encoder to rebuild requested parity in eligible single-chunk
+  layouts with all data shards present.
 - Add `ReedSolomon::shard_size_multiple()`, `join_to_writer()`, `with_par1_matrix()`,
   and programmatic parallel tuning options (`CodecOptionsBuilder::min_parallel_shard_bytes`,
   `min_bytes_per_job`, `auto_parallel_for_shard_size`). Leopard decoders honor
