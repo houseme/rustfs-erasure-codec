@@ -6,6 +6,7 @@ use smallvec::SmallVec;
 
 use crate::errors::Error;
 
+use super::fused::NEEDS_CONVERSION_SCRATCH;
 use super::ops::{
     fft_dit2_16, fft_dit4_16, fwht16_mtrunc, fwht16_variable, ifft_dit2_16, ifft_dit4_16,
     slice_xor_u16,
@@ -25,7 +26,7 @@ const MAX_CACHED_DECODE_BYTES: usize = 4 * 1024 * 1024;
 #[cfg(feature = "std")]
 fn cacheable_decode_size(lanes: usize, chunk_len: usize) -> bool {
     lanes
-        .saturating_add(1)
+        .saturating_add(usize::from(NEEDS_CONVERSION_SCRATCH))
         .saturating_mul(chunk_len)
         .saturating_mul(core::mem::size_of::<u16>())
         <= MAX_CACHED_DECODE_BYTES
@@ -33,8 +34,7 @@ fn cacheable_decode_size(lanes: usize, chunk_len: usize) -> bool {
 
 struct DecodeBuffers {
     work: FlatWork16,
-    // The std generic conversion fallback needs scratch. no_std conversion is
-    // fused, and the FFT routines do not use the scratch argument.
+    // Only the generic conversion fallback in standard builds needs scratch.
     scratch: Vec<u16>,
 }
 
@@ -42,15 +42,10 @@ impl DecodeBuffers {
     fn new(lanes: usize, chunk_len: usize) -> Self {
         Self {
             work: FlatWork16::new(lanes, chunk_len),
-            scratch: {
-                #[cfg(feature = "std")]
-                {
-                    alloc::vec![0; chunk_len]
-                }
-                #[cfg(not(feature = "std"))]
-                {
-                    Vec::new()
-                }
+            scratch: if NEEDS_CONVERSION_SCRATCH {
+                alloc::vec![0; chunk_len]
+            } else {
+                Vec::new()
             },
         }
     }
@@ -65,16 +60,11 @@ impl DecodeBuffers {
     }
 }
 
-// no_std conversion is fused, so its workspace is deliberately empty.
 #[inline(always)]
 fn conversion_scratch(scratch: &mut [u16], size: usize) -> &mut [u16] {
-    #[cfg(feature = "std")]
-    {
+    if NEEDS_CONVERSION_SCRATCH {
         &mut scratch[..size]
-    }
-    #[cfg(not(feature = "std"))]
-    {
-        let _ = size;
+    } else {
         scratch
     }
 }
@@ -1025,7 +1015,7 @@ pub(crate) fn reconstruct_with_tables16_with_options(
                         super::fused::work_mul_to_user(
                             &work.lane(work_idx)[..size],
                             &mut output[(offset - start) * 2..(end - start) * 2],
-                            &mut scratch[..size],
+                            conversion_scratch(scratch, size),
                             inv_err,
                             tables,
                         );
@@ -1099,8 +1089,7 @@ fn compute_reconstruct_chunk(
     tables: &LeopardGf16Tables,
     driver: &LeopardGf16DecodeDriver,
 ) -> Result<(), Error> {
-    #[cfg(feature = "std")]
-    if scratch.len() < size {
+    if NEEDS_CONVERSION_SCRATCH && scratch.len() < size {
         scratch.resize(size, 0);
     }
 
@@ -1615,9 +1604,12 @@ mod decode_driver_boundary_tests {
         }
     }
 
-    #[cfg(not(feature = "std"))]
+    #[cfg(any(
+        not(feature = "std"),
+        all(target_arch = "aarch64", target_endian = "little")
+    ))]
     #[test]
-    fn no_std_decode_workspace_does_not_allocate_conversion_scratch() {
+    fn fused_decode_workspace_has_no_conversion_scratch() {
         let buffers = super::DecodeBuffers::new(16, 32 * 1024);
         assert_eq!(buffers.scratch.capacity(), 0);
     }
@@ -1693,22 +1685,22 @@ mod decode_buffer_tests {
     #[test]
     fn decode_workspace_retention_preserves_small_buffers_across_oversized_calls() {
         assert!(!cacheable_decode_size(usize::MAX, usize::MAX));
-        assert!(!cacheable_decode_size(64, 32 * 1024));
+        assert!(!cacheable_decode_size(65, 32 * 1024));
+        let small_bytes = (16 + usize::from(NEEDS_CONVERSION_SCRATCH)) * 64 * 2;
         DECODE_BUFFER_CACHE.with(|cache| *cache.borrow_mut() = None);
         with_decode_buffers(16, 64, |buffers| {
-            assert_eq!(buffers.retained_bytes(), (16 + 1) * 64 * 2);
+            assert_eq!(buffers.retained_bytes(), small_bytes);
         });
         let warmed = DECODE_BUFFER_CACHE
             .with(|cache| cache.borrow().as_ref().unwrap().work.lane(0).as_ptr());
-        // FlatWork alone fits exactly; conversion/scaling scratch puts it over cap.
-        with_decode_buffers(64, 32 * 1024, |buffers| {
+        with_decode_buffers(65, 32 * 1024, |buffers| {
             assert!(buffers.retained_bytes() > MAX_CACHED_DECODE_BYTES);
         });
         DECODE_BUFFER_CACHE.with(|cache| {
             let cache = cache.borrow();
             let buffers = cache.as_ref().unwrap();
             assert_eq!(buffers.work.lane(0).as_ptr(), warmed);
-            assert_eq!(buffers.retained_bytes(), (16 + 1) * 64 * 2);
+            assert_eq!(buffers.retained_bytes(), small_bytes);
         });
         with_decode_buffers(16, 64, |buffers| {
             assert_eq!(buffers.work.lane(0).as_ptr(), warmed);
@@ -1719,12 +1711,13 @@ mod decode_buffer_tests {
     fn decode_retention_rechecks_actual_scratch_capacity() {
         DECODE_BUFFER_CACHE.with(|cache| *cache.borrow_mut() = None);
         // Equality is permitted, but any capacity growth must release the pair.
-        assert!(cacheable_decode_size(31, 64 * 1024));
-        with_decode_buffers(31, 64 * 1024, |buffers| {
+        let lanes = 32 - usize::from(NEEDS_CONVERSION_SCRATCH);
+        assert!(cacheable_decode_size(lanes, 64 * 1024));
+        with_decode_buffers(lanes, 64 * 1024, |buffers| {
             assert_eq!(buffers.retained_bytes(), MAX_CACHED_DECODE_BYTES);
         });
         DECODE_BUFFER_CACHE.with(|cache| assert!(cache.borrow().is_some()));
-        with_decode_buffers(31, 64 * 1024, |buffers| {
+        with_decode_buffers(lanes, 64 * 1024, |buffers| {
             buffers.scratch.reserve_exact(1);
             assert!(buffers.retained_bytes() > MAX_CACHED_DECODE_BYTES);
         });

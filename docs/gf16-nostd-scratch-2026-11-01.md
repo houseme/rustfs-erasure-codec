@@ -72,3 +72,39 @@ historical non-fast cases, 36 large GF8 cases and 12 6+2 cases. The
 all-features codec tests, formatting and all-target all-feature Clippy checks
 also passed on AArch64. The std cache policy and its existing lifecycle tests
 remain in place.
+
+## Standard AArch64 fused workspace
+
+The little-endian AArch64 decoder uses a fused NEON kernel for input
+conversion and multiplication and for output scaling and conversion. Its
+standard build now supplies an empty conversion buffer in both serial and
+parallel recovery. The workspace cache charges the actual lanes allocated.
+
+A 40+16 layout uses 64 transform lanes. With 64 KiB chunks, those lanes
+occupy exactly 4 MiB, so the workspace fits the per-thread cache. The
+earlier allocation included a separate 64 KiB conversion buffer and
+exceeded that limit. Workspaces above the cap remain transient.
+
+The allocation probe used Rust 1.100.1 release builds and baseline
+`98006f5d`. It initialized the field tables, reused caller-owned shard
+buffers and counted allocation and reallocation requests during recovery.
+The warm row ran a recovery before the measured call.
+
+| Operation | Baseline requests | Candidate requests | Baseline bytes | Candidate bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 16+8 cold recovery, 64 KiB | 12 | 11 | 2,230,996 | 2,165,460 |
+| 40+16 warm recovery, 64 KiB | 5 | 3 | 4,326,328 | 66,488 |
+
+Timing used paired ABBA and BAAB rounds in one ARM64 process with one
+worker and `simd-accel`. The probe checked recovered shard bytes. All rows
+passed the 5% same-side drift gate.
+
+| Workload | Baseline µs | Candidate µs | Elapsed change | Thread CPU change |
+| --- | ---: | ---: | ---: | ---: |
+| 10+4 recovery, 64 B | 1.524 | 1.514 | −0.61% | −0.62% |
+| 16+8 recovery, 64 B | 3.087 | 3.075 | −0.40% | −0.42% |
+| 15+7 recovery, 64 KiB + 64 B | 444.248 | 444.996 | +0.17% | +0.16% |
+| 16+8 recovery, 1 MiB | 7050.730 | 7047.783 | −0.04% | −0.05% |
+| 16,378+8 cold recovery, 64 B | 4904.500 | 4902.305 | −0.04% | +0.02% |
+| 40+16 warm recovery, 64 KiB | 1111.790 | 1095.394 | −1.47% | −1.47% |
+| 40+16 warm recovery, 128 KiB + 64 B | 2244.706 | 2226.188 | −0.82% | −0.82% |

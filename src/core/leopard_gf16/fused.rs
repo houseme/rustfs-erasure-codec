@@ -3,6 +3,11 @@
 
 use super::{LeopardGf16Tables, MODULUS16, ops};
 
+pub(super) const NEEDS_CONVERSION_SCRATCH: bool = cfg!(all(
+    feature = "std",
+    not(all(target_arch = "aarch64", target_endian = "little")),
+));
+
 #[cfg(all(
     rse_x86_gfni,
     feature = "std",
@@ -20,10 +25,9 @@ pub(super) fn user_to_work_mul(
 ) {
     assert_eq!(user.len(), out.len() * 2);
     assert!(user.len().is_multiple_of(64));
-    #[cfg(feature = "std")]
-    assert_eq!(scratch.len(), out.len());
-    #[cfg(not(feature = "std"))]
-    let _ = &scratch;
+    if NEEDS_CONVERSION_SCRATCH {
+        assert_eq!(scratch.len(), out.len());
+    }
     if log_m == MODULUS16 as u16 {
         ops::user_bytes_to_work_u16_into(user, out);
         return;
@@ -101,10 +105,9 @@ pub(super) fn work_mul_to_user(
 ) {
     assert_eq!(user.len(), work.len() * 2);
     assert!(user.len().is_multiple_of(64));
-    #[cfg(feature = "std")]
-    assert_eq!(scratch.len(), work.len());
-    #[cfg(not(feature = "std"))]
-    let _ = &scratch;
+    if NEEDS_CONVERSION_SCRATCH {
+        assert_eq!(scratch.len(), work.len());
+    }
     if log_m == MODULUS16 as u16 {
         ops::work_u16_to_user_bytes(work, user);
         return;

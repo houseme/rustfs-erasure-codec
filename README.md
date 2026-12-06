@@ -270,6 +270,9 @@ for the locator products.
 On AArch64 with `std`, GF16 recovery batches the formal derivative XOR across
 complete workspace lanes. It also clears the unused IFFT input suffix once per
 chunk and zeros complete padding lanes together.
+On little-endian AArch64, GF16 uses the fused recovery conversion path and
+can cache a 64-lane workspace with full 64 KiB chunks.
+[GF16 workspace measurements](docs/gf16-nostd-scratch-2026-11-01.md#standard-aarch64-fused-workspace) ·
 [GF16 derivative benchmarks](docs/gf16-derivative-grouping-2026-12-06.md) ·
 [GF16 padding benchmarks](docs/gf16-padding-clear-evaluation-2026-11-01.md#batched-padding-clear-on-aarch64)
 

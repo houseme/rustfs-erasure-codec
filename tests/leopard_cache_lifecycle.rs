@@ -13,7 +13,7 @@ static ENABLED: AtomicBool = AtomicBool::new(false);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
 static CALLS: AtomicUsize = AtomicUsize::new(0);
 static REQUESTED: AtomicUsize = AtomicUsize::new(0);
-static REQUESTS_OF_64K: AtomicUsize = AtomicUsize::new(0);
+static WORKSPACE_REQUESTS: AtomicUsize = AtomicUsize::new(0);
 static REQUESTS_OF_512: AtomicUsize = AtomicUsize::new(0);
 
 struct Counter;
@@ -26,12 +26,14 @@ fn add_live(bytes: usize) {
         PEAK.fetch_max(live, SeqCst);
     }
 }
-fn request(bytes: usize) {
+fn request(bytes: usize, align: usize) {
     if ENABLED.load(SeqCst) {
         CALLS.fetch_add(1, SeqCst);
         REQUESTED.fetch_add(bytes, SeqCst);
-        if bytes == 64 * 1024 {
-            REQUESTS_OF_64K.fetch_add(1, SeqCst);
+        // The 10+4 GF16 fixture has 16 lanes. The alignment distinguishes
+        // its flat workspace from a 1 MiB output buffer.
+        if bytes == 16 * LEN && align == 64 {
+            WORKSPACE_REQUESTS.fetch_add(1, SeqCst);
         }
         if bytes == 512 {
             REQUESTS_OF_512.fetch_add(1, SeqCst);
@@ -43,7 +45,7 @@ fn request(bytes: usize) {
 // Bookkeeping uses scalar atomics, allocates nothing, and never reads payloads.
 unsafe impl GlobalAlloc for Counter {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
-        request(layout.size());
+        request(layout.size(), layout.align());
         // SAFETY: forward the unchanged valid allocation layout.
         let ptr = unsafe { System.alloc(layout) };
         if !ptr.is_null() {
@@ -52,7 +54,7 @@ unsafe impl GlobalAlloc for Counter {
         ptr
     }
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
-        request(layout.size());
+        request(layout.size(), layout.align());
         // SAFETY: preserve the original layout and zero-initialization contract.
         let ptr = unsafe { System.alloc_zeroed(layout) };
         if !ptr.is_null() {
@@ -61,7 +63,7 @@ unsafe impl GlobalAlloc for Counter {
         ptr
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
-        request(new_size);
+        request(new_size, layout.align());
         // SAFETY: the caller supplies the live System allocation and valid size.
         let result = unsafe { System.realloc(ptr, layout, new_size) };
         if !result.is_null() {
@@ -87,7 +89,7 @@ struct Sample {
     after: usize,
     calls: usize,
     requested: usize,
-    requests_of_64k: usize,
+    workspace_requests: usize,
     requests_of_512: usize,
 }
 impl Sample {
@@ -104,7 +106,7 @@ fn measure(run: impl FnOnce()) -> Sample {
     PEAK.store(before, SeqCst);
     CALLS.store(0, SeqCst);
     REQUESTED.store(0, SeqCst);
-    REQUESTS_OF_64K.store(0, SeqCst);
+    WORKSPACE_REQUESTS.store(0, SeqCst);
     REQUESTS_OF_512.store(0, SeqCst);
     struct Stop;
     impl Drop for Stop {
@@ -122,7 +124,7 @@ fn measure(run: impl FnOnce()) -> Sample {
         after: LIVE.load(SeqCst),
         calls: CALLS.load(SeqCst),
         requested: REQUESTED.load(SeqCst),
-        requests_of_64k: REQUESTS_OF_64K.load(SeqCst),
+        workspace_requests: WORKSPACE_REQUESTS.load(SeqCst),
         requests_of_512: REQUESTS_OF_512.load(SeqCst),
     }
 }
@@ -288,7 +290,8 @@ fn alternating_cache_sizes_report_live_retention_and_concurrent_peaks() {
     }
     check_counter();
     let small = Arc::new(Encoded::new(10, 4));
-    let large = Arc::new(Encoded::new(40, 16));
+    let large = Arc::new(Encoded::new(80, 16));
+    let scratch_lanes = usize::from(!cfg!(target_arch = "aarch64"));
     // Populate both process-wide immutable decode plans before the workers;
     // workers only warm the small mutable workspace in their own TLS cache.
     let (warm_small, warm_large) = (small.clone(), large.clone());
@@ -373,8 +376,8 @@ fn alternating_cache_sizes_report_live_retention_and_concurrent_peaks() {
                 valid &= (sample.retained_delta() - retained).abs() <= 4096;
                 valid &= sample.peak >= sample.before.max(sample.after);
                 let payload = if oversized {
-                    // 64 FFT lanes, one scratch lane and one temporary output.
-                    threads * 66 * LEN
+                    // Transform lanes, conversion scratch when needed and one output.
+                    threads * (128 + scratch_lanes + 1) * LEN
                 } else {
                     threads * LEN
                 };
@@ -442,8 +445,8 @@ fn broadcast_warms_every_worker_for_repeated_parallel_recovery() {
     let mut two_jobs = Recovery::new(&large);
     let cold = measure(|| assert!(pool.install(|| two_jobs.recover())));
     assert!(
-        cold.requests_of_64k >= 1,
-        "cold recovery did not request a 64 KiB buffer: {cold:?}"
+        cold.workspace_requests >= 1,
+        "cold recovery did not request a worker workspace: {cold:?}"
     );
 
     let live_before = LIVE.load(SeqCst);
@@ -468,33 +471,33 @@ fn broadcast_warms_every_worker_for_repeated_parallel_recovery() {
         for repetition in 0..8 {
             let sample = measure(|| assert!(pool.install(|| recovery.recover())));
             assert_eq!(
-                sample.requests_of_64k, 0,
-                "warm pool requested a 64 KiB allocation: jobs={jobs}, repetition={repetition}, sample={sample:?}"
+                sample.workspace_requests, 0,
+                "warm pool requested a worker workspace: jobs={jobs}, repetition={repetition}, sample={sample:?}"
             );
         }
     }
 
     // Oversized serial recovery uses local work and preserves each worker's
     // small cache. Both parallel job counts remain warm without another broadcast.
-    let oversized = Arc::new(Encoded::new(40, 16));
+    let oversized = Arc::new(Encoded::new(80, 16));
     exercise_every_worker(&pool, &oversized);
     let after_oversized_two_jobs = measure(|| assert!(pool.install(|| two_jobs.recover())));
     assert_eq!(
-        after_oversized_two_jobs.requests_of_64k, 0,
+        after_oversized_two_jobs.workspace_requests, 0,
         "oversized recovery evicted a warm worker workspace: {after_oversized_two_jobs:?}"
     );
     let after_oversized_four_jobs = measure(|| assert!(pool.install(|| four_jobs.recover())));
     assert_eq!(
-        after_oversized_four_jobs.requests_of_64k, 0,
+        after_oversized_four_jobs.workspace_requests, 0,
         "four-job recovery lost a warm workspace: {after_oversized_four_jobs:?}"
     );
     println!(
-        "GF16_WORKER_WARMUP workers={WORKERS} cold_64k_requests={} cold_requested_bytes={} cold_live_delta={} broadcast_live_delta={} subsequent_calls=16 after_oversized_two_jobs_64k_requests={} after_oversized_four_jobs_64k_requests={}",
-        cold.requests_of_64k,
+        "GF16_WORKER_WARMUP workers={WORKERS} cold_workspace_requests={} cold_requested_bytes={} cold_live_delta={} broadcast_live_delta={} subsequent_calls=16 after_oversized_two_jobs_workspace_requests={} after_oversized_four_jobs_workspace_requests={}",
+        cold.workspace_requests,
         cold.requested,
         cold.retained_delta(),
         live_after as i128 - live_before as i128,
-        after_oversized_two_jobs.requests_of_64k,
-        after_oversized_four_jobs.requests_of_64k
+        after_oversized_two_jobs.workspace_requests,
+        after_oversized_four_jobs.workspace_requests
     );
 }

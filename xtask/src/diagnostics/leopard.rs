@@ -258,10 +258,15 @@ mod tests {
         );
         assert!(!observed.contains("buffers.out_scratch"));
         assert_eq!(observed.matches("span(\"leopard_out_scratch\"").count(), 2);
-        // Current serial code uses the no-std-aware helper while the parallel
-        // std-only path still uses a direct slice. Older snapshots use direct
-        // slices in both paths; both shapes must remain observable.
-        let previous_fused = current
+        // Current code uses the helper in both paths. Earlier snapshots can
+        // have a direct slice in the parallel path or in both paths.
+        let previous_parallel_slice = current.replacen(
+            "conversion_scratch(scratch, size),\n                            inv_err,",
+            "&mut scratch[..size],\n                            inv_err,",
+            1,
+        );
+        assert_ne!(previous_parallel_slice, current);
+        let previous_fused = previous_parallel_slice
             .replacen(
                 "conversion_scratch(scratch, size),\n                    inv_err,",
                 "&mut scratch[..size],\n                    inv_err,",
@@ -331,7 +336,13 @@ mod tests {
         let observed = gf16(&separate).unwrap();
         assert!(observed.contains("buffers.out_scratch"));
         assert_eq!(observed.matches("span(\"leopard_out_scratch\"").count(), 4);
-        for source in [&current, &previous_fused, &legacy, &separate] {
+        for source in [
+            &current,
+            &previous_parallel_slice,
+            &previous_fused,
+            &legacy,
+            &separate,
+        ] {
             let observed = gf16(source).unwrap();
             let original: Vec<_> = observed
                 .lines()
@@ -352,7 +363,8 @@ mod tests {
         }
         for invalid in [
             current.replacen("conversion_scratch(scratch, size),\n                    inv_err,", "conversion_scratch(other, size),\n                    inv_err,", 1),
-            current.replacen("&mut scratch[..size],\n                            inv_err,", "&mut other[..size],\n                            inv_err,", 1),
+            current.replacen("conversion_scratch(scratch, size),\n                            inv_err,", "conversion_scratch(other, size),\n                            inv_err,", 1),
+            previous_parallel_slice.replacen("&mut scratch[..size],\n                            inv_err,", "&mut other[..size],\n                            inv_err,", 1),
             current.replacen("for ((_, output), &(work_idx, inv_err)) in outputs.iter_mut().zip(&missing) {", &format!("{alias}\n            for ((_, output), &(work_idx, inv_err)) in outputs.iter_mut().zip(&missing) {{"), 1),
             legacy.replace(alias, "let out_scratch = unknown();"),
             legacy.replacen(alias, &format!("{alias}\n            {alias}"), 1),

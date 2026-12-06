@@ -368,6 +368,10 @@ mod allocations {
         slots[0].mark_missing();
         codec.reconstruct(&mut slots).unwrap();
 
+        let scratch_lanes = usize::from(!cfg!(all(
+            target_arch = "aarch64",
+            target_endian = "little"
+        )));
         let mut within_budget = true;
         for repetition in 0..3 {
             for len in [32 * 1024, 64 * 1024, 128 * 1024 + 64] {
@@ -393,21 +397,21 @@ mod allocations {
                 .join()
                 .unwrap();
                 let chunk_bytes = len.min(64 * 1024);
-                // 16 FFT lanes, one conversion/scaling buffer, the requested
+                // FFT lanes, conversion storage when needed, the requested
                 // temporary output, and a small allowance for API metadata.
-                let budget = 17 * chunk_bytes + len + 4096;
+                let budget = (16 + scratch_lanes) * chunk_bytes + len + 4096;
                 println!(
                     "GF16_COLD_RESOURCE repetition={repetition} len={len} calls={calls} bytes={bytes} budget={budget}"
                 );
                 within_budget &= bytes <= budget;
             }
         }
-        // With 64 transform lanes, removing one scratch brings 64000-byte
-        // shards below 4 MiB. Full 64 KiB chunks must still be released.
+        // Use one layout whose full chunk fits exactly without scratch and
+        // one whose workspace exceeds the limit even without it.
         for repetition in 0..3 {
-            for len in [64000, 64 * 1024] {
+            for (data, lanes, len) in [(40, 64, 64000), (40, 64, 64 * 1024), (80, 128, 64 * 1024)] {
                 let (bytes, calls) = std::thread::spawn(move || {
-                    let (codec, expected) = fixture(40, 16, len, 1, 53 + repetition);
+                    let (codec, expected) = fixture(data, 16, len, 1, 53 + repetition);
                     let mut slots: Vec<_> = expected
                         .iter()
                         .cloned()
@@ -429,7 +433,7 @@ mod allocations {
                 })
                 .join()
                 .unwrap();
-                let workspace_bytes = 65 * len;
+                let workspace_bytes = (lanes + scratch_lanes) * len;
                 let cacheable = workspace_bytes <= 4 * 1024 * 1024;
                 println!(
                     "GF16_CACHE_RESOURCE repetition={repetition} len={len} cacheable={cacheable} calls={calls} bytes={bytes} workspace_bytes={workspace_bytes}"
@@ -437,7 +441,7 @@ mod allocations {
                 within_budget &= if cacheable {
                     bytes <= len + 4096
                 } else {
-                    bytes >= 64 * len && bytes <= workspace_bytes + len + 4096
+                    bytes >= lanes * len && bytes <= workspace_bytes + len + 4096
                 };
             }
         }
