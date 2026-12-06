@@ -1343,6 +1343,17 @@ fn fft_dit_decode16_with_plan(
 }
 
 fn compute_formal_derivative16(work: &mut FlatWork16, n: usize, size: usize) {
+    #[cfg(all(feature = "std", target_arch = "aarch64"))]
+    if size == work.lane(0).len() {
+        // With power-of-two n, both groups fit around every split. Keep the
+        // original split order so each group sees earlier XORs as before.
+        for mid in 1..n {
+            let width = mid & !(mid - 1);
+            let (lo, hi) = work.adjacent_lane_groups(mid, width);
+            slice_xor_u16(lo, hi);
+        }
+        return;
+    }
     for i in 1..n {
         let width = ((i ^ (i - 1)) + 1) >> 1;
         for j in 0..width {
@@ -1504,6 +1515,37 @@ fn dit4_decode_pairwise_16(
 
 #[cfg(test)]
 mod decode_driver_boundary_tests {
+    #[cfg(all(feature = "std", target_arch = "aarch64"))]
+    #[test]
+    fn grouped_derivative_matches_ordered_lane_xor() {
+        use super::{FlatWork16, Vec, alloc::vec};
+
+        for n in [2usize, 4, 16, 128] {
+            let lane_len = 96;
+            for size in [32, 64, lane_len] {
+                let mut work = FlatWork16::new(n, lane_len);
+                let mut reference = vec![vec![0u16; lane_len]; n];
+                for (i, lane) in reference.iter_mut().enumerate() {
+                    for (j, value) in lane.iter_mut().enumerate() {
+                        *value = ((i * 0x9e37) ^ (j * 0xc2b3) ^ (i * j * 127)) as u16;
+                    }
+                    work.lane_mut(i).copy_from_slice(lane);
+                }
+                for mid in 1..n {
+                    let width = 1 << mid.trailing_zeros();
+                    let (before, after) = reference.split_at_mut(mid);
+                    for (lo, hi) in before[mid - width..].iter_mut().zip(after) {
+                        for j in 0..size {
+                            lo[j] ^= hi[j];
+                        }
+                    }
+                }
+                super::compute_formal_derivative16(&mut work, n, size);
+                assert_eq!((0..n).map(|i| work.lane(i)).collect::<Vec<_>>(), reference);
+            }
+        }
+    }
+
     #[cfg(not(feature = "std"))]
     #[test]
     fn no_std_decode_workspace_does_not_allocate_conversion_scratch() {

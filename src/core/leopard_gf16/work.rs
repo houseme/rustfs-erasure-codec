@@ -72,6 +72,24 @@ impl FlatWork16 {
         unsafe { core::slice::from_raw_parts_mut(self.ptr.add(start), self.lane_len) }
     }
 
+    /// Borrow two adjacent groups of complete lanes on either side of `mid`.
+    #[cfg(all(feature = "std", target_arch = "aarch64"))]
+    #[inline]
+    pub(super) fn adjacent_lane_groups(
+        &mut self,
+        mid: usize,
+        width: usize,
+    ) -> (&mut [u16], &[u16]) {
+        assert!(width <= mid && mid <= self.lanes && width <= self.lanes - mid);
+        let start = (mid - width) * self.lane_len;
+        let len = width * self.lane_len;
+        // SAFETY: The checked lane indices confine both complete groups to
+        // the initialized allocation. The mutable borrow owns this range.
+        let groups = unsafe { core::slice::from_raw_parts_mut(self.ptr.add(start), 2 * len) };
+        let (lo, hi) = groups.split_at_mut(len);
+        (lo, hi)
+    }
+
     /// Borrow disjoint lane views for the callback's operation.
     /// References never enter the cached work owner.
     pub(crate) fn with_lane_views<R>(

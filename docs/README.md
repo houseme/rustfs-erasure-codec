@@ -21,6 +21,7 @@ This directory contains development documentation, design documents, benchmark r
 | [gf16-encoder-active-work-follow-up-2026-10-26.md](gf16-encoder-active-work-follow-up-2026-10-26.md) | Retired GF16 encoder scratch, active work budgets and cold/warm allocation evidence |
 | [leopard-lane-view-follow-up-2026-10-26.md](leopard-lane-view-follow-up-2026-10-26.md) | Reusable GF8/GF16 lane views across chunks, tail correctness and bounded allocation counts |
 | [gf16-parallel-views-follow-up-2026-10-26.md](gf16-parallel-views-follow-up-2026-10-26.md) | GF16 parallel output views bounded by existing job groups, with all-thread allocation evidence |
+| [gf16-derivative-grouping-2026-12-06.md](gf16-derivative-grouping-2026-12-06.md) | Grouped XOR for GF16 recovery on AArch64 and end-to-end timings |
 | [verify-workload-follow-up-2026-10-26.md](verify-workload-follow-up-2026-10-26.md) | Complete verification resource catalog, validation precedence and exact wide view capacity |
 | [gf16-cache-lifecycle-follow-up-2026-10-26.md](gf16-cache-lifecycle-follow-up-2026-10-26.md) | Concurrent small/oversized cache lifecycle, live allocation peaks and policy trade-offs |
 | [update-tail-follow-up-2026-10-26.md](update-tail-follow-up-2026-10-26.md) | Incremental update delta capacity, short-tail and growth trade-offs, deterministic cache-probe warmup |

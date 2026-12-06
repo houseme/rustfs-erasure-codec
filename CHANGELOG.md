@@ -38,6 +38,8 @@ All notable changes to this project are documented in this file.
   reduction on the same AArch64 recovery path.
 - Process eight adjacent radix-4 blocks per NEON iteration in the first stage
   of each full-field locator transform on little-endian AArch64 with `std`.
+- XOR complete lane groups in the GF16 recovery derivative on AArch64 with
+  `std`, using existing workspace storage.
 - Add `ReedSolomon::shard_size_multiple()`, `join_to_writer()`, `with_par1_matrix()`,
   and programmatic parallel tuning options (`CodecOptionsBuilder::min_parallel_shard_bytes`,
   `min_bytes_per_job`, `auto_parallel_for_shard_size`). Leopard decoders honor

@@ -212,6 +212,9 @@ GF16 恢复可直接计算稀疏错误定位器。擦除位置和校验填充合
 两次 Walsh 变换的首阶段均以 NEON 批量处理相邻的 radix-4 蝶形，逐点乘积使用向量化的 32 位模约减。
 [GF16 定位器变换性能记录](docs/gf16-truncated-fwht-evaluation-2026-11-01.md#interleaved-neon-for-the-first-radix-4-stage)
 
+在启用 `std` 的 ARM64 上，GF16 恢复会对完整的工作区分片批量执行形式导数异或。
+[GF16 恢复性能记录](docs/gf16-derivative-grouping-2026-12-06.md)
+
 GF16 正向 FFT 剪枝在单目标时直接使用分片位置，多目标时使用紧凑位图。
 通过 `ReconstructShard` 恢复时，Leopard 只暂存请求的缺失分片，并按分片顺序写回。解码器只为请求的分片绑定可写视图。
 
