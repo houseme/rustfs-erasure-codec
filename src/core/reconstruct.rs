@@ -52,7 +52,7 @@ impl ReedSolomon<crate::galois_8::Field> {
                     inputs,
                     self.data_shard_count(),
                     self.parity_shard_count(),
-                    self.options.max_parallel_jobs,
+                    self.options.leopard_parallelism,
                 )
             } else {
                 super::leopard::leopard_gf16_reconstruct(
@@ -61,7 +61,7 @@ impl ReedSolomon<crate::galois_8::Field> {
                     inputs,
                     self.data_shard_count(),
                     self.parity_shard_count(),
-                    self.options.max_parallel_jobs,
+                    self.options.leopard_parallelism,
                 )
             }
         })
@@ -771,7 +771,7 @@ impl<F: Field> ReedSolomon<F> {
                         inputs,
                         data,
                         parity,
-                        self.options.max_parallel_jobs,
+                        self.options.leopard_parallelism,
                     )
                 },
             );
@@ -787,7 +787,7 @@ impl<F: Field> ReedSolomon<F> {
                         inputs,
                         data,
                         parity,
-                        self.options.max_parallel_jobs,
+                        self.options.leopard_parallelism,
                     )
                 },
             );
@@ -1052,7 +1052,7 @@ impl<F: Field> ReedSolomon<F> {
                     inputs,
                     data,
                     parity,
-                    self.options.max_parallel_jobs,
+                    self.options.leopard_parallelism,
                 )
             },
         )
@@ -1073,7 +1073,7 @@ impl<F: Field> ReedSolomon<F> {
                     inputs,
                     data,
                     parity,
-                    self.options.max_parallel_jobs,
+                    self.options.leopard_parallelism,
                 )
             },
         )

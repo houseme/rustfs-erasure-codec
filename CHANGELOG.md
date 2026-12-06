@@ -16,13 +16,14 @@ All notable changes to this project are documented in this file.
 - Skip Leopard GF8 and GF16 forward FFT branches with no requested recovery outputs
   when repairing a small subset of shards (serial and parallel paths), and parallelize
   multi-chunk Leopard GF8 decoding across Rayon workers.
-- Add `ReedSolomon::shard_size_multiple()`, `join_to_writer()`, `MatrixMode::Par1`,
+- Add `ReedSolomon::shard_size_multiple()`, `join_to_writer()`, `with_par1_matrix()`,
   and programmatic parallel tuning options (`CodecOptionsBuilder::min_parallel_shard_bytes`,
-  `min_bytes_per_job`, `auto_parallel_for_shard_size`).
+  `min_bytes_per_job`, `auto_parallel_for_shard_size`). Leopard decoders honor
+  the configured thresholds while retaining their default FFT chunk sizes.
 - Expand streaming APIs with `stream::StreamCodec`, `split_stream`, `join_stream`,
   `reconstruct_data_stream_from` (and `reconstruct_data_stream_from_with_workspace`),
-  independent read/write concurrency settings (`StreamOptions::with_read_io_mode` /
-  `with_write_io_mode`), and parallel block-level compute during stream reconstruction.
+  independent read/write scheduling and an opt-in strict input mode on `StreamCodec`,
+  and parallel block-level compute during stream reconstruction.
 - Remove redundant `package.homepage` entry from `Cargo.toml`.
 
 ## 9.1.0 - 2026-11-13

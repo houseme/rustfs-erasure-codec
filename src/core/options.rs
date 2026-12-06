@@ -66,10 +66,6 @@ pub enum LeopardMode {
 /// - [`Vandermonde`](MatrixMode::Vandermonde): Standard Vandermonde matrix.
 /// - [`Cauchy`](MatrixMode::Cauchy): Cauchy matrix construction.
 /// - [`JerasureLike`](MatrixMode::JerasureLike): Jerasure-compatible matrix layout.
-/// - [`Par1`](MatrixMode::Par1): Legacy PARv1 transposed Vandermonde matrix
-///   matching `klauspost/reedsolomon`'s `WithPAR1Matrix()`. Note that PARv1's
-///   construction can produce singular submatrices for certain erasure patterns;
-///   use only for PARv1 interoperability.
 /// - [`Custom`](MatrixMode::Custom): User-supplied matrix via
 ///   [`ReedSolomon::with_custom_matrix`](crate::ReedSolomon::with_custom_matrix).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -77,7 +73,6 @@ pub enum MatrixMode {
     Vandermonde,
     Cauchy,
     JerasureLike,
-    Par1,
     Custom,
 }
 
@@ -135,11 +130,13 @@ pub struct CodecOptions {
     /// `0` means automatic (uses `available_parallelism()`). Default: `0`.
     pub max_parallel_jobs: usize,
     /// Minimum shard size in bytes before parallel execution is considered.
-    /// `0` uses the default policy threshold (or `RS_PARALLEL_POLICY_MIN_PARALLEL_SHARD_BYTES`).
+    /// Applies to Classic operations and Leopard reconstruction. `0` uses
+    /// the backend default or `RS_PARALLEL_POLICY_MIN_PARALLEL_SHARD_BYTES`.
     /// Mirrors `klauspost/reedsolomon`'s `WithMinSplitSize`. Default: `0`.
     pub min_parallel_shard_bytes: usize,
     /// Minimum bytes processed per parallel job when partitioning work.
-    /// `0` uses the default policy threshold (or `RS_PARALLEL_POLICY_MIN_BYTES_PER_JOB`).
+    /// Applies to Classic operations and Leopard reconstruction. `0` uses
+    /// the backend default or `RS_PARALLEL_POLICY_MIN_BYTES_PER_JOB`.
     /// Default: `0`.
     pub min_bytes_per_job: usize,
 }

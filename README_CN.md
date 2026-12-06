@@ -211,8 +211,9 @@ Leopard family 限制：
 - `Vandermonde`
 - `Cauchy`
 - `JerasureLike`
-- `Par1`（兼容旧版 PARv1，部分擦除模式可能出现奇异子矩阵）
 - `Custom`
+
+通过 `ReedSolomon::with_par1_matrix(...)` 读取或生成旧版 PARv1 校验。某些擦除组合会产生奇异解码矩阵。
 
 如需兼容既有 classic 载荷布局，保持 `MatrixMode::Vandermonde`。
 
@@ -275,7 +276,8 @@ assert!(slots[5].is_present());
 - `reconstruct_stream(...)`：兼容原有 `Cursor<Vec<u8>>` 调用
 - `split_stream(...)` / `join_stream(...)`：有界内存流式切分与合并
 
-`StreamOptions` 支持通过 `with_read_io_mode(...)` 和 `with_write_io_mode(...)` 独立配置读写 I/O 并发策略，大块恢复计算会按编解码器的 `ParallelPolicy` 自动并行化。
+用 `StreamCodec::with_read_io_mode(...)` 和 `with_write_io_mode(...)` 独立配置读写调度。大块恢复使用编解码器的 `ParallelPolicy`。
+启用 `StreamCodec::with_strict_validation(true)` 后，流式编码和校验要求输入等长且非空。长度错误时保留先前已写入的校验块。默认编码仍会补零。
 
 重复处理时，可创建 `stream::StreamWorkspace::new()`，作为最后一个参数传给
 `encode_stream_with_workspace`、`verify_stream_with_workspace`、

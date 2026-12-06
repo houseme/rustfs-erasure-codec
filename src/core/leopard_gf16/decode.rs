@@ -1,3 +1,4 @@
+use crate::core::leopard::DecodeParallelism;
 extern crate alloc;
 
 use alloc::vec::Vec;
@@ -671,7 +672,7 @@ pub(crate) fn reconstruct_with_tables16(
         data_shards,
         parity_shards,
         tables,
-        0,
+        DecodeParallelism::default(),
     )
 }
 
@@ -683,10 +684,10 @@ pub(crate) fn reconstruct_with_tables16_with_options(
     data_shards: usize,
     parity_shards: usize,
     tables: &LeopardGf16Tables,
-    max_parallel_jobs: usize,
+    parallelism: DecodeParallelism,
 ) -> Result<(), Error> {
     #[cfg(not(feature = "std"))]
-    let _ = max_parallel_jobs;
+    let _ = parallelism;
     let shard_size = super::super::reconstruct::validate_leopard_decode_buffers(
         present,
         outputs,
@@ -785,22 +786,52 @@ pub(crate) fn reconstruct_with_tables16_with_options(
     // larger than one chunk parallelise across the rayon pool. Single-chunk shards
     // (<= 64 KiB) and `no_std` take the serial path, reusing one set of buffers.
     #[cfg(feature = "std")]
-    if max_parallel_jobs != 1 && shard_u16_len.div_ceil(driver.chunk_size) >= 2 {
-        return reconstruct_chunks_parallel(
-            &driver,
-            present,
-            outputs,
-            input_data,
-            err_locs,
-            ifft_plan,
-            fft_plan,
-            tables,
-            &missing,
-            needed.as_deref(),
-            shard_u16_len,
-            chunk_cap,
-            max_parallel_jobs,
-        );
+    if let Some(result) = parallelism.reconstruct_in_parallel(
+        driver.shard_size,
+        2 * driver.chunk_size,
+        0,
+        present,
+        outputs,
+        |start, group_end, group_out| {
+            let start = start / 2;
+            let group_end = group_end / 2;
+            with_decode_buffers(driver.n, chunk_cap, |buffers| {
+                let DecodeBuffers { work, scratch } = buffers;
+                let mut offset = start;
+                while offset < group_end {
+                    let end = (offset + driver.chunk_size).min(group_end);
+                    let size = end - offset;
+                    compute_reconstruct_chunk(
+                        work,
+                        scratch,
+                        offset,
+                        end,
+                        size,
+                        present,
+                        input_data,
+                        err_locs,
+                        ifft_plan,
+                        fft_plan,
+                        needed.as_deref(),
+                        tables,
+                        &driver,
+                    )?;
+                    for (k, &(_, work_idx, inv_err)) in missing.iter().enumerate() {
+                        super::fused::work_mul_to_user(
+                            &work.lane(work_idx)[..size],
+                            &mut group_out[k][(offset - start) * 2..(end - start) * 2],
+                            &mut scratch[..size],
+                            inv_err,
+                            tables,
+                        );
+                    }
+                    offset = end;
+                }
+                Ok(())
+            })
+        },
+    ) {
+        return result;
     }
 
     with_decode_buffers(driver.n, chunk_cap, |buffers| {
@@ -915,91 +946,6 @@ fn compute_reconstruct_chunk(
     fft_dit_decode16_with_plan(work, size, fft_plan, tables, driver.n, scratch, needed);
 
     Ok(())
-}
-
-/// Reconstruct 64 KiB chunks in the existing contiguous Rayon groups. Split
-/// each output once per group, so the staged reference tables are bounded by
-/// the job budget rather than shard length. Each group owns disjoint output
-/// ranges and leases the same per-thread work buffers as before.
-#[cfg(feature = "std")]
-#[allow(clippy::too_many_arguments)]
-fn reconstruct_chunks_parallel(
-    driver: &LeopardGf16DecodeDriver,
-    present: &[bool],
-    outputs: &mut [&mut [u8]],
-    input_data: &[Option<&[u8]>],
-    err_locs: &ErrorLocations,
-    ifft_plan: &IfftDit16Plan,
-    fft_plan: &FftDit16Plan,
-    tables: &LeopardGf16Tables,
-    missing: &[(usize, usize, u16)],
-    needed: Option<&[bool]>,
-    shard_u16_len: usize,
-    chunk_cap: usize,
-    max_parallel_jobs: usize,
-) -> Result<(), Error> {
-    use rayon::prelude::*;
-
-    let chunk_count = shard_u16_len.div_ceil(driver.chunk_size);
-    let available_jobs = rayon::current_num_threads().max(1);
-    let max_jobs = if max_parallel_jobs == 0 {
-        available_jobs
-    } else {
-        max_parallel_jobs.min(available_jobs).max(1)
-    };
-    // These are the same contiguous chunk groups as par_chunks_mut previously
-    // formed from the per-chunk job table. Only their view preparation changes.
-    let chunks_per_job = chunk_count.div_ceil(max_jobs).max(1);
-    let chunk_bytes = driver.chunk_size * 2;
-    let group_bytes = chunks_per_job.saturating_mul(chunk_bytes);
-    let mut per_shard_groups: Vec<_> = outputs
-        .iter_mut()
-        .enumerate()
-        .filter(|(i, out)| !present[*i] && !out.is_empty())
-        .map(|(_, out)| out.chunks_mut(group_bytes))
-        .collect();
-
-    // Each item stores its absolute u16 range and relative output byte slices.
-    let mut jobs = Vec::with_capacity(chunk_count.div_ceil(chunks_per_job));
-    let mut offset = 0usize;
-    while offset < driver.shard_size {
-        let end = offset.saturating_add(group_bytes).min(driver.shard_size);
-        let slices: Vec<&mut [u8]> = per_shard_groups
-            .iter_mut()
-            .map(|it| it.next().expect("group count matches shard length"))
-            .collect();
-        jobs.push((offset / 2, end / 2, slices));
-        offset = end;
-    }
-    drop(per_shard_groups);
-
-    jobs.par_iter_mut()
-        .try_for_each(|(start, group_end, group_out)| {
-            let start = *start;
-            with_decode_buffers(driver.n, chunk_cap, |buffers| {
-                let DecodeBuffers { work, scratch } = buffers;
-                let mut offset = start;
-                while offset < *group_end {
-                    let end = (offset + driver.chunk_size).min(*group_end);
-                    let size = end - offset;
-                    compute_reconstruct_chunk(
-                        work, scratch, offset, end, size, present, input_data, err_locs, ifft_plan,
-                        fft_plan, needed, tables, driver,
-                    )?;
-                    for (k, &(_, work_idx, inv_err)) in missing.iter().enumerate() {
-                        super::fused::work_mul_to_user(
-                            &work.lane(work_idx)[..size],
-                            &mut group_out[k][(offset - start) * 2..(end - start) * 2],
-                            &mut scratch[..size],
-                            inv_err,
-                            tables,
-                        );
-                    }
-                    offset = end;
-                }
-                Ok(())
-            })
-        })
 }
 
 pub(super) fn ifft_dit_decode16_with_plan(

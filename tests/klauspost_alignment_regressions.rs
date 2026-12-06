@@ -150,14 +150,7 @@ fn join_to_writer_roundtrips_and_validates_errors() {
 
 #[test]
 fn par1_matrix_matches_spec_and_roundtrips() {
-    let rs = galois_8::ReedSolomon::with_options(
-        4,
-        3,
-        CodecOptions::builder()
-            .matrix_mode(MatrixMode::Par1)
-            .build(),
-    )
-    .unwrap();
+    let rs = galois_8::ReedSolomon::with_par1_matrix(4, 3, CodecOptions::default()).unwrap();
 
     let fmt = rs.encoding_format();
     // Top 4x4 is identity.
@@ -210,14 +203,7 @@ fn par1_matrix_matches_spec_and_roundtrips() {
     assert_eq!(rebuilt, expected);
 
     // Also verify GF(2^16) classic PAR1 construction and roundtrip.
-    let rs16 = galois_16::ReedSolomon::with_options(
-        3,
-        2,
-        CodecOptions::builder()
-            .matrix_mode(MatrixMode::Par1)
-            .build(),
-    )
-    .unwrap();
+    let rs16 = galois_16::ReedSolomon::with_par1_matrix(3, 2, CodecOptions::default()).unwrap();
     let mut shards16: Vec<Vec<[u8; 2]>> = (0..3)
         .map(|s| {
             (0..32)
@@ -297,10 +283,10 @@ fn leopard_gf16_sparse_fft_pruning_matches_full_recovery_serial_and_parallel() {
 fn stream_split_encode_reconstruct_data_and_join_end_to_end() {
     let rs = galois_8::ReedSolomon::new(6, 3).unwrap();
     let payload = pattern_bytes(25_000, 11);
-    let opts = StreamOptions::new()
-        .with_block_size(4096)
-        .with_read_io_mode(StreamIoMode::Parallel)
-        .with_write_io_mode(StreamIoMode::Serial);
+    let opts = StreamOptions {
+        block_size: 4096,
+        io_mode: StreamIoMode::Parallel,
+    };
 
     // 1. split_stream
     let mut data_shards = vec![Vec::new(); 6];
@@ -310,7 +296,7 @@ fn stream_split_encode_reconstruct_data_and_join_end_to_end() {
     let expected_shard_len = payload.len().div_ceil(6);
     assert!(data_shards.iter().all(|s| s.len() == expected_shard_len));
 
-    // 2. encode_stream with independent read/write concurrency
+    // 2. encode_stream using the published StreamOptions struct literal
     let mut data_readers: Vec<&[u8]> = data_shards.iter().map(Vec::as_slice).collect();
     let mut parity_shards = vec![Vec::new(); 3];
     rs.encode_stream(&mut data_readers, &mut parity_shards, &opts)
@@ -333,8 +319,7 @@ fn stream_split_encode_reconstruct_data_and_join_end_to_end() {
         vec![Some(Vec::new()), None, Some(Vec::new()), None, None, None];
     let rev_opts = StreamOptions::new()
         .with_block_size(4096)
-        .with_read_io_mode(StreamIoMode::Serial)
-        .with_write_io_mode(StreamIoMode::Parallel);
+        .with_io_mode(StreamIoMode::Serial);
     rs.reconstruct_data_stream_from(&mut readers, &mut writers, &rev_opts)
         .unwrap();
 
@@ -416,8 +401,7 @@ fn stream_workspace_alternates_all_and_data_only_and_parallel_blocks() {
 
     let opts = StreamOptions::new()
         .with_block_size(512 * 1024)
-        .with_read_io_mode(StreamIoMode::Serial)
-        .with_write_io_mode(StreamIoMode::Serial);
+        .with_io_mode(StreamIoMode::Serial);
     let mut workspace = StreamWorkspace::new();
 
     // First: data-only recovery with missing data[1] and parity[0].
@@ -612,12 +596,12 @@ fn stream_codec_facade_roundtrips_and_rejects_leopard() {
         4,
         2,
         CodecOptions::default(),
-        StreamOptions::new()
-            .with_block_size(2048)
-            .with_read_io_mode(StreamIoMode::Parallel)
-            .with_write_io_mode(StreamIoMode::Serial),
+        StreamOptions::new().with_block_size(2048),
     )
-    .unwrap();
+    .unwrap()
+    .with_read_io_mode(StreamIoMode::Parallel)
+    .with_write_io_mode(StreamIoMode::Serial)
+    .with_strict_validation(true);
     assert_eq!(sc.data_shard_count(), 4);
     assert_eq!(sc.parity_shard_count(), 2);
     assert_eq!(sc.total_shard_count(), 6);
@@ -667,4 +651,99 @@ fn stream_codec_facade_roundtrips_and_rejects_leopard() {
         .unwrap();
     assert_eq!(rebuilt, payload);
     sc.clear_workspace();
+}
+
+#[test]
+fn published_matrix_modes_remain_exhaustive() {
+    fn mode_id(mode: MatrixMode) -> u8 {
+        match mode {
+            MatrixMode::Vandermonde => 0,
+            MatrixMode::Cauchy => 1,
+            MatrixMode::JerasureLike => 2,
+            MatrixMode::Custom => 3,
+        }
+    }
+    assert_eq!(mode_id(MatrixMode::Custom), 3);
+}
+
+#[cfg(feature = "std")]
+#[test]
+fn strict_stream_validation_preserves_completed_blocks_and_can_be_reused() {
+    use rustfs_erasure_codec::stream::StreamCodec;
+    for mode in [StreamIoMode::Serial, StreamIoMode::Parallel] {
+        let mut stream = StreamCodec::with_options(
+            2,
+            1,
+            CodecOptions::default(),
+            StreamOptions::new().with_block_size(1024),
+        )
+        .unwrap()
+        .with_read_io_mode(mode)
+        .with_write_io_mode(mode)
+        .with_strict_validation(true);
+        let mut parity = [Vec::new()];
+        let err = stream
+            .encode(&mut [b"abcd".as_slice(), b"xy".as_slice()], &mut parity)
+            .unwrap_err();
+        assert_eq!(err.shard_index, 1);
+        assert!(matches!(
+            err.kind,
+            StreamErrorKind::Codec(Error::IncorrectShardSize)
+        ));
+        assert!(parity[0].is_empty());
+
+        let mut empty = [b"".as_slice(); 3];
+        let err = stream.encode(&mut empty[..2], &mut parity).unwrap_err();
+        assert!(matches!(
+            err.kind,
+            StreamErrorKind::Codec(Error::EmptyShard)
+        ));
+        let err = stream.verify(&mut empty).unwrap_err();
+        assert!(matches!(
+            err.kind,
+            StreamErrorKind::Codec(Error::EmptyShard)
+        ));
+
+        let a = pattern_bytes(1025, 1);
+        let b = pattern_bytes(1025, 2);
+        let mut expected = [vec![0; 1024]];
+        stream
+            .codec()
+            .encode_sep(&[&a[..1024], &b[..1024]], &mut expected)
+            .unwrap();
+        let err = stream
+            .encode(&mut [a.as_slice(), &b[..1024]], &mut parity)
+            .unwrap_err();
+        assert_eq!(err.shard_index, 1);
+        assert!(matches!(
+            err.kind,
+            StreamErrorKind::Codec(Error::IncorrectShardSize)
+        ));
+        assert_eq!(parity, expected);
+        parity[0].clear();
+        stream
+            .encode(&mut [a.as_slice(), b.as_slice()], &mut parity)
+            .unwrap();
+        assert!(
+            stream
+                .verify(&mut [a.as_slice(), b.as_slice(), parity[0].as_slice()])
+                .unwrap()
+        );
+        let err = stream
+            .verify(&mut [a.as_slice(), b.as_slice(), &parity[0][..1024]])
+            .unwrap_err();
+        assert_eq!(err.shard_index, 2);
+        assert!(matches!(
+            err.kind,
+            StreamErrorKind::Codec(Error::IncorrectShardSize)
+        ));
+
+        let mut padded = [Vec::new()];
+        let mut permissive = stream.with_strict_validation(false);
+        permissive
+            .encode(&mut [b"abcd".as_slice(), b"xy".as_slice()], &mut padded)
+            .unwrap();
+        assert_eq!(padded[0].len(), 4);
+        assert!(permissive.verify(&mut [b"".as_slice(); 3]).unwrap());
+    }
 }

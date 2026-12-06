@@ -202,10 +202,7 @@ impl<F: Field> ReedSolomon<F> {
     /// The top `data_shards` rows form the identity matrix and the bottom parity
     /// rows form a transposed Vandermonde matrix starting at base `1` instead of `0`:
     /// `matrix[r][c] = (c + 1)^(r - data_shards)`.
-    pub(crate) fn build_par1_matrix(
-        data_shards: usize,
-        total_shards: usize,
-    ) -> Result<Matrix<F>, Error> {
+    fn build_par1_matrix(data_shards: usize, total_shards: usize) -> Result<Matrix<F>, Error> {
         let mut result = Matrix::new(total_shards, data_shards);
 
         for r in 0..total_shards {
@@ -280,7 +277,6 @@ impl<F: Field> ReedSolomon<F> {
             MatrixMode::Vandermonde => Self::build_matrix(data_shards, total_shards),
             MatrixMode::Cauchy => Self::build_cauchy_matrix(data_shards, total_shards),
             MatrixMode::JerasureLike => Self::build_jerasure_like_matrix(data_shards, total_shards),
-            MatrixMode::Par1 => Self::build_par1_matrix(data_shards, total_shards),
             MatrixMode::Custom => Err(Error::InvalidCustomMatrix),
         }
     }
@@ -579,6 +575,20 @@ impl<F: Field> ReedSolomon<F> {
         Ok(result)
     }
 
+    /// Create a Classic codec for legacy PARv1 parity.
+    ///
+    /// Some PARv1 erasure patterns have singular decode matrices even when
+    /// enough shards survive. Use this format for PARv1 interoperability.
+    /// The supplied matrix mode and automatic Leopard selection are ignored.
+    /// An explicit Leopard family returns [`Error::UnsupportedCodecFamily`].
+    pub fn with_par1_matrix(
+        data_shards: usize,
+        parity_shards: usize,
+        options: CodecOptions,
+    ) -> Result<Self, Error> {
+        Self::with_classic_matrix(data_shards, parity_shards, options, Self::build_par1_matrix)
+    }
+
     /// Create a codec with a user-provided encoding matrix.
     ///
     /// With `fast_one_parity` enabled and a single parity shard, the supplied
@@ -589,8 +599,19 @@ impl<F: Field> ReedSolomon<F> {
         data_shards: usize,
         parity_shards: usize,
         custom_matrix: &[Vec<F::Elem>],
-        mut options: CodecOptions,
+        options: CodecOptions,
     ) -> Result<ReedSolomon<F>, Error> {
+        Self::with_classic_matrix(data_shards, parity_shards, options, |data, total| {
+            Self::build_custom_matrix(data, total, custom_matrix)
+        })
+    }
+
+    fn with_classic_matrix(
+        data_shards: usize,
+        parity_shards: usize,
+        mut options: CodecOptions,
+        build_matrix: impl FnOnce(usize, usize) -> Result<Matrix<F>, Error>,
+    ) -> Result<Self, Error> {
         if data_shards == 0 {
             return Err(Error::TooFewDataShards);
         }
@@ -621,7 +642,7 @@ impl<F: Field> ReedSolomon<F> {
         options.inversion_cache_max_bytes =
             Self::normalize_inversion_cache_max_bytes(options.inversion_cache_max_bytes);
 
-        let matrix = Self::build_custom_matrix(data_shards, total_shards, custom_matrix)?;
+        let matrix = build_matrix(data_shards, total_shards)?;
         if options.fast_one_parity
             && parity_shards == 1
             && matrix

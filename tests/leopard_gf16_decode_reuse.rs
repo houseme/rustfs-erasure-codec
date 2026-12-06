@@ -227,6 +227,63 @@ mod allocations {
     static ALLOCATOR: CountingAllocator = CountingAllocator;
 
     #[test]
+    fn leopard_recovery_options_limit_work_allocations_on_rayon_workers() {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .unwrap();
+        let (data, parity, len) = (64, 4, 256 * 1024 + 64);
+        for family in [CodecFamily::LeopardGF8, CodecFamily::LeopardGF16] {
+            let options = CodecOptions::builder()
+                .codec_family(family)
+                .max_parallel_jobs(4);
+            let mut shards: Vec<Vec<u8>> = (0..data + parity)
+                .map(|index| {
+                    (0..len)
+                        .map(|byte| (index * 47 + byte * 13 + byte / 67) as u8)
+                        .collect()
+                })
+                .collect();
+            ReedSolomon::with_options(data, parity, options.build())
+                .unwrap()
+                .encode(&mut shards)
+                .unwrap();
+            for (shard_floor, job_floor) in [(1, 1), (len + 1, 1), (1, len / 2 + 1)] {
+                let codec = ReedSolomon::with_options(
+                    data,
+                    parity,
+                    options
+                        .min_parallel_shard_bytes(shard_floor)
+                        .min_bytes_per_job(job_floor)
+                        .build(),
+                )
+                .unwrap();
+                let mut damaged: Vec<_> = shards.iter().cloned().map(Some).collect();
+                damaged[5] = None;
+                // With 128 FFT lanes, full work buffers exceed the per-worker
+                // retention budget. Each job therefore requests one buffer.
+                // Worker-local counters exclude allocations by concurrent tests.
+                pool.broadcast(|_| MEASURE.with(|state| state.set(Some((4 << 20, 0, 0)))));
+                let result = pool.install(|| codec.reconstruct_opt(&mut damaged));
+                let calls: usize = pool
+                    .broadcast(|_| MEASURE.with(|state| state.replace(None).unwrap().2))
+                    .into_iter()
+                    .sum();
+                result.unwrap();
+                assert_eq!(damaged[5].as_ref(), Some(&shards[5]));
+                if shard_floor == 1 && job_floor == 1 {
+                    assert!(calls > 1, "{family:?} must exercise the parallel control");
+                } else {
+                    assert_eq!(
+                        calls, 1,
+                        "{family:?} ignored one of the configured thresholds"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn warmed_decode_allocates_only_requested_temporary_output_and_small_metadata() {
         const CHILD: &str = "RSE_GF16_DECODE_ALLOCATION_CHILD";
         if std::env::var_os(CHILD).is_none() {

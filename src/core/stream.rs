@@ -68,14 +68,6 @@ pub struct StreamOptions {
     pub block_size: usize,
     /// Default I/O scheduling mode for stream reads and writes. Default: Auto.
     pub io_mode: StreamIoMode,
-    /// Optional override for read-side I/O scheduling. When `None`, falls back
-    /// to [`Self::io_mode`]. Mirrors `klauspost/reedsolomon`'s
-    /// `WithConcurrentStreamReads`.
-    pub read_io_mode: Option<StreamIoMode>,
-    /// Optional override for write-side I/O scheduling. When `None`, falls back
-    /// to [`Self::io_mode`]. Mirrors `klauspost/reedsolomon`'s
-    /// `WithConcurrentStreamWrites`.
-    pub write_io_mode: Option<StreamIoMode>,
 }
 
 impl Default for StreamOptions {
@@ -83,8 +75,6 @@ impl Default for StreamOptions {
         Self {
             block_size: 4 * 1024 * 1024,
             io_mode: StreamIoMode::Auto,
-            read_io_mode: None,
-            write_io_mode: None,
         }
     }
 }
@@ -105,30 +95,6 @@ impl StreamOptions {
     pub fn with_io_mode(mut self, mode: StreamIoMode) -> Self {
         self.io_mode = mode;
         self
-    }
-
-    /// Override the read-side stream I/O scheduling mode independently of writes.
-    pub fn with_read_io_mode(mut self, mode: StreamIoMode) -> Self {
-        self.read_io_mode = Some(mode);
-        self
-    }
-
-    /// Override the write-side stream I/O scheduling mode independently of reads.
-    pub fn with_write_io_mode(mut self, mode: StreamIoMode) -> Self {
-        self.write_io_mode = Some(mode);
-        self
-    }
-
-    /// Effective read-side I/O mode (`read_io_mode`, or `io_mode` when unset).
-    #[inline]
-    pub fn effective_read_io_mode(&self) -> StreamIoMode {
-        self.read_io_mode.unwrap_or(self.io_mode)
-    }
-
-    /// Effective write-side I/O mode (`write_io_mode`, or `io_mode` when unset).
-    #[inline]
-    pub fn effective_write_io_mode(&self) -> StreamIoMode {
-        self.write_io_mode.unwrap_or(self.io_mode)
     }
 }
 
@@ -257,23 +223,6 @@ fn use_parallel_stream_io_for_mode(
     }
 }
 
-fn use_parallel_stream_read(options: &StreamOptions, stream_count: usize) -> bool {
-    use_parallel_stream_io_for_mode(
-        options.effective_read_io_mode(),
-        options.block_size,
-        stream_count,
-    )
-}
-
-fn use_parallel_stream_write(options: &StreamOptions, stream_count: usize) -> bool {
-    use_parallel_stream_io_for_mode(
-        options.effective_write_io_mode(),
-        options.block_size,
-        stream_count,
-    )
-}
-
-#[cfg(test)]
 fn use_parallel_stream_io(options: &StreamOptions, stream_count: usize) -> bool {
     use_parallel_stream_io_for_mode(options.io_mode, options.block_size, stream_count)
 }
@@ -822,8 +771,8 @@ impl super::ReedSolomon<crate::galois_8::Field> {
 
         let data_count = self.data_shard_count();
         let parity_count = self.parity_shard_count();
-        let use_parallel_read = use_parallel_stream_read(options, data_count);
-        let use_parallel_write = use_parallel_stream_write(options, parity_count);
+        let use_parallel_read = use_parallel_stream_io(options, data_count);
+        let use_parallel_write = use_parallel_stream_io(options, parity_count);
 
         // Validate stream counts at runtime (debug_assert is removed in release
         // builds, which would otherwise lead to slice out-of-bounds panics or
@@ -899,7 +848,7 @@ impl super::ReedSolomon<crate::galois_8::Field> {
         }
 
         let total = self.total_shard_count();
-        let use_parallel_read = use_parallel_stream_read(options, total);
+        let use_parallel_read = use_parallel_stream_io(options, total);
 
         // Validate the shard count at runtime (debug_assert is removed in
         // release builds).
@@ -1098,8 +1047,8 @@ impl super::ReedSolomon<crate::galois_8::Field> {
         let block_size = options
             .block_size
             .clamp(MIN_BLOCK_SIZE_BYTES, MAX_BLOCK_SIZE_BYTES);
-        let use_parallel_read = use_parallel_stream_read(options, present_count);
-        let use_parallel_write = use_parallel_stream_write(options, missing_indices.len());
+        let use_parallel_read = use_parallel_stream_io(options, present_count);
+        let use_parallel_write = use_parallel_stream_io(options, missing_indices.len());
 
         // Retain both present and missing buffers between blocks.
         let mut bufs: Vec<Vec<u8>> = readers
@@ -1217,8 +1166,8 @@ impl super::ReedSolomon<crate::galois_8::Field> {
         let block_size = options
             .block_size
             .clamp(MIN_BLOCK_SIZE_BYTES, MAX_BLOCK_SIZE_BYTES);
-        let use_parallel_read = use_parallel_stream_read(options, present_count);
-        let use_parallel_write = use_parallel_stream_write(options, missing_data_indices.len());
+        let use_parallel_read = use_parallel_stream_io(options, present_count);
+        let use_parallel_write = use_parallel_stream_io(options, missing_data_indices.len());
 
         let mut buffers: Vec<Vec<u8>> = readers
             .iter()
@@ -1476,6 +1425,9 @@ impl super::ReedSolomon<crate::galois_8::Field> {
 pub struct StreamCodec {
     codec: crate::galois_8::ReedSolomon,
     options: StreamOptions,
+    read_io_mode: Option<StreamIoMode>,
+    write_io_mode: Option<StreamIoMode>,
+    strict_validation: bool,
     workspace: StreamWorkspace,
 }
 
@@ -1485,6 +1437,9 @@ impl core::fmt::Debug for StreamCodec {
             .field("data_shards", &self.codec.data_shard_count())
             .field("parity_shards", &self.codec.parity_shard_count())
             .field("options", &self.options)
+            .field("read_io_mode", &self.read_io_mode)
+            .field("write_io_mode", &self.write_io_mode)
+            .field("strict_validation", &self.strict_validation)
             .finish()
     }
 }
@@ -1538,6 +1493,9 @@ impl StreamCodec {
         Ok(Self {
             codec,
             options,
+            read_io_mode: None,
+            write_io_mode: None,
+            strict_validation: false,
             workspace: StreamWorkspace::new(),
         })
     }
@@ -1558,6 +1516,37 @@ impl StreamCodec {
     #[inline]
     pub fn options_mut(&mut self) -> &mut StreamOptions {
         &mut self.options
+    }
+
+    /// Override the read-side I/O mode for this stream codec.
+    pub fn with_read_io_mode(mut self, mode: StreamIoMode) -> Self {
+        self.read_io_mode = Some(mode);
+        self
+    }
+
+    /// Override the write-side I/O mode for this stream codec.
+    pub fn with_write_io_mode(mut self, mode: StreamIoMode) -> Self {
+        self.write_io_mode = Some(mode);
+        self
+    }
+
+    /// Require equal-length, nonempty inputs for streaming encode and verify.
+    ///
+    /// A length mismatch produces [`crate::Error::IncorrectShardSize`] before
+    /// writing parity for the affected block. Previously completed blocks stay
+    /// written. Empty inputs return [`crate::Error::EmptyShard`].
+    pub fn with_strict_validation(mut self, enabled: bool) -> Self {
+        self.strict_validation = enabled;
+        self
+    }
+
+    fn settings(&self) -> workspace::StreamSettings {
+        workspace::StreamSettings {
+            block_size: self.options.block_size,
+            read_io_mode: self.read_io_mode.unwrap_or(self.options.io_mode),
+            write_io_mode: self.write_io_mode.unwrap_or(self.options.io_mode),
+            strict_validation: self.strict_validation,
+        }
     }
 
     /// Release retained scratch buffers and cached recovery plans.
@@ -1590,7 +1579,7 @@ impl StreamCodec {
         parity: &mut [impl std::io::Write + Send],
     ) -> Result<(), StreamError> {
         self.codec
-            .encode_stream_with_workspace(data, parity, &self.options, &mut self.workspace)
+            .encode_stream_with_settings(data, parity, self.settings(), &mut self.workspace)
     }
 
     /// Verify all shard streams using the internal workspace.
@@ -1599,7 +1588,7 @@ impl StreamCodec {
         shards: &mut [impl std::io::Read + Send],
     ) -> Result<bool, StreamError> {
         self.codec
-            .verify_stream_with_workspace(shards, &self.options, &mut self.workspace)
+            .verify_stream_with_settings(shards, self.settings(), &mut self.workspace)
     }
 
     /// Reconstruct all missing shards from independent readers into writers.
@@ -1608,10 +1597,10 @@ impl StreamCodec {
         readers: &mut [Option<R>],
         writers: &mut [Option<W>],
     ) -> Result<(), StreamError> {
-        self.codec.reconstruct_stream_from_with_workspace(
+        self.codec.reconstruct_stream_from_with_settings(
             readers,
             writers,
-            &self.options,
+            self.settings(),
             &mut self.workspace,
         )
     }
@@ -1622,10 +1611,10 @@ impl StreamCodec {
         readers: &mut [Option<R>],
         writers: &mut [Option<W>],
     ) -> Result<(), StreamError> {
-        self.codec.reconstruct_data_stream_from_with_workspace(
+        self.codec.reconstruct_data_stream_from_with_settings(
             readers,
             writers,
-            &self.options,
+            self.settings(),
             &mut self.workspace,
         )
     }
@@ -2282,7 +2271,6 @@ mod tests {
         let opts = StreamOptions {
             block_size: 0,
             io_mode: StreamIoMode::Serial,
-            ..StreamOptions::default()
         };
         rs.encode_stream(&mut readers, &mut writers, &opts).unwrap();
         assert_eq!(writers[0].len(), shard);

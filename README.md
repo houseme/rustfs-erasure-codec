@@ -245,8 +245,10 @@ Leopard-family constraints:
 - `Vandermonde`
 - `Cauchy`
 - `JerasureLike`
-- `Par1` (legacy PARv1 compatibility; may have singular submatrices for some erasures)
 - `Custom`
+
+Use `ReedSolomon::with_par1_matrix(...)` for legacy PARv1 parity. Some
+PARv1 erasure patterns produce singular decode matrices.
 
 For compatibility with established classic payload layouts, keep
 `MatrixMode::Vandermonde`.
@@ -317,9 +319,12 @@ Main entry points:
 - `reconstruct_stream(...)`: compatible `Cursor<Vec<u8>>` adapter
 - `split_stream(...)` / `join_stream(...)`: bounded-memory stream splitting and joining
 
-`StreamOptions` supports independent read/write I/O scheduling via
-`with_read_io_mode(...)` and `with_write_io_mode(...)`, and large recovery
-blocks automatically parallelize compute using the codec's `ParallelPolicy`.
+Use `StreamCodec::with_read_io_mode(...)` and `with_write_io_mode(...)` to
+configure read and write scheduling independently. Large recovery blocks use
+the codec's `ParallelPolicy`. `StreamCodec::with_strict_validation(true)`
+requires equal-length, nonempty inputs for encoding and verification. A length
+error leaves parity from previous blocks available. Default encoding zero-pads
+shorter inputs.
 
 For repeated operations, create `stream::StreamWorkspace::new()` and pass it as
 the last argument to `encode_stream_with_workspace`,

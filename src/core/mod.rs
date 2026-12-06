@@ -70,7 +70,7 @@ struct ExecutionOptions {
     inversion_cache: bool,
     inversion_cache_capacity: usize,
     inversion_cache_max_bytes: usize,
-    max_parallel_jobs: usize,
+    leopard_parallelism: leopard::DecodeParallelism,
 }
 
 impl From<CodecOptions> for ExecutionOptions {
@@ -80,7 +80,7 @@ impl From<CodecOptions> for ExecutionOptions {
             inversion_cache: options.inversion_cache,
             inversion_cache_capacity: options.inversion_cache_capacity,
             inversion_cache_max_bytes: options.inversion_cache_max_bytes,
-            max_parallel_jobs: options.max_parallel_jobs,
+            leopard_parallelism: options.into(),
         }
     }
 }

@@ -22,8 +22,8 @@ Go 参考实现固定为 [`25e5c5227103dc948f3e1888a8c9d62be1bafd1e`](https://gi
 | Classic 渐进解码 | 修复标记超过 `k` 个可用分片时无法恢复的问题。每轮使用固定掩码选出的前 `k` 个输入，拒绝掩码外的输入，并支持对等长的局部结果列表执行 XOR 合并。Rust 仍允许将生存分片也作为输出。 |
 | Leopard GF8 / GF16 | 验证了两种格式及 `AsNeeded` 的 254+3 自动选择，Go/Rust 的校验字节一致且可以双向恢复混合数据和校验擦除。GF8 与 GF16 均已在稀疏目标场景跳过不影响输出的正向 FFT 子树，且两者均支持多块 Rayon 并行解码。错误定位仍按全部擦除计算。 |
 | 选择性恢复 | Rust 按请求分配和发布目标。Go Leopard 根据掩码长度决定恢复全部分片或仅恢复数据分片。 |
-| 流式编码与恢复 | 两端的流式编解码适用于 Classic。Rust 已补齐 `stream::StreamCodec`、`split_stream`、`join_stream`、`reconstruct_data_stream_from`（含 `StreamWorkspace` 版本）、读写独立并发配置（`with_read_io_mode` / `with_write_io_mode`）及大块并行恢复计算。 |
-| 构造与载荷 | Rust 默认 Classic，使用 `AsNeeded` 可在超过 256 分片时自动选择 Leopard GF16；已补齐 `shard_size_multiple()`、`join_to_writer()`、`MatrixMode::Par1` 及 `CodecOptions` 并发策略构造选项（`min_parallel_shard_bytes` / `min_bytes_per_job` / `auto_parallel_for_shard_size`）。零校验构造保持 `Err(Error::TooFewParityShards)` 契约不变。Rust 的 Classic `galois_16` 与 Go Leopard GF16 是不同格式。 |
+| 流式编码与恢复 | 两端的流式编解码适用于 Classic。Rust 已补齐 `stream::StreamCodec`、`split_stream`、`join_stream`、`reconstruct_data_stream_from`（含 `StreamWorkspace` 版本）、读写独立并发配置（`StreamCodec::with_read_io_mode` / `with_write_io_mode`）及大块并行恢复计算。需要与 Go 一致的编码和校验输入检查时可启用 `with_strict_validation(true)`。 |
+| 构造与载荷 | Rust 默认 Classic，使用 `AsNeeded` 可在超过 256 分片时自动选择 Leopard GF16；已补齐 `shard_size_multiple()`、`join_to_writer()`、`with_par1_matrix()` 及 `CodecOptions` 并发策略构造选项（`min_parallel_shard_bytes` / `min_bytes_per_job` / `auto_parallel_for_shard_size`）。零校验构造保持 `Err(Error::TooFewParityShards)` 契约不变。Rust 的 Classic `galois_16` 与 Go Leopard GF16 是不同格式。 |
 
 增量校验更新的产物使用同一编码矩阵。Rust 的 `update` 接受只读的旧数据和新数据，
 向校验缓冲区写入结果。Go 的 `Update` 将传入的旧数据缓冲区用作差分暂存。

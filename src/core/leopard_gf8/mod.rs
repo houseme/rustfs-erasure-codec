@@ -1,3 +1,4 @@
+use crate::core::leopard::DecodeParallelism;
 extern crate alloc;
 
 use alloc::boxed::Box;
@@ -556,7 +557,7 @@ pub(crate) fn reconstruct_with_tables(
         input_data,
         data_shards,
         parity_shards,
-        0,
+        DecodeParallelism::default(),
     )
 }
 
@@ -566,7 +567,7 @@ pub(crate) fn reconstruct_with_tables_with_options(
     input_data: &[Option<&[u8]>],
     data_shards: usize,
     parity_shards: usize,
-    max_parallel_jobs: usize,
+    parallelism: DecodeParallelism,
 ) -> Result<(), Error> {
     let tables = init_leopard_gf8_tables();
     decode::reconstruct_with_tables_with_options(
@@ -576,7 +577,7 @@ pub(crate) fn reconstruct_with_tables_with_options(
         data_shards,
         parity_shards,
         tables,
-        max_parallel_jobs,
+        parallelism,
     )
 }
 

@@ -1,12 +1,41 @@
 use super::{
-    MAX_BLOCK_SIZE_BYTES, MIN_BLOCK_SIZE_BYTES, RecoveryVecWriter, StreamError, StreamOptions,
-    StreamReadBuffer, StreamReconstructPlan, read_block_with_mode, read_present_streams_with_mode,
-    use_parallel_stream_read, use_parallel_stream_write, validate_stream_count,
+    MAX_BLOCK_SIZE_BYTES, MIN_BLOCK_SIZE_BYTES, RecoveryVecWriter, StreamError, StreamIoMode,
+    StreamOptions, StreamReadBuffer, StreamReconstructPlan, read_block_with_mode,
+    read_present_streams_with_mode, use_parallel_stream_io_for_mode, validate_stream_count,
     write_block_with_mode, write_missing_streams_with_mode,
 };
 use crate::core::{ClassicReconstructPlan, EncodingFormat};
 use crate::galois_8::{Field, ReedSolomon};
 use smallvec::SmallVec;
+
+#[derive(Clone, Copy)]
+pub(super) struct StreamSettings {
+    pub(super) block_size: usize,
+    pub(super) read_io_mode: StreamIoMode,
+    pub(super) write_io_mode: StreamIoMode,
+    pub(super) strict_validation: bool,
+}
+
+impl From<&StreamOptions> for StreamSettings {
+    fn from(options: &StreamOptions) -> Self {
+        Self {
+            block_size: options.block_size,
+            read_io_mode: options.io_mode,
+            write_io_mode: options.io_mode,
+            strict_validation: false,
+        }
+    }
+}
+
+impl StreamSettings {
+    fn parallel_read(self, count: usize) -> bool {
+        use_parallel_stream_io_for_mode(self.read_io_mode, self.block_size, count)
+    }
+
+    fn parallel_write(self, count: usize) -> bool {
+        use_parallel_stream_io_for_mode(self.write_io_mode, self.block_size, count)
+    }
+}
 
 struct CachedRecoveryPlan {
     format: EncodingFormat<Field>,
@@ -99,6 +128,16 @@ impl ReedSolomon {
         options: &StreamOptions,
         workspace: &mut StreamWorkspace,
     ) -> Result<(), StreamError> {
+        self.encode_stream_with_settings(data, parity, options.into(), workspace)
+    }
+
+    pub(super) fn encode_stream_with_settings(
+        &self,
+        data: &mut [impl std::io::Read + Send],
+        parity: &mut [impl std::io::Write + Send],
+        options: StreamSettings,
+        workspace: &mut StreamWorkspace,
+    ) -> Result<(), StreamError> {
         if self.is_leopard_family() {
             return Err(StreamError::codec(0, crate::Error::UnsupportedCodecFamily));
         }
@@ -109,8 +148,8 @@ impl ReedSolomon {
         let block_size = options
             .block_size
             .clamp(MIN_BLOCK_SIZE_BYTES, MAX_BLOCK_SIZE_BYTES);
-        let parallel_read = use_parallel_stream_read(options, data_count);
-        let parallel_write = use_parallel_stream_write(options, parity_count);
+        let parallel_read = options.parallel_read(data_count);
+        let parallel_write = options.parallel_write(parity_count);
         workspace.prepare_read_buffers(data_count, parity_count, block_size);
         let StreamWorkspace {
             read_buffers,
@@ -122,12 +161,25 @@ impl ReedSolomon {
         for buffer in parity_buffers.iter_mut() {
             reserve_block(buffer, block_size);
         }
+        let mut require_first_block = options.strict_validation;
         loop {
             let (all_eof, actual_len) =
                 read_block_with_mode(data, read_buffers, block_size, parallel_read)?;
             if all_eof {
-                return Ok(());
+                return if require_first_block {
+                    Err(StreamError::codec(0, crate::Error::EmptyShard))
+                } else {
+                    Ok(())
+                };
             }
+            if options.strict_validation
+                && let Some(index) = read_buffers
+                    .iter()
+                    .position(|buffer| buffer.read_len != actual_len)
+            {
+                return Err(StreamError::codec(index, crate::Error::IncorrectShardSize));
+            }
+            require_first_block = false;
             for buffer in parity_buffers.iter_mut() {
                 buffer.resize(actual_len, 0);
             }
@@ -154,6 +206,15 @@ impl ReedSolomon {
         options: &StreamOptions,
         workspace: &mut StreamWorkspace,
     ) -> Result<bool, StreamError> {
+        self.verify_stream_with_settings(shards, options.into(), workspace)
+    }
+
+    pub(super) fn verify_stream_with_settings(
+        &self,
+        shards: &mut [impl std::io::Read + Send],
+        options: StreamSettings,
+        workspace: &mut StreamWorkspace,
+    ) -> Result<bool, StreamError> {
         if self.is_leopard_family() {
             return Err(StreamError::codec(0, crate::Error::UnsupportedCodecFamily));
         }
@@ -162,7 +223,7 @@ impl ReedSolomon {
         let block_size = options
             .block_size
             .clamp(MIN_BLOCK_SIZE_BYTES, MAX_BLOCK_SIZE_BYTES);
-        let parallel_read = use_parallel_stream_read(options, total);
+        let parallel_read = options.parallel_read(total);
         workspace.prepare_read_buffers(total, self.parity_shard_count(), block_size);
         let StreamWorkspace {
             read_buffers,
@@ -171,12 +232,18 @@ impl ReedSolomon {
         } = workspace;
         let read_buffers = &mut read_buffers[..total];
         let parity_buffers = &mut parity_buffers[..self.parity_shard_count()];
+        let mut require_first_block = options.strict_validation;
         loop {
             let (all_eof, actual_len) =
                 read_block_with_mode(shards, read_buffers, block_size, parallel_read)?;
             if all_eof {
-                return Ok(true);
+                return if require_first_block {
+                    Err(StreamError::codec(0, crate::Error::EmptyShard))
+                } else {
+                    Ok(true)
+                };
             }
+            require_first_block = false;
             if let Some(bad) = read_buffers
                 .iter()
                 .position(|buffer| buffer.read_len != actual_len)
@@ -215,6 +282,19 @@ impl ReedSolomon {
         options: &StreamOptions,
         workspace: &mut StreamWorkspace,
     ) -> Result<(), StreamError> {
+        self.reconstruct_stream_from_with_settings(readers, writers, options.into(), workspace)
+    }
+
+    pub(super) fn reconstruct_stream_from_with_settings<
+        R: std::io::Read + Send,
+        W: std::io::Write + Send,
+    >(
+        &self,
+        readers: &mut [Option<R>],
+        writers: &mut [Option<W>],
+        options: StreamSettings,
+        workspace: &mut StreamWorkspace,
+    ) -> Result<(), StreamError> {
         let total = self.total_shard_count();
         for count in [readers.len(), writers.len()] {
             validate_stream_count(count, total)?;
@@ -236,8 +316,8 @@ impl ReedSolomon {
         let block_size = options
             .block_size
             .clamp(MIN_BLOCK_SIZE_BYTES, MAX_BLOCK_SIZE_BYTES);
-        let parallel_read = use_parallel_stream_read(options, present_count);
-        let parallel_write = use_parallel_stream_write(options, missing_count);
+        let parallel_read = options.parallel_read(present_count);
+        let parallel_write = options.parallel_write(missing_count);
         let StreamWorkspace {
             recovery_buffers,
             missing_indices,
@@ -385,6 +465,19 @@ impl ReedSolomon {
         options: &StreamOptions,
         workspace: &mut StreamWorkspace,
     ) -> Result<(), StreamError> {
+        self.reconstruct_data_stream_from_with_settings(readers, writers, options.into(), workspace)
+    }
+
+    pub(super) fn reconstruct_data_stream_from_with_settings<
+        R: std::io::Read + Send,
+        W: std::io::Write + Send,
+    >(
+        &self,
+        readers: &mut [Option<R>],
+        writers: &mut [Option<W>],
+        options: StreamSettings,
+        workspace: &mut StreamWorkspace,
+    ) -> Result<(), StreamError> {
         let data_count = self.data_shard_count();
         let total = self.total_shard_count();
         validate_stream_count(readers.len(), total)?;
@@ -426,8 +519,8 @@ impl ReedSolomon {
         let block_size = options
             .block_size
             .clamp(MIN_BLOCK_SIZE_BYTES, MAX_BLOCK_SIZE_BYTES);
-        let parallel_read = use_parallel_stream_read(options, present_count);
-        let parallel_write = use_parallel_stream_write(options, missing_data_indices.len());
+        let parallel_read = options.parallel_read(present_count);
+        let parallel_write = options.parallel_write(missing_data_indices.len());
         let StreamWorkspace {
             recovery_buffers,
             missing_indices,

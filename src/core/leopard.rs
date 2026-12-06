@@ -295,6 +295,135 @@ pub(crate) fn leopard_gf16_encode(
     Ok(())
 }
 
+// Zero thresholds preserve the default GF8 and GF16 FFT scheduling.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct DecodeParallelism {
+    #[cfg(feature = "std")]
+    max_jobs: usize,
+    #[cfg(feature = "std")]
+    min_shard_bytes: usize,
+    #[cfg(feature = "std")]
+    min_job_bytes: usize,
+}
+
+impl From<super::CodecOptions> for DecodeParallelism {
+    fn from(options: super::CodecOptions) -> Self {
+        #[cfg(feature = "std")]
+        if options.codec_family != CodecFamily::Classic {
+            let env = super::ParallelPolicy {
+                max_jobs: 0,
+                min_parallel_shard_bytes: 0,
+                min_bytes_per_job: 0,
+                l2_cache_bytes: 0,
+            }
+            .with_env_overrides();
+            let configured = |value, fallback| if value == 0 { fallback } else { value };
+            return Self {
+                max_jobs: configured(options.max_parallel_jobs, env.max_jobs),
+                min_shard_bytes: configured(
+                    options.min_parallel_shard_bytes,
+                    env.min_parallel_shard_bytes,
+                ),
+                min_job_bytes: configured(options.min_bytes_per_job, env.min_bytes_per_job),
+            };
+        }
+        #[cfg(not(feature = "std"))]
+        let _ = options;
+        Self::default()
+    }
+}
+
+#[cfg(feature = "std")]
+impl DecodeParallelism {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn reconstruct_in_parallel(
+        self,
+        shard_bytes: usize,
+        chunk_bytes: usize,
+        default_min_shard_bytes: usize,
+        present: &[bool],
+        outputs: &mut [&mut [u8]],
+        run: impl Fn(usize, usize, &mut [&mut [u8]]) -> Result<(), Error> + Sync + Send,
+    ) -> Option<Result<(), Error>> {
+        use rayon::prelude::*;
+
+        let min_shard_bytes = if self.min_shard_bytes == 0 {
+            default_min_shard_bytes
+        } else {
+            self.min_shard_bytes
+        };
+        let min_job_bytes = self.min_job_bytes.max(1);
+        let chunks = shard_bytes.div_ceil(chunk_bytes);
+        let jobs_by_size = shard_bytes / min_job_bytes;
+        if self.max_jobs == 1 || shard_bytes < min_shard_bytes || chunks < 2 || jobs_by_size < 2 {
+            return None;
+        }
+
+        let workers = rayon::current_num_threads();
+        let max_jobs = if self.max_jobs == 0 {
+            workers
+        } else {
+            self.max_jobs.min(workers)
+        };
+        let mut jobs = max_jobs.min(chunks);
+        let mut min_full_chunks = 0;
+        let mut extra_chunks = 0;
+        if min_job_bytes > 1 {
+            let full_chunks = shard_bytes / chunk_bytes;
+            let tail_bytes = shard_bytes % chunk_bytes;
+            min_full_chunks = min_job_bytes.div_ceil(chunk_bytes);
+            let last_job_chunks = min_job_bytes
+                .saturating_sub(tail_bytes)
+                .div_ceil(chunk_bytes);
+            // Reserve enough full chunks for each job. The final job may
+            // count the short tail toward its minimum.
+            jobs = jobs.min(1 + (full_chunks - last_job_chunks) / min_full_chunks);
+            extra_chunks = full_chunks - last_job_chunks - (jobs - 1) * min_full_chunks;
+        }
+        if jobs < 2 {
+            return None;
+        }
+        let default_group_bytes = chunks.div_ceil(jobs).saturating_mul(chunk_bytes);
+
+        let mut remaining: Vec<_> = present
+            .iter()
+            .zip(outputs.iter_mut())
+            .filter(|(present, output)| !**present && !output.is_empty())
+            .map(|(_, output)| &mut **output)
+            .collect();
+        let mut groups = Vec::with_capacity(jobs);
+        let mut start = 0;
+        while start < shard_bytes {
+            let index = groups.len();
+            let end = if min_full_chunks == 0 {
+                start.saturating_add(default_group_bytes).min(shard_bytes)
+            } else if index + 1 == jobs {
+                shard_bytes
+            } else {
+                let group_chunks = min_full_chunks
+                    + extra_chunks / jobs
+                    + usize::from(index < extra_chunks % jobs);
+                start + group_chunks * chunk_bytes
+            };
+            let slices: Vec<_> = remaining
+                .iter_mut()
+                .map(|remaining| {
+                    let (head, tail) = core::mem::take(remaining).split_at_mut(end - start);
+                    *remaining = tail;
+                    head
+                })
+                .collect();
+            groups.push((start, end, slices));
+            start = end;
+        }
+        Some(
+            groups
+                .par_iter_mut()
+                .try_for_each(|(start, end, outputs)| run(*start, *end, outputs)),
+        )
+    }
+}
+
 /// Dispatch reconstruct to the Leopard GF16 Forney decoder.
 pub(crate) fn leopard_gf16_reconstruct(
     present: &[bool],
@@ -302,7 +431,7 @@ pub(crate) fn leopard_gf16_reconstruct(
     input_data: &[Option<&[u8]>],
     data_shards: usize,
     parity_shards: usize,
-    max_parallel_jobs: usize,
+    parallelism: DecodeParallelism,
 ) -> Result<(), Error> {
     let tables = super::leopard_gf16::init_leopard_gf16_tables();
     super::leopard_gf16::decode::reconstruct_with_tables16_with_options(
@@ -312,7 +441,7 @@ pub(crate) fn leopard_gf16_reconstruct(
         data_shards,
         parity_shards,
         tables,
-        max_parallel_jobs,
+        parallelism,
     )
 }
 
@@ -451,5 +580,99 @@ mod leopard_work_cache_budget_tests {
         assert!(leopard_work_cache_fits(LEOPARD_MAX_CACHED_WORK_BYTES, 0));
         assert!(!leopard_work_cache_fits(LEOPARD_MAX_CACHED_WORK_BYTES, 1));
         assert!(!leopard_work_cache_fits(usize::MAX, usize::MAX));
+    }
+}
+
+#[cfg(all(test, feature = "std"))]
+mod decode_parallelism_tests {
+    use super::*;
+
+    #[test]
+    fn fft_groups_respect_thresholds_and_account_for_a_short_tail() {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .unwrap();
+        let chunk = 64 * 1024;
+        let size = 8 * chunk + 64;
+        let policy = DecodeParallelism {
+            max_jobs: 4,
+            min_shard_bytes: 0,
+            min_job_bytes: 0,
+        };
+        pool.install(|| {
+            let mut data = vec![0; size];
+            let count = |policy: DecodeParallelism, minimum, data: &mut [u8]| {
+                use std::sync::atomic::{AtomicUsize, Ordering};
+                let calls = AtomicUsize::new(0);
+                let result = policy.reconstruct_in_parallel(
+                    size,
+                    chunk,
+                    minimum,
+                    &[false],
+                    &mut [data],
+                    |start, end, outputs| {
+                        assert_eq!(start % chunk, 0);
+                        assert!(end == size || end.is_multiple_of(chunk));
+                        assert!(end - start >= policy.min_job_bytes);
+                        assert_eq!(end - start, outputs[0].len());
+                        outputs[0].fill(1);
+                        calls.fetch_add(1, Ordering::Relaxed);
+                        Ok(())
+                    },
+                );
+                result
+                    .transpose()
+                    .unwrap()
+                    .map(|()| calls.load(Ordering::Relaxed))
+            };
+            assert_eq!(count(policy, size + 1, &mut data), None);
+            assert_eq!(
+                count(
+                    DecodeParallelism {
+                        min_shard_bytes: size + 1,
+                        ..policy
+                    },
+                    0,
+                    &mut data
+                ),
+                None
+            );
+            assert_eq!(
+                count(
+                    DecodeParallelism {
+                        min_job_bytes: size / 2 + 1,
+                        ..policy
+                    },
+                    0,
+                    &mut data
+                ),
+                None
+            );
+            assert_eq!(
+                count(
+                    DecodeParallelism {
+                        min_job_bytes: 4 * chunk,
+                        ..policy
+                    },
+                    0,
+                    &mut data
+                ),
+                Some(2)
+            );
+            assert_eq!(
+                count(
+                    DecodeParallelism {
+                        min_shard_bytes: size,
+                        min_job_bytes: 2 * chunk,
+                        ..policy
+                    },
+                    size + 1,
+                    &mut data
+                ),
+                Some(4)
+            );
+            assert!(data.iter().all(|&byte| byte == 1));
+        });
     }
 }

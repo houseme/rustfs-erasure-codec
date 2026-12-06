@@ -1,3 +1,4 @@
+use crate::core::leopard::DecodeParallelism;
 extern crate alloc;
 use crate::errors::Error;
 use alloc::vec;
@@ -303,7 +304,7 @@ pub(crate) fn reconstruct_with_tables(
         data_shards,
         parity_shards,
         tables,
-        0,
+        DecodeParallelism::default(),
     )
 }
 
@@ -315,10 +316,8 @@ pub(crate) fn reconstruct_with_tables_with_options(
     data_shards: usize,
     parity_shards: usize,
     tables: &LeopardGf8Tables,
-    max_parallel_jobs: usize,
+    parallelism: DecodeParallelism,
 ) -> Result<(), Error> {
-    #[cfg(not(feature = "std"))]
-    let _ = max_parallel_jobs;
     let shard_size = super::super::reconstruct::validate_leopard_decode_buffers(
         present,
         outputs,
@@ -342,7 +341,7 @@ pub(crate) fn reconstruct_with_tables_with_options(
             &driver,
             tables,
             plan,
-            max_parallel_jobs,
+            parallelism,
         )
     })
 }
@@ -355,10 +354,10 @@ fn reconstruct_with_plan(
     driver: &LeopardGf8DecodeDriver,
     tables: &LeopardGf8Tables,
     plan: &DecodePlan,
-    max_parallel_jobs: usize,
+    parallelism: DecodeParallelism,
 ) -> Result<(), Error> {
     #[cfg(not(feature = "std"))]
-    let _ = max_parallel_jobs;
+    let _ = parallelism;
     let data_shards = driver.data_shards;
     let parity_shards = driver.parity_shards;
     let total_shards = data_shards + parity_shards;
@@ -400,18 +399,45 @@ fn reconstruct_with_plan(
     };
 
     #[cfg(feature = "std")]
-    if max_parallel_jobs != 1 && driver.shard_size >= super::super::PARALLEL_MIN_SHARD_BYTES {
-        return reconstruct_chunks_parallel(
-            driver,
-            present,
-            outputs,
-            input_data,
-            plan,
-            tables,
-            &missing,
-            needed.as_ref(),
-            max_parallel_jobs,
-        );
+    if let Some(result) = parallelism.reconstruct_in_parallel(
+        driver.shard_size,
+        driver.chunk_size,
+        super::super::PARALLEL_MIN_SHARD_BYTES,
+        present,
+        outputs,
+        |start, group_end, group_out| {
+            with_decode_buffers(driver, |buffers| {
+                let mut offset = start;
+                while offset < group_end {
+                    let end = (offset + driver.chunk_size).min(group_end);
+                    let size = end - offset;
+                    compute_reconstruct_chunk(
+                        buffers,
+                        offset,
+                        end,
+                        size,
+                        present,
+                        input_data,
+                        driver,
+                        tables,
+                        plan,
+                        needed.as_ref(),
+                    )?;
+                    for (k, &(_, work_idx, inv_err)) in missing.iter().enumerate() {
+                        mulgf8(
+                            &mut group_out[k][offset - start..end - start],
+                            &buffers.work.lane(work_idx)[..size],
+                            inv_err,
+                            tables,
+                        );
+                    }
+                    offset = end;
+                }
+                Ok(())
+            })
+        },
+    ) {
+        return result;
     }
 
     with_decode_buffers(driver, |buffers| {
@@ -584,81 +610,6 @@ fn compute_reconstruct_chunk_inner(
     );
 
     Ok(())
-}
-
-/// Reconstruct 64 KiB GF8 chunks across contiguous Rayon groups, reusing each
-/// worker thread's `DecodeBuffers` while sharing the immutable `DecodePlan`.
-#[cfg(feature = "std")]
-#[allow(clippy::too_many_arguments)]
-fn reconstruct_chunks_parallel(
-    driver: &LeopardGf8DecodeDriver,
-    present: &[bool],
-    outputs: &mut [&mut [u8]],
-    input_data: &[Option<&[u8]>],
-    plan: &DecodePlan,
-    tables: &LeopardGf8Tables,
-    missing: &[(usize, usize, u8)],
-    needed: Option<&[bool; 2 * super::ORDER8]>,
-    max_parallel_jobs: usize,
-) -> Result<(), Error> {
-    use rayon::prelude::*;
-
-    let chunk_count = driver.shard_size.div_ceil(driver.chunk_size);
-    let available_jobs = rayon::current_num_threads().max(1);
-    let max_jobs = if max_parallel_jobs == 0 {
-        available_jobs
-    } else {
-        max_parallel_jobs.min(available_jobs).max(1)
-    };
-    let chunks_per_job = chunk_count.div_ceil(max_jobs).max(1);
-    let group_bytes = chunks_per_job.saturating_mul(driver.chunk_size);
-
-    let mut per_shard_groups: Vec<_> = outputs
-        .iter_mut()
-        .enumerate()
-        .filter(|(i, out)| !present[*i] && !out.is_empty())
-        .map(|(_, out)| out.chunks_mut(group_bytes))
-        .collect();
-
-    let mut jobs = Vec::with_capacity(chunk_count.div_ceil(chunks_per_job));
-    let mut offset = 0usize;
-    while offset < driver.shard_size {
-        let end = offset.saturating_add(group_bytes).min(driver.shard_size);
-        let slices: Vec<&mut [u8]> = per_shard_groups
-            .iter_mut()
-            .map(|it| it.next().expect("group count matches shard length"))
-            .collect();
-        jobs.push((offset, end, slices));
-        offset = end;
-    }
-    drop(per_shard_groups);
-
-    jobs.par_iter_mut()
-        .try_for_each(|(start, group_end, group_out)| {
-            let start = *start;
-            let group_end = *group_end;
-            with_decode_buffers(driver, |buffers| {
-                let mut offset = start;
-                while offset < group_end {
-                    let end = (offset + driver.chunk_size).min(group_end);
-                    let size = end - offset;
-                    compute_reconstruct_chunk(
-                        buffers, offset, end, size, present, input_data, driver, tables, plan,
-                        needed,
-                    )?;
-                    for (k, &(_, work_idx, inv_err)) in missing.iter().enumerate() {
-                        mulgf8(
-                            &mut group_out[k][offset - start..end - start],
-                            &buffers.work.lane(work_idx)[..size],
-                            inv_err,
-                            tables,
-                        );
-                    }
-                    offset = end;
-                }
-                Ok(())
-            })
-        })
 }
 
 /// IFFT for the decode path using `FlatWork`.
