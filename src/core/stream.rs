@@ -66,8 +66,16 @@ pub struct StreamOptions {
     /// Larger blocks reduce syscall overhead but increase memory usage.
     /// Recommended range: 256 KiB – 16 MiB.
     pub block_size: usize,
-    /// I/O scheduling mode for stream reads and writes. Default: Auto.
+    /// Default I/O scheduling mode for stream reads and writes. Default: Auto.
     pub io_mode: StreamIoMode,
+    /// Optional override for read-side I/O scheduling. When `None`, falls back
+    /// to [`Self::io_mode`]. Mirrors `klauspost/reedsolomon`'s
+    /// `WithConcurrentStreamReads`.
+    pub read_io_mode: Option<StreamIoMode>,
+    /// Optional override for write-side I/O scheduling. When `None`, falls back
+    /// to [`Self::io_mode`]. Mirrors `klauspost/reedsolomon`'s
+    /// `WithConcurrentStreamWrites`.
+    pub write_io_mode: Option<StreamIoMode>,
 }
 
 impl Default for StreamOptions {
@@ -75,6 +83,8 @@ impl Default for StreamOptions {
         Self {
             block_size: 4 * 1024 * 1024,
             io_mode: StreamIoMode::Auto,
+            read_io_mode: None,
+            write_io_mode: None,
         }
     }
 }
@@ -91,10 +101,34 @@ impl StreamOptions {
         self
     }
 
-    /// Set the stream I/O scheduling mode.
+    /// Set the default stream I/O scheduling mode for both reads and writes.
     pub fn with_io_mode(mut self, mode: StreamIoMode) -> Self {
         self.io_mode = mode;
         self
+    }
+
+    /// Override the read-side stream I/O scheduling mode independently of writes.
+    pub fn with_read_io_mode(mut self, mode: StreamIoMode) -> Self {
+        self.read_io_mode = Some(mode);
+        self
+    }
+
+    /// Override the write-side stream I/O scheduling mode independently of reads.
+    pub fn with_write_io_mode(mut self, mode: StreamIoMode) -> Self {
+        self.write_io_mode = Some(mode);
+        self
+    }
+
+    /// Effective read-side I/O mode (`read_io_mode`, or `io_mode` when unset).
+    #[inline]
+    pub fn effective_read_io_mode(&self) -> StreamIoMode {
+        self.read_io_mode.unwrap_or(self.io_mode)
+    }
+
+    /// Effective write-side I/O mode (`write_io_mode`, or `io_mode` when unset).
+    #[inline]
+    pub fn effective_write_io_mode(&self) -> StreamIoMode {
+        self.write_io_mode.unwrap_or(self.io_mode)
     }
 }
 
@@ -149,21 +183,21 @@ impl std::error::Error for StreamError {
 }
 
 impl StreamError {
-    fn read(shard_index: usize, e: std::io::Error) -> Self {
+    pub(crate) fn read(shard_index: usize, e: std::io::Error) -> Self {
         Self {
             shard_index,
             kind: StreamErrorKind::Read(e),
         }
     }
 
-    fn write(shard_index: usize, e: std::io::Error) -> Self {
+    pub(crate) fn write(shard_index: usize, e: std::io::Error) -> Self {
         Self {
             shard_index,
             kind: StreamErrorKind::Write(e),
         }
     }
 
-    fn codec(shard_index: usize, e: crate::Error) -> Self {
+    pub(crate) fn codec(shard_index: usize, e: crate::Error) -> Self {
         Self {
             shard_index,
             kind: StreamErrorKind::Codec(e),
@@ -211,12 +245,37 @@ fn record_min_error(first_error: &std::sync::Mutex<Option<StreamError>>, cand: S
 // Helpers
 // ---------------------------------------------------------------------------
 
-fn use_parallel_stream_io(options: &StreamOptions, stream_count: usize) -> bool {
-    match options.io_mode {
+fn use_parallel_stream_io_for_mode(
+    mode: StreamIoMode,
+    block_size: usize,
+    stream_count: usize,
+) -> bool {
+    match mode {
         StreamIoMode::Serial => false,
         StreamIoMode::Parallel => true,
-        StreamIoMode::Auto => use_parallel_stream_io_auto(options.block_size, stream_count),
+        StreamIoMode::Auto => use_parallel_stream_io_auto(block_size, stream_count),
     }
+}
+
+fn use_parallel_stream_read(options: &StreamOptions, stream_count: usize) -> bool {
+    use_parallel_stream_io_for_mode(
+        options.effective_read_io_mode(),
+        options.block_size,
+        stream_count,
+    )
+}
+
+fn use_parallel_stream_write(options: &StreamOptions, stream_count: usize) -> bool {
+    use_parallel_stream_io_for_mode(
+        options.effective_write_io_mode(),
+        options.block_size,
+        stream_count,
+    )
+}
+
+#[cfg(test)]
+fn use_parallel_stream_io(options: &StreamOptions, stream_count: usize) -> bool {
+    use_parallel_stream_io_for_mode(options.io_mode, options.block_size, stream_count)
 }
 
 fn use_parallel_stream_io_auto(block_size: usize, stream_count: usize) -> bool {
@@ -563,6 +622,7 @@ fn write_block_par<W: std::io::Write + Send>(
 struct StreamReconstructPlan<'codec, P = ClassicReconstructPlan<crate::galois_8::Field>> {
     codec: &'codec super::ReedSolomon<crate::galois_8::Field>,
     plan: P,
+    data_only: bool,
 }
 
 impl<'codec> StreamReconstructPlan<'codec> {
@@ -570,6 +630,7 @@ impl<'codec> StreamReconstructPlan<'codec> {
         codec: &'codec super::ReedSolomon<crate::galois_8::Field>,
         missing_indices: &[usize],
         shard_len: usize,
+        data_only: bool,
     ) -> Result<Self, crate::Error> {
         let mut missing = missing_indices.iter().copied().peekable();
         let lengths = (0..codec.total_shard_count()).map(|index| {
@@ -581,8 +642,17 @@ impl<'codec> StreamReconstructPlan<'codec> {
             }
         });
         let shape = codec.classic_reconstruct_shape(lengths)?;
-        let plan = codec.prepare_classic_reconstruct_plan(shape, ReconstructionGoal::All)?;
-        Ok(Self { codec, plan })
+        let goal = if data_only {
+            ReconstructionGoal::Data
+        } else {
+            ReconstructionGoal::All
+        };
+        let plan = codec.prepare_classic_reconstruct_plan(shape, goal)?;
+        Ok(Self {
+            codec,
+            plan,
+            data_only,
+        })
     }
 }
 
@@ -603,11 +673,17 @@ impl<P: std::borrow::Borrow<ClassicReconstructPlan<crate::galois_8::Field>>>
         let missing_data = plan.data_targets().len();
         let missing_parity = plan.parity_targets().len();
         self.codec.record_reconstruct_runtime(
-            false,
+            self.data_only,
             missing_data,
             missing_parity,
             missing_data + missing_parity == 0,
         );
+
+        let (data_policy, parity_policy) = self
+            .codec
+            .policy_cache
+            .reconstruct_stage_policies(self.data_only);
+        let available = self.codec.policy_cache.available_parallelism;
 
         if missing_data != 0 {
             debug_assert!(data_outputs.is_empty());
@@ -618,12 +694,34 @@ impl<P: std::borrow::Borrow<ClassicReconstructPlan<crate::galois_8::Field>>>
             }
             self.codec
                 .record_reconstruct_data_stage_runtime(shard_len, missing_data);
-            self.codec.code_selected_inputs(
-                data_rows,
-                buffers,
-                &plan.shape.valid_indices,
-                data_outputs.as_mut_slice(),
+            let decision = data_policy.decide(
+                shard_len,
+                self.codec.data_shard_count(),
+                missing_data,
+                available,
             );
+            if decision.use_parallel {
+                let inputs: SmallVec<[&[u8]; 32]> = plan
+                    .shape
+                    .valid_indices
+                    .iter()
+                    .map(|&index| buffers[index].as_slice())
+                    .collect();
+                self.codec.code_some_slices_par_chunked_with_jobs(
+                    data_rows,
+                    &inputs,
+                    data_outputs.as_mut_slice(),
+                    decision.chunk_len,
+                    decision.jobs,
+                );
+            } else {
+                self.codec.code_selected_inputs(
+                    data_rows,
+                    buffers,
+                    &plan.shape.valid_indices,
+                    data_outputs.as_mut_slice(),
+                );
+            }
             // Restore canonical ownership before parity reads, I/O or probes.
             for (&index, output) in plan.data_targets().iter().zip(data_outputs.drain(..)) {
                 buffers[index] = output;
@@ -633,16 +731,41 @@ impl<P: std::borrow::Borrow<ClassicReconstructPlan<crate::galois_8::Field>>>
         if missing_parity != 0 {
             // The data phase's views have ended; restored data can now be read
             // while only the disjoint parity buffers are mutated.
-            let (data, parity) = buffers.split_at_mut(self.codec.data_shard_count());
+            let data_shard_count = self.codec.data_shard_count();
+            let (data, parity) = buffers.split_at_mut(data_shard_count);
             self.codec
                 .record_reconstruct_parity_stage_runtime(shard_len, missing_parity);
-            self.codec.code_selected_slices(
-                parity_rows,
-                data,
-                parity,
-                plan.parity_targets(),
-                self.codec.data_shard_count(),
-            );
+            let decision =
+                parity_policy.decide(shard_len, data_shard_count, missing_parity, available);
+            if decision.use_parallel {
+                let mut parity_outputs: SmallVec<[&mut [u8]; 32]> =
+                    SmallVec::with_capacity(missing_parity);
+                let mut remaining = parity.iter_mut();
+                let mut next = 0usize;
+                for &target in plan.parity_targets() {
+                    let rel = target - data_shard_count;
+                    let slot = remaining
+                        .nth(rel - next)
+                        .expect("validated parity target index");
+                    next = rel + 1;
+                    parity_outputs.push(slot.as_mut_slice());
+                }
+                self.codec.code_some_slices_par_chunked_with_jobs(
+                    parity_rows,
+                    data,
+                    parity_outputs.as_mut_slice(),
+                    decision.chunk_len,
+                    decision.jobs,
+                );
+            } else {
+                self.codec.code_selected_slices(
+                    parity_rows,
+                    data,
+                    parity,
+                    plan.parity_targets(),
+                    data_shard_count,
+                );
+            }
         }
     }
 }
@@ -699,8 +822,8 @@ impl super::ReedSolomon<crate::galois_8::Field> {
 
         let data_count = self.data_shard_count();
         let parity_count = self.parity_shard_count();
-        let use_parallel_read = use_parallel_stream_io(options, data_count);
-        let use_parallel_write = use_parallel_stream_io(options, parity_count);
+        let use_parallel_read = use_parallel_stream_read(options, data_count);
+        let use_parallel_write = use_parallel_stream_write(options, parity_count);
 
         // Validate stream counts at runtime (debug_assert is removed in release
         // builds, which would otherwise lead to slice out-of-bounds panics or
@@ -776,7 +899,7 @@ impl super::ReedSolomon<crate::galois_8::Field> {
         }
 
         let total = self.total_shard_count();
-        let use_parallel_read = use_parallel_stream_io(options, total);
+        let use_parallel_read = use_parallel_stream_read(options, total);
 
         // Validate the shard count at runtime (debug_assert is removed in
         // release builds).
@@ -975,8 +1098,8 @@ impl super::ReedSolomon<crate::galois_8::Field> {
         let block_size = options
             .block_size
             .clamp(MIN_BLOCK_SIZE_BYTES, MAX_BLOCK_SIZE_BYTES);
-        let use_parallel_read = use_parallel_stream_io(options, present_count);
-        let use_parallel_write = use_parallel_stream_io(options, missing_indices.len());
+        let use_parallel_read = use_parallel_stream_read(options, present_count);
+        let use_parallel_write = use_parallel_stream_write(options, missing_indices.len());
 
         // Retain both present and missing buffers between blocks.
         let mut bufs: Vec<Vec<u8>> = readers
@@ -996,7 +1119,7 @@ impl super::ReedSolomon<crate::galois_8::Field> {
             return Ok(());
         }
 
-        let plan = StreamReconstructPlan::new(self, &missing_indices, actual_len)
+        let plan = StreamReconstructPlan::new(self, &missing_indices, actual_len, false)
             .map_err(|e| StreamError::codec(0, e))?;
         let mut data_outputs: SmallVec<[Vec<u8>; 32]> =
             SmallVec::with_capacity(plan.plan.data_targets().len());
@@ -1026,6 +1149,282 @@ impl super::ReedSolomon<crate::galois_8::Field> {
                 break;
             }
             actual_len = next_len;
+        }
+
+        Ok(())
+    }
+
+    /// Reconstruct only missing data shards from independent readers into independent writers.
+    ///
+    /// Mirrors `klauspost/reedsolomon`'s `StreamDecoder.ReconstructData`.
+    /// `readers` must have `total_shard_count()` slots (`Some(reader)` for
+    /// present shards, `None` for missing shards). `writers` may have either
+    /// `data_shard_count()` or `total_shard_count()` slots:
+    /// - For every data shard `0..data_shard_count()`, `readers[i].is_some()`
+    ///   and `writers[i].is_some()` must be mutually exclusive.
+    /// - For parity shards (when `writers.len() == total_shard_count()`),
+    ///   `writers[i]` must be `None` because parity shards are not reconstructed.
+    ///
+    /// # Errors
+    ///
+    /// Validates counts, codec family, layout flags, and available shard count
+    /// before performing any I/O. Only Classic codecs are supported; Leopard
+    /// returns [`crate::Error::UnsupportedCodecFamily`].
+    pub fn reconstruct_data_stream_from<R: std::io::Read + Send, W: std::io::Write + Send>(
+        &self,
+        readers: &mut [Option<R>],
+        writers: &mut [Option<W>],
+        options: &StreamOptions,
+    ) -> Result<(), StreamError> {
+        let data_count = self.data_shard_count();
+        let total = self.total_shard_count();
+        validate_stream_count(readers.len(), total)?;
+        if writers.len() != data_count && writers.len() != total {
+            return Err(StreamError::codec(0, crate::Error::InvalidShardFlags));
+        }
+        if self.is_leopard_family() {
+            return Err(StreamError::codec(0, crate::Error::UnsupportedCodecFamily));
+        }
+
+        let mut missing_indices: SmallVec<[usize; 32]> = SmallVec::new();
+        let mut missing_data_indices: SmallVec<[usize; 32]> = SmallVec::new();
+        for (index, reader) in readers.iter().enumerate() {
+            if index < data_count {
+                if reader.is_some() == writers[index].is_some() {
+                    return Err(StreamError::codec(index, crate::Error::InvalidShardFlags));
+                }
+                if reader.is_none() {
+                    missing_indices.push(index);
+                    missing_data_indices.push(index);
+                }
+            } else {
+                if index < writers.len() && writers[index].is_some() {
+                    return Err(StreamError::codec(index, crate::Error::InvalidShardFlags));
+                }
+                if reader.is_none() {
+                    missing_indices.push(index);
+                }
+            }
+        }
+        let present_count = total - missing_indices.len();
+        if present_count < data_count {
+            return Err(StreamError::codec(0, crate::Error::TooFewShardsPresent));
+        }
+        if missing_data_indices.is_empty() {
+            return Ok(());
+        }
+
+        let block_size = options
+            .block_size
+            .clamp(MIN_BLOCK_SIZE_BYTES, MAX_BLOCK_SIZE_BYTES);
+        let use_parallel_read = use_parallel_stream_read(options, present_count);
+        let use_parallel_write = use_parallel_stream_write(options, missing_data_indices.len());
+
+        let mut bufs: Vec<Vec<u8>> = readers
+            .iter()
+            .map(|reader| {
+                if reader.is_some() {
+                    Vec::with_capacity(block_size)
+                } else {
+                    Vec::new()
+                }
+            })
+            .collect();
+
+        let (all_eof, mut actual_len) =
+            read_present_streams_with_mode(readers, &mut bufs, block_size, use_parallel_read)?;
+        if all_eof {
+            return Ok(());
+        }
+
+        let plan = StreamReconstructPlan::new(self, &missing_indices, actual_len, true)
+            .map_err(|e| StreamError::codec(0, e))?;
+        let mut data_outputs: SmallVec<[Vec<u8>; 32]> =
+            SmallVec::with_capacity(plan.plan.data_targets().len());
+        let rows = plan.plan.row_views(self);
+        let (data_rows, parity_rows) = rows.split_at(plan.plan.data_targets().len());
+        let data_writers = &mut writers[..data_count];
+
+        loop {
+            for &idx in &missing_data_indices {
+                bufs[idx].resize(actual_len, 0);
+            }
+
+            plan.reconstruct_block(
+                &mut bufs,
+                actual_len,
+                &data_rows,
+                &parity_rows,
+                &mut data_outputs,
+            );
+
+            write_missing_streams_with_mode(
+                data_writers,
+                &bufs[..data_count],
+                actual_len,
+                use_parallel_write,
+            )?;
+
+            let (all_eof, next_len) =
+                read_present_streams_with_mode(readers, &mut bufs, block_size, use_parallel_read)?;
+            if all_eof {
+                break;
+            }
+            actual_len = next_len;
+        }
+
+        Ok(())
+    }
+
+    /// Stream-split a single input reader of `size` bytes into `data_shard_count()`
+    /// equal-length output writers with zero-padding on the final shard(s).
+    ///
+    /// Mirrors `klauspost/reedsolomon`'s `StreamEncoder.Split(data io.Reader, dst []io.Writer, size int64)`.
+    /// Classic codecs write `size.div_ceil(data_shards)` bytes per shard (0 for
+    /// empty input). Leopard codecs pad each shard to a non-zero multiple of
+    /// [`crate::LEOPARD_SHARD_MULTIPLE`] (`64`) bytes so the resulting shards can
+    /// be fed directly to the same codec.
+    ///
+    /// Memory usage is bounded by a single `options.block_size` scratch buffer.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StreamError`] if `dst.len() != data_shard_count()`, if `data`
+    /// reaches EOF before `size` bytes are read, or on any I/O error.
+    pub fn split_stream<R: std::io::Read, W: std::io::Write>(
+        &self,
+        data: &mut R,
+        dst: &mut [W],
+        size: u64,
+        options: &StreamOptions,
+    ) -> Result<(), StreamError> {
+        let data_shards = self.data_shard_count();
+        validate_stream_count(dst.len(), data_shards)?;
+
+        let per_shard: u64 = if self.is_leopard_family() {
+            let multiple = crate::LEOPARD_SHARD_MULTIPLE as u64;
+            let raw = size.div_ceil(data_shards as u64);
+            let rem = raw % multiple;
+            let rounded = if rem == 0 {
+                raw
+            } else {
+                raw.saturating_add(multiple - rem)
+            };
+            let clamped = rounded.max(multiple);
+            clamped - (clamped % multiple)
+        } else {
+            size.div_ceil(data_shards as u64)
+        };
+
+        if per_shard == 0 {
+            return Ok(());
+        }
+
+        let block_size = options
+            .block_size
+            .clamp(MIN_BLOCK_SIZE_BYTES, MAX_BLOCK_SIZE_BYTES);
+        let buf_len = (per_shard.min(block_size as u64)) as usize;
+        let mut buf = vec![0u8; buf_len];
+        let mut remaining_input = size;
+
+        for (shard_idx, writer) in dst.iter_mut().enumerate() {
+            let mut shard_remaining = per_shard;
+            while shard_remaining > 0 {
+                let chunk = (shard_remaining.min(buf_len as u64)) as usize;
+                let to_read = (remaining_input.min(chunk as u64)) as usize;
+
+                let mut read_total = 0usize;
+                while read_total < to_read {
+                    match data.read(&mut buf[read_total..to_read]) {
+                        Ok(0) => {
+                            return Err(StreamError::read(
+                                shard_idx,
+                                std::io::Error::new(
+                                    std::io::ErrorKind::UnexpectedEof,
+                                    "unexpected EOF while splitting stream",
+                                ),
+                            ));
+                        }
+                        Ok(n) => read_total += n,
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                        Err(e) => return Err(StreamError::read(shard_idx, e)),
+                    }
+                }
+                remaining_input -= to_read as u64;
+
+                if to_read < chunk {
+                    buf[to_read..chunk].fill(0);
+                }
+
+                writer
+                    .write_all(&buf[..chunk])
+                    .map_err(|e| StreamError::write(shard_idx, e))?;
+                shard_remaining -= chunk as u64;
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Stream-join `data_shard_count()` shard readers back into a single writer,
+    /// writing exactly `out_size` bytes.
+    ///
+    /// Mirrors `klauspost/reedsolomon`'s `StreamEncoder.Join(dst io.Writer, in []io.Reader, outSize int64)`.
+    /// Memory usage is bounded by a single `options.block_size` scratch buffer.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StreamError`] if `shards.len() != data_shard_count()`, if the
+    /// combined shard streams supply fewer than `out_size` bytes
+    /// (`ErrorKind::UnexpectedEof`), or on any I/O error.
+    pub fn join_stream<R: std::io::Read, W: std::io::Write>(
+        &self,
+        dst: &mut W,
+        shards: &mut [R],
+        out_size: u64,
+        options: &StreamOptions,
+    ) -> Result<(), StreamError> {
+        let data_shards = self.data_shard_count();
+        validate_stream_count(shards.len(), data_shards)?;
+
+        if out_size == 0 {
+            return Ok(());
+        }
+
+        let block_size = options
+            .block_size
+            .clamp(MIN_BLOCK_SIZE_BYTES, MAX_BLOCK_SIZE_BYTES);
+        let buf_len = (out_size.min(block_size as u64)) as usize;
+        let mut buf = vec![0u8; buf_len];
+        let mut remaining = out_size;
+
+        for (shard_idx, reader) in shards.iter_mut().enumerate() {
+            while remaining > 0 {
+                let to_read = (remaining.min(buf_len as u64)) as usize;
+                match reader.read(&mut buf[..to_read]) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        dst.write_all(&buf[..n])
+                            .map_err(|e| StreamError::write(shard_idx, e))?;
+                        remaining -= n as u64;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(e) => return Err(StreamError::read(shard_idx, e)),
+                }
+            }
+            if remaining == 0 {
+                break;
+            }
+        }
+
+        if remaining > 0 {
+            return Err(StreamError::read(
+                data_shards.saturating_sub(1),
+                std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "insufficient shard data while joining stream",
+                ),
+            ));
         }
 
         Ok(())
@@ -1663,6 +2062,7 @@ mod tests {
         let opts = StreamOptions {
             block_size: 0,
             io_mode: StreamIoMode::Serial,
+            ..StreamOptions::default()
         };
         rs.encode_stream(&mut readers, &mut writers, &opts).unwrap();
         assert_eq!(writers[0].len(), shard);

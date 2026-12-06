@@ -760,6 +760,26 @@ pub(crate) fn reconstruct_with_tables16_with_options(
         })
         .collect();
 
+    // Skip forward FFT subtrees that cannot feed any requested missing shard,
+    // mirroring the GF8 and Go Leopard decoders. Using SmallVec keeps small
+    // layouts (n <= 256) inline on the stack while scaling up to n = 65536.
+    let needed: Option<SmallVec<[bool; 512]>> = if driver.shard_size.saturating_mul(total_shards)
+        >= 64 << 10
+        && missing.len() <= (parity_shards / 4).max(1)
+    {
+        let mut tree = SmallVec::<[bool; 512]>::new();
+        tree.resize(2 * driver.n, false);
+        for &(_, work_idx, _) in &missing {
+            tree[driver.n + work_idx] = true;
+        }
+        for node in (1..driver.n).rev() {
+            tree[node] = tree[2 * node] || tree[2 * node + 1];
+        }
+        Some(tree)
+    } else {
+        None
+    };
+
     // Each `driver.chunk_size` (64 KiB) window is an independent IFFT ->
     // formal-derivative -> FFT job writing a disjoint output byte range, so shards
     // larger than one chunk parallelise across the rayon pool. Single-chunk shards
@@ -776,6 +796,7 @@ pub(crate) fn reconstruct_with_tables16_with_options(
             fft_plan,
             tables,
             &missing,
+            needed.as_deref(),
             shard_u16_len,
             chunk_cap,
             max_parallel_jobs,
@@ -790,8 +811,19 @@ pub(crate) fn reconstruct_with_tables16_with_options(
             let size = end - offset;
 
             compute_reconstruct_chunk(
-                work, scratch, offset, end, size, present, input_data, err_locs, ifft_plan,
-                fft_plan, tables, &driver,
+                work,
+                scratch,
+                offset,
+                end,
+                size,
+                present,
+                input_data,
+                err_locs,
+                ifft_plan,
+                fft_plan,
+                needed.as_deref(),
+                tables,
+                &driver,
             )?;
 
             // Step 5: scale each missing shard's transform by the inverse error locator
@@ -827,6 +859,7 @@ fn compute_reconstruct_chunk(
     err_locs: &ErrorLocations,
     ifft_plan: &IfftDit16Plan,
     fft_plan: &FftDit16Plan,
+    needed: Option<&[bool]>,
     tables: &LeopardGf16Tables,
     driver: &LeopardGf16DecodeDriver,
 ) -> Result<(), Error> {
@@ -879,7 +912,7 @@ fn compute_reconstruct_chunk(
     // Step 3: formal derivative.
     compute_formal_derivative16(work, driver.n, size);
     // Step 4: FFT.
-    fft_dit_decode16_with_plan(work, size, fft_plan, tables, driver.n, scratch);
+    fft_dit_decode16_with_plan(work, size, fft_plan, tables, driver.n, scratch, needed);
 
     Ok(())
 }
@@ -900,6 +933,7 @@ fn reconstruct_chunks_parallel(
     fft_plan: &FftDit16Plan,
     tables: &LeopardGf16Tables,
     missing: &[(usize, usize, u16)],
+    needed: Option<&[bool]>,
     shard_u16_len: usize,
     chunk_cap: usize,
     max_parallel_jobs: usize,
@@ -950,7 +984,7 @@ fn reconstruct_chunks_parallel(
                     let size = end - offset;
                     compute_reconstruct_chunk(
                         work, scratch, offset, end, size, present, input_data, err_locs, ifft_plan,
-                        fft_plan, tables, driver,
+                        fft_plan, needed, tables, driver,
                     )?;
                     for (k, &(_, work_idx, inv_err)) in missing.iter().enumerate() {
                         super::fused::work_mul_to_user(
@@ -1045,8 +1079,14 @@ pub(super) fn fft_dit_decode16_with_plan(
     tables: &LeopardGf16Tables,
     n: usize,
     scratch: &mut [u16],
+    needed: Option<&[bool]>,
 ) {
     for block in &plan.stage4_blocks {
+        // A radix-4 block feeds exactly the leaves in this contiguous subtree.
+        let width = 4 * block.dist;
+        if needed.is_some_and(|needed| !needed[(n + block.r) / width]) {
+            continue;
+        }
         dit4_decode_at_16(
             true,
             work,
@@ -1062,6 +1102,9 @@ pub(super) fn fft_dit_decode16_with_plan(
     }
 
     for stage in &plan.final_stage {
+        if needed.is_some_and(|needed| !needed[(n + stage.r) / 2]) {
+            continue;
+        }
         let a = stage.r;
         let b = stage.r + stage.dist;
         if b < n

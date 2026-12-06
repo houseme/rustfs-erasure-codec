@@ -65,7 +65,6 @@ include = [
 ]
 description = "Rust implementation of Reed-Solomon erasure coding"
 documentation = "https://docs.rs/rustfs-erasure-codec"
-homepage = "https://github.com/houseme/rustfs-erasure-codec"
 repository.workspace = true
 readme = "README.md"
 keywords = ["reed-solomon", "erasure"]

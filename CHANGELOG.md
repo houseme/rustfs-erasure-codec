@@ -13,8 +13,15 @@ All notable changes to this project are documented in this file.
 - Add Classic `encode_idx` to accumulate data shards into parity in any index order.
   For Classic `decode_idx`, select the first `k` survivors from overcomplete masks,
   reject supplied shards outside the input mask, and accept equal-length merge lists.
-- Skip Leopard GF8 forward FFT branches with no requested recovery outputs when
-  repairing a small subset of shards.
+- Skip Leopard GF8 and GF16 forward FFT branches with no requested recovery outputs
+  when repairing a small subset of shards (serial and parallel paths).
+- Add `ReedSolomon::shard_size_multiple()`, `join_to_writer()`, and `MatrixMode::Par1`
+  to align with `klauspost/reedsolomon` extensions, writer joins, and PARv1 matrices.
+- Expand streaming APIs with `split_stream`, `join_stream`, `reconstruct_data_stream_from`
+  (and `reconstruct_data_stream_from_with_workspace`), independent read/write concurrency
+  settings (`StreamOptions::with_read_io_mode` / `with_write_io_mode`), and parallel
+  block-level compute during stream reconstruction.
+- Remove redundant `package.homepage` entry from `Cargo.toml`.
 
 ## 9.1.0 - 2026-11-13
 

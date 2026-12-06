@@ -20,10 +20,10 @@ Go 参考实现固定为 [`25e5c5227103dc948f3e1888a8c9d62be1bafd1e`](https://gi
 | Classic 批量编码、校验、恢复 | Vandermonde、Cauchy、Jerasure、单校验 XOR 和相同的自定义矩阵均完成 Go/Rust 全部校验字节比对及双向恢复。 |
 | Classic 增量编码 | `encode_idx` 复用现有字段内核，在校验分片初始化为零后按任意顺序累加。需要索引 0 初始化语义的调用可继续使用原 API。 |
 | Classic 渐进解码 | 修复标记超过 `k` 个可用分片时无法恢复的问题。每轮使用固定掩码选出的前 `k` 个输入，拒绝掩码外的输入，并支持对等长的局部结果列表执行 XOR 合并。Rust 仍允许将生存分片也作为输出。 |
-| Leopard GF8 / GF16 | 验证了两种格式及 `AsNeeded` 的 254+3 自动选择，Go/Rust 的校验字节一致且可以双向恢复混合数据和校验擦除。GF8 在稀疏目标场景跳过不影响输出的正向 FFT 子树。错误定位仍按全部擦除计算。 |
+| Leopard GF8 / GF16 | 验证了两种格式及 `AsNeeded` 的 254+3 自动选择，Go/Rust 的校验字节一致且可以双向恢复混合数据和校验擦除。GF8 与 GF16 均已在稀疏目标场景跳过不影响输出的正向 FFT 子树。错误定位仍按全部擦除计算。 |
 | 选择性恢复 | Rust 按请求分配和发布目标。Go Leopard 根据掩码长度决定恢复全部分片或仅恢复数据分片。 |
-| 流式编码与恢复 | 两端的流式编解码适用于 Classic。Go 流式编码要求等长、非空输入。Rust `encode_stream` 对不等长输入补零，`StreamIoMode` 已可配置串行、并行或自动 I/O。 |
-| 构造与载荷 | Rust 默认 Classic，使用 `AsNeeded` 可在超过 256 分片时自动选择 Leopard GF16。零校验构造、PAR1、Split/Join 的返回形态和错误契约仍有差异。Rust 的 Classic `galois_16` 与 Go Leopard GF16 是不同格式。 |
+| 流式编码与恢复 | 两端的流式编解码适用于 Classic。Rust 已补齐 `split_stream`、`join_stream`、`reconstruct_data_stream_from`（含 `StreamWorkspace` 版本）、读写独立并发配置（`with_read_io_mode` / `with_write_io_mode`）及大块并行恢复计算。 |
+| 构造与载荷 | Rust 默认 Classic，使用 `AsNeeded` 可在超过 256 分片时自动选择 Leopard GF16；已补齐 `shard_size_multiple()`、`join_to_writer()` 及 `MatrixMode::Par1`。零校验构造保持 `Err(Error::TooFewParityShards)` 契约不变。Rust 的 Classic `galois_16` 与 Go Leopard GF16 是不同格式。 |
 
 增量校验更新的产物使用同一编码矩阵。Rust 的 `update` 接受只读的旧数据和新数据，
 向校验缓冲区写入结果。Go 的 `Update` 将传入的旧数据缓冲区用作差分暂存。

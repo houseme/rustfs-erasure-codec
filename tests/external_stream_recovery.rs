@@ -206,6 +206,7 @@ fn independent_streams_preserve_fast_parity_and_zero_block_size_clamp() {
             let opts = StreamOptions {
                 block_size: 0,
                 io_mode: mode,
+                ..StreamOptions::default()
             };
             codec
                 .reconstruct_stream_from(&mut readers, &mut writers, &opts)

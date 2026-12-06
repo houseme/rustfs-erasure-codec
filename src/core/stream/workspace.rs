@@ -1,8 +1,8 @@
 use super::{
     MAX_BLOCK_SIZE_BYTES, MIN_BLOCK_SIZE_BYTES, RecoveryVecWriter, StreamError, StreamOptions,
     StreamReadBuffer, StreamReconstructPlan, read_block_with_mode, read_present_streams_with_mode,
-    use_parallel_stream_io, validate_stream_count, write_block_with_mode,
-    write_missing_streams_with_mode,
+    use_parallel_stream_read, use_parallel_stream_write, validate_stream_count,
+    write_block_with_mode, write_missing_streams_with_mode,
 };
 use crate::core::{ClassicReconstructPlan, EncodingFormat};
 use crate::galois_8::{Field, ReedSolomon};
@@ -11,6 +11,7 @@ use smallvec::SmallVec;
 struct CachedRecoveryPlan {
     format: EncodingFormat<Field>,
     plan: ClassicReconstructPlan<Field>,
+    data_only: bool,
 }
 
 /// Caller-owned buffers and a recovery plan reused across stream operations.
@@ -108,8 +109,8 @@ impl ReedSolomon {
         let block_size = options
             .block_size
             .clamp(MIN_BLOCK_SIZE_BYTES, MAX_BLOCK_SIZE_BYTES);
-        let parallel_read = use_parallel_stream_io(options, data_count);
-        let parallel_write = use_parallel_stream_io(options, parity_count);
+        let parallel_read = use_parallel_stream_read(options, data_count);
+        let parallel_write = use_parallel_stream_write(options, parity_count);
         workspace.prepare_read_buffers(data_count, parity_count, block_size);
         let StreamWorkspace {
             read_buffers,
@@ -161,7 +162,7 @@ impl ReedSolomon {
         let block_size = options
             .block_size
             .clamp(MIN_BLOCK_SIZE_BYTES, MAX_BLOCK_SIZE_BYTES);
-        let parallel_read = use_parallel_stream_io(options, total);
+        let parallel_read = use_parallel_stream_read(options, total);
         workspace.prepare_read_buffers(total, self.parity_shard_count(), block_size);
         let StreamWorkspace {
             read_buffers,
@@ -235,8 +236,8 @@ impl ReedSolomon {
         let block_size = options
             .block_size
             .clamp(MIN_BLOCK_SIZE_BYTES, MAX_BLOCK_SIZE_BYTES);
-        let parallel_read = use_parallel_stream_io(options, present_count);
-        let parallel_write = use_parallel_stream_io(options, missing_count);
+        let parallel_read = use_parallel_stream_read(options, present_count);
+        let parallel_write = use_parallel_stream_write(options, missing_count);
         let StreamWorkspace {
             recovery_buffers,
             missing_indices,
@@ -264,14 +265,16 @@ impl ReedSolomon {
             return Ok(());
         }
         if recovery_plan.as_ref().is_none_or(|cached| {
-            &cached.format != self.encoding_format()
+            cached.data_only
+                || &cached.format != self.encoding_format()
                 || cached.plan.shape.invalid_indices.as_slice() != missing_indices.as_slice()
         }) {
-            let fresh = StreamReconstructPlan::new(self, missing_indices, actual_len)
+            let fresh = StreamReconstructPlan::new(self, missing_indices, actual_len, false)
                 .map_err(|error| StreamError::codec(0, error))?;
             *recovery_plan = Some(CachedRecoveryPlan {
                 format: self.encoding_format().clone(),
                 plan: fresh.plan,
+                data_only: false,
             });
         }
         let cached = recovery_plan
@@ -280,6 +283,7 @@ impl ReedSolomon {
         let plan = StreamReconstructPlan {
             codec: self,
             plan: &cached.plan,
+            data_only: false,
         };
         data_outputs.reserve_exact(cached.plan.data_targets().len());
         let rows = cached.plan.row_views(self);
@@ -364,5 +368,147 @@ impl ReedSolomon {
             }
         }
         self.reconstruct_stream_from_with_workspace(&mut readers, &mut writers, options, workspace)
+    }
+
+    /// Recover only missing data streams while retaining buffers and the decode plan
+    /// in a caller-owned [`StreamWorkspace`].
+    ///
+    /// Layout validation, I/O policy, and partial-output semantics follow
+    /// [`Self::reconstruct_data_stream_from`].
+    pub fn reconstruct_data_stream_from_with_workspace<
+        R: std::io::Read + Send,
+        W: std::io::Write + Send,
+    >(
+        &self,
+        readers: &mut [Option<R>],
+        writers: &mut [Option<W>],
+        options: &StreamOptions,
+        workspace: &mut StreamWorkspace,
+    ) -> Result<(), StreamError> {
+        let data_count = self.data_shard_count();
+        let total = self.total_shard_count();
+        validate_stream_count(readers.len(), total)?;
+        if writers.len() != data_count && writers.len() != total {
+            return Err(StreamError::codec(0, crate::Error::InvalidShardFlags));
+        }
+        if self.is_leopard_family() {
+            return Err(StreamError::codec(0, crate::Error::UnsupportedCodecFamily));
+        }
+
+        let mut missing_count = 0usize;
+        let mut missing_data_indices: SmallVec<[usize; 32]> = SmallVec::new();
+        for (index, reader) in readers.iter().enumerate() {
+            if index < data_count {
+                if reader.is_some() == writers[index].is_some() {
+                    return Err(StreamError::codec(index, crate::Error::InvalidShardFlags));
+                }
+                if reader.is_none() {
+                    missing_count += 1;
+                    missing_data_indices.push(index);
+                }
+            } else {
+                if index < writers.len() && writers[index].is_some() {
+                    return Err(StreamError::codec(index, crate::Error::InvalidShardFlags));
+                }
+                if reader.is_none() {
+                    missing_count += 1;
+                }
+            }
+        }
+        let present_count = total - missing_count;
+        if present_count < data_count {
+            return Err(StreamError::codec(0, crate::Error::TooFewShardsPresent));
+        }
+        if missing_data_indices.is_empty() {
+            return Ok(());
+        }
+
+        let block_size = options
+            .block_size
+            .clamp(MIN_BLOCK_SIZE_BYTES, MAX_BLOCK_SIZE_BYTES);
+        let parallel_read = use_parallel_stream_read(options, present_count);
+        let parallel_write = use_parallel_stream_write(options, missing_data_indices.len());
+        let StreamWorkspace {
+            recovery_buffers,
+            missing_indices,
+            recovery_plan,
+            data_outputs,
+            ..
+        } = workspace;
+        if recovery_buffers.len() < total {
+            recovery_buffers.resize_with(total, Vec::new);
+        }
+        let recovery_buffers = &mut recovery_buffers[..total];
+        missing_indices.clear();
+        data_outputs.clear();
+        for (index, (reader, buffer)) in readers.iter().zip(recovery_buffers.iter_mut()).enumerate()
+        {
+            if reader.is_none() {
+                missing_indices.push(index);
+            } else {
+                reserve_block(buffer, block_size);
+            }
+        }
+
+        let (all_eof, mut actual_len) =
+            read_present_streams_with_mode(readers, recovery_buffers, block_size, parallel_read)?;
+        if all_eof {
+            return Ok(());
+        }
+
+        if recovery_plan.as_ref().is_none_or(|cached| {
+            !cached.data_only
+                || &cached.format != self.encoding_format()
+                || cached.plan.shape.invalid_indices.as_slice() != missing_indices.as_slice()
+        }) {
+            let fresh = StreamReconstructPlan::new(self, missing_indices, actual_len, true)
+                .map_err(|error| StreamError::codec(0, error))?;
+            *recovery_plan = Some(CachedRecoveryPlan {
+                format: self.encoding_format().clone(),
+                plan: fresh.plan,
+                data_only: true,
+            });
+        }
+        let cached = recovery_plan
+            .as_ref()
+            .expect("validated recovery plan is initialized");
+        let plan = StreamReconstructPlan {
+            codec: self,
+            plan: &cached.plan,
+            data_only: true,
+        };
+        data_outputs.reserve_exact(cached.plan.data_targets().len());
+        let rows = cached.plan.row_views(self);
+        let (data_rows, parity_rows) = rows.split_at(cached.plan.data_targets().len());
+        let data_writers = &mut writers[..data_count];
+
+        loop {
+            for &index in &missing_data_indices {
+                recovery_buffers[index].resize(actual_len, 0);
+            }
+            plan.reconstruct_block(
+                recovery_buffers,
+                actual_len,
+                &data_rows,
+                &parity_rows,
+                data_outputs,
+            );
+            write_missing_streams_with_mode(
+                data_writers,
+                &recovery_buffers[..data_count],
+                actual_len,
+                parallel_write,
+            )?;
+            let (all_eof, next_len) = read_present_streams_with_mode(
+                readers,
+                recovery_buffers,
+                block_size,
+                parallel_read,
+            )?;
+            if all_eof {
+                return Ok(());
+            }
+            actual_len = next_len;
+        }
     }
 }

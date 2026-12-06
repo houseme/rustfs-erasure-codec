@@ -196,6 +196,33 @@ impl<F: Field> ReedSolomon<F> {
         Ok(vm)
     }
 
+    /// Build a PARv1-compatible encoding matrix matching `klauspost/reedsolomon`'s
+    /// `WithPAR1Matrix()`.
+    ///
+    /// The top `data_shards` rows form the identity matrix and the bottom parity
+    /// rows form a transposed Vandermonde matrix starting at base `1` instead of `0`:
+    /// `matrix[r][c] = (c + 1)^(r - data_shards)`.
+    pub(crate) fn build_par1_matrix(
+        data_shards: usize,
+        total_shards: usize,
+    ) -> Result<Matrix<F>, Error> {
+        let mut result = Matrix::new(total_shards, data_shards);
+
+        for r in 0..total_shards {
+            if r < data_shards {
+                result.set(r, r, F::one());
+            } else {
+                let power = r - data_shards;
+                for c in 0..data_shards {
+                    let base = F::nth_checked(c + 1).ok_or(Error::TooManyShards)?;
+                    result.set(r, c, F::exp(base, power));
+                }
+            }
+        }
+
+        Ok(result)
+    }
+
     pub(crate) fn build_custom_matrix(
         data_shards: usize,
         total_shards: usize,
@@ -253,6 +280,7 @@ impl<F: Field> ReedSolomon<F> {
             MatrixMode::Vandermonde => Self::build_matrix(data_shards, total_shards),
             MatrixMode::Cauchy => Self::build_cauchy_matrix(data_shards, total_shards),
             MatrixMode::JerasureLike => Self::build_jerasure_like_matrix(data_shards, total_shards),
+            MatrixMode::Par1 => Self::build_par1_matrix(data_shards, total_shards),
             MatrixMode::Custom => Err(Error::InvalidCustomMatrix),
         }
     }
@@ -370,6 +398,20 @@ impl<F: Field> ReedSolomon<F> {
     #[inline]
     pub fn codec_family(&self) -> CodecFamily {
         self.format.codec_family()
+    }
+
+    /// Returns the required shard length multiple for this codec.
+    ///
+    /// Classic codecs accept any shard length (`1`). Leopard codecs (`LeopardGF8`
+    /// and `LeopardGF16`) require non-zero multiples of [`LEOPARD_SHARD_MULTIPLE`](crate::LEOPARD_SHARD_MULTIPLE) (`64`).
+    /// Mirrors `klauspost/reedsolomon`'s `Extensions.ShardSizeMultiple()`.
+    #[inline]
+    pub fn shard_size_multiple(&self) -> usize {
+        if self.is_leopard_family() {
+            super::LEOPARD_SHARD_MULTIPLE
+        } else {
+            1
+        }
     }
 
     /// Returns the logical Leopard GF8 setup shape `(total_shards, data_shards)`,
@@ -611,5 +653,52 @@ impl<F: Field> ReedSolomon<F> {
             #[cfg(feature = "std")]
             runtime_profile_metrics: RuntimeProfileMetrics::default(),
         })
+    }
+}
+
+#[cfg(feature = "std")]
+impl ReedSolomon<crate::galois_8::Field> {
+    /// Join byte data shards directly into a writer without allocating an intermediate buffer.
+    ///
+    /// Writes up to `out_len` bytes (clamped to the total available shard bytes)
+    /// and returns the number of bytes written. Requires exactly
+    /// `data_shard_count()` equal-length shards. Mirrors `klauspost/reedsolomon`'s
+    /// `Encoder.Join(dst io.Writer, shards [][]byte, outSize int)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`super::stream::StreamError`] wrapping a codec error when shard
+    /// counts or lengths are invalid (before any bytes are written), or a write
+    /// error carrying the shard index being written on I/O failure.
+    pub fn join_to_writer<T: AsRef<[u8]>, W: std::io::Write>(
+        &self,
+        dst: &mut W,
+        shards: &[T],
+        out_len: usize,
+    ) -> Result<usize, super::stream::StreamError> {
+        (|| -> Result<(), Error> {
+            check_piece_count!(data => self, shards);
+            check_slices!(multi => shards);
+            Ok(())
+        })()
+        .map_err(|error| super::stream::StreamError::codec(0, error))?;
+
+        let available = shards[0].as_ref().len().saturating_mul(shards.len());
+        let target_len = core::cmp::min(out_len, available);
+        let mut written = 0usize;
+
+        for (index, shard) in shards.iter().enumerate() {
+            let remaining = target_len.saturating_sub(written);
+            if remaining == 0 {
+                break;
+            }
+            let data = shard.as_ref();
+            let to_write = core::cmp::min(remaining, data.len());
+            dst.write_all(&data[..to_write])
+                .map_err(|error| super::stream::StreamError::write(index, error))?;
+            written += to_write;
+        }
+
+        Ok(written)
     }
 }

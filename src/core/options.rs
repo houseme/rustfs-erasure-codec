@@ -66,6 +66,10 @@ pub enum LeopardMode {
 /// - [`Vandermonde`](MatrixMode::Vandermonde): Standard Vandermonde matrix.
 /// - [`Cauchy`](MatrixMode::Cauchy): Cauchy matrix construction.
 /// - [`JerasureLike`](MatrixMode::JerasureLike): Jerasure-compatible matrix layout.
+/// - [`Par1`](MatrixMode::Par1): Legacy PARv1 transposed Vandermonde matrix
+///   matching `klauspost/reedsolomon`'s `WithPAR1Matrix()`. Note that PARv1's
+///   construction can produce singular submatrices for certain erasure patterns;
+///   use only for PARv1 interoperability.
 /// - [`Custom`](MatrixMode::Custom): User-supplied matrix via
 ///   [`ReedSolomon::with_custom_matrix`](crate::ReedSolomon::with_custom_matrix).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +77,7 @@ pub enum MatrixMode {
     Vandermonde,
     Cauchy,
     JerasureLike,
+    Par1,
     Custom,
 }
 

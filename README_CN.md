@@ -211,6 +211,7 @@ Leopard family 限制：
 - `Vandermonde`
 - `Cauchy`
 - `JerasureLike`
+- `Par1`（兼容旧版 PARv1，部分擦除模式可能出现奇异子矩阵）
 - `Custom`
 
 如需兼容既有 classic 载荷布局，保持 `MatrixMode::Vandermonde`。
@@ -269,11 +270,15 @@ assert!(slots[5].is_present());
 - `encode_stream(...)`
 - `verify_stream(...)`
 - `reconstruct_stream_from(...)`：独立 `Option<Read>` / `Option<Write>` 输入输出
+- `reconstruct_data_stream_from(...)`：仅恢复缺失数据流到独立 writer（支持 `data_shards` 或 `total_shards` 长度）
 - `reconstruct_stream(...)`：兼容原有 `Cursor<Vec<u8>>` 调用
+- `split_stream(...)` / `join_stream(...)`：有界内存流式切分与合并
+
+`StreamOptions` 支持通过 `with_read_io_mode(...)` 和 `with_write_io_mode(...)` 独立配置读写 I/O 并发策略，大块恢复计算会按编解码器的 `ParallelPolicy` 自动并行化。
 
 重复处理时，可创建 `stream::StreamWorkspace::new()`，作为最后一个参数传给
 `encode_stream_with_workspace`、`verify_stream_with_workspace`、
-`reconstruct_stream_from_with_workspace` 或 `reconstruct_stream_with_workspace`。
+`reconstruct_stream_from_with_workspace`、`reconstruct_data_stream_from_with_workspace` 或 `reconstruct_stream_with_workspace`。
 工作区跨调用复用缓冲区，并在编码格式及缺失模式兼容时复用恢复系数。
 块长和流长度可变化，缓冲区保留高水位容量，调用 `clear()` 释放工作区存储。
 每个并发操作使用独立的工作区。

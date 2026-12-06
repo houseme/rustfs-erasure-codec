@@ -203,7 +203,8 @@ concurrent call supplies its own destination buffers and may share an immutable 
 | Targeted recovery | `reconstruct_some`, `reconstruct_some_opt` |
 | Progressive recovery | `decode_idx` |
 | Incremental encoding | `ShardByShard`, `encode_idx` |
-| Streaming | `stream::encode_stream`, `stream::verify_stream`, `stream::reconstruct_stream`, `reconstruct_stream_from` |
+| Payload helpers | `split`, `join`, `join_to_writer`, `shard_size_multiple` |
+| Streaming | `encode_stream`, `verify_stream`, `reconstruct_stream`, `reconstruct_stream_from`, `reconstruct_data_stream_from`, `split_stream`, `join_stream` |
 
 ## Codec Families
 
@@ -244,6 +245,7 @@ Leopard-family constraints:
 - `Vandermonde`
 - `Cauchy`
 - `JerasureLike`
+- `Par1` (legacy PARv1 compatibility; may have singular submatrices for some erasures)
 - `Custom`
 
 For compatibility with established classic payload layouts, keep
@@ -310,11 +312,18 @@ Main entry points:
 - `encode_stream(...)`
 - `verify_stream(...)`
 - `reconstruct_stream_from(...)`: independent `Option<Read>` / `Option<Write>` endpoints
+- `reconstruct_data_stream_from(...)`: data-only recovery into independent writers (`data_shards` or `total_shards` slots)
 - `reconstruct_stream(...)`: compatible `Cursor<Vec<u8>>` adapter
+- `split_stream(...)` / `join_stream(...)`: bounded-memory stream splitting and joining
+
+`StreamOptions` supports independent read/write I/O scheduling via
+`with_read_io_mode(...)` and `with_write_io_mode(...)`, and large recovery
+blocks automatically parallelize compute using the codec's `ParallelPolicy`.
 
 For repeated operations, create `stream::StreamWorkspace::new()` and pass it as
 the last argument to `encode_stream_with_workspace`,
-`verify_stream_with_workspace`, `reconstruct_stream_from_with_workspace` or
+`verify_stream_with_workspace`, `reconstruct_stream_from_with_workspace`,
+`reconstruct_data_stream_from_with_workspace` or
 `reconstruct_stream_with_workspace`. The workspace reuses buffers across calls
 and recovery coefficients across compatible formats and missing patterns.
 It adapts to block sizes and stream lengths, retaining high-water buffer
