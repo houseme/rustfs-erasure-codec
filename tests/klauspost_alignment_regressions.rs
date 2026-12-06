@@ -1,9 +1,13 @@
+#[cfg(feature = "std")]
 use std::io::{Cursor, ErrorKind, Write};
 
+#[cfg(feature = "std")]
+use rustfs_erasure_codec::Error;
+#[cfg(feature = "std")]
 use rustfs_erasure_codec::stream::{StreamErrorKind, StreamIoMode, StreamOptions, StreamWorkspace};
 use rustfs_erasure_codec::{
-    CodecFamily, CodecOptions, Error, Field, LEOPARD_SHARD_MULTIPLE, LeopardMode, MatrixMode,
-    galois_8, galois_16,
+    CodecFamily, CodecOptions, Field, LEOPARD_SHARD_MULTIPLE, LeopardMode, MatrixMode, galois_8,
+    galois_16,
 };
 
 fn pattern_bytes(len: usize, seed: usize) -> Vec<u8> {
@@ -16,11 +20,13 @@ fn pattern_bytes(len: usize, seed: usize) -> Vec<u8> {
         .collect()
 }
 
+#[cfg(feature = "std")]
 struct FailingWriter {
     fail_after: usize,
     written: usize,
 }
 
+#[cfg(feature = "std")]
 impl Write for FailingWriter {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         if self.written >= self.fail_after {
@@ -79,6 +85,7 @@ fn shard_size_multiple_matches_codec_family() {
     assert_eq!(auto_gf16.shard_size_multiple(), LEOPARD_SHARD_MULTIPLE);
 }
 
+#[cfg(feature = "std")]
 #[test]
 fn join_to_writer_roundtrips_and_validates_errors() {
     let rs = galois_8::ReedSolomon::new(4, 2).unwrap();
@@ -267,7 +274,7 @@ fn leopard_gf16_sparse_fft_pruning_matches_full_recovery_serial_and_parallel() {
             let mut required = vec![false; total];
             required[target] = true;
 
-            rs.reconstruct_some_opt(&mut damaged, &required).unwrap();
+            rs.reconstruct_some(&mut damaged, &required).unwrap();
             assert_eq!(
                 damaged[target].as_deref(),
                 Some(original[target].as_slice()),
@@ -285,6 +292,7 @@ fn leopard_gf16_sparse_fft_pruning_matches_full_recovery_serial_and_parallel() {
     }
 }
 
+#[cfg(feature = "std")]
 #[test]
 fn stream_split_encode_reconstruct_data_and_join_end_to_end() {
     let rs = galois_8::ReedSolomon::new(6, 3).unwrap();
@@ -348,6 +356,7 @@ fn stream_split_encode_reconstruct_data_and_join_end_to_end() {
     assert_eq!(joined, payload);
 }
 
+#[cfg(feature = "std")]
 #[test]
 fn stream_split_leopard_alignment_and_short_io_errors() {
     let leopard = galois_8::ReedSolomon::with_options(
@@ -393,6 +402,7 @@ fn stream_split_leopard_alignment_and_short_io_errors() {
     ));
 }
 
+#[cfg(feature = "std")]
 #[test]
 fn stream_workspace_alternates_all_and_data_only_and_parallel_blocks() {
     let rs = galois_8::ReedSolomon::new(4, 2).unwrap();
@@ -477,6 +487,7 @@ fn stream_workspace_alternates_all_and_data_only_and_parallel_blocks() {
     ));
 }
 
+#[cfg(feature = "std")]
 #[test]
 fn codec_options_parallel_tuning_overrides_policy_without_env() {
     let custom = galois_8::ReedSolomon::with_options(
@@ -517,6 +528,7 @@ fn codec_options_parallel_tuning_overrides_policy_without_env() {
     assert_eq!(large_auto.effective_parallel_policy().max_jobs, 4);
 }
 
+#[cfg(feature = "std")]
 #[test]
 fn leopard_gf8_parallel_multichunk_decode_matches_serial_and_pruning() {
     // 320 KiB = 5 * 64 KiB chunks (>= PARALLEL_MIN_SHARD_BYTES) => exercises Leopard GF8 parallel chunk decode.
@@ -579,6 +591,7 @@ fn leopard_gf8_parallel_multichunk_decode_matches_serial_and_pruning() {
     assert!(sparse[23].is_none());
 }
 
+#[cfg(feature = "std")]
 #[test]
 fn stream_codec_facade_roundtrips_and_rejects_leopard() {
     use rustfs_erasure_codec::stream::StreamCodec;

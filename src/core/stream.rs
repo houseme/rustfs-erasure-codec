@@ -1220,7 +1220,7 @@ impl super::ReedSolomon<crate::galois_8::Field> {
         let use_parallel_read = use_parallel_stream_read(options, present_count);
         let use_parallel_write = use_parallel_stream_write(options, missing_data_indices.len());
 
-        let mut bufs: Vec<Vec<u8>> = readers
+        let mut buffers: Vec<Vec<u8>> = readers
             .iter()
             .map(|reader| {
                 if reader.is_some() {
@@ -1232,7 +1232,7 @@ impl super::ReedSolomon<crate::galois_8::Field> {
             .collect();
 
         let (all_eof, mut actual_len) =
-            read_present_streams_with_mode(readers, &mut bufs, block_size, use_parallel_read)?;
+            read_present_streams_with_mode(readers, &mut buffers, block_size, use_parallel_read)?;
         if all_eof {
             return Ok(());
         }
@@ -1247,11 +1247,11 @@ impl super::ReedSolomon<crate::galois_8::Field> {
 
         loop {
             for &idx in &missing_data_indices {
-                bufs[idx].resize(actual_len, 0);
+                buffers[idx].resize(actual_len, 0);
             }
 
             plan.reconstruct_block(
-                &mut bufs,
+                &mut buffers,
                 actual_len,
                 &data_rows,
                 &parity_rows,
@@ -1260,13 +1260,17 @@ impl super::ReedSolomon<crate::galois_8::Field> {
 
             write_missing_streams_with_mode(
                 data_writers,
-                &bufs[..data_count],
+                &buffers[..data_count],
                 actual_len,
                 use_parallel_write,
             )?;
 
-            let (all_eof, next_len) =
-                read_present_streams_with_mode(readers, &mut bufs, block_size, use_parallel_read)?;
+            let (all_eof, next_len) = read_present_streams_with_mode(
+                readers,
+                &mut buffers,
+                block_size,
+                use_parallel_read,
+            )?;
             if all_eof {
                 break;
             }

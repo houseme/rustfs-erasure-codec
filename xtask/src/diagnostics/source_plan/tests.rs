@@ -33,12 +33,12 @@ fn complete_plans_bind_generated_bytes_and_every_written_member() {
         ),
         (
             "stream-core",
-            "ff8b115ea2d0131beea0df816c79c25d81a8b1f16fdc824449b986f12595ebeb",
+            "f608afd4ea81192cb2741918855d65e4ef0305b9e22ee87466348894c176fd65",
         ),
         (
             // Current production source, including bounded caches and parallel workspaces.
             "dynamic",
-            "a6327e937e2ea1fc2f992c0cec9333443a274c4a9ce58112e30cf075197fc514",
+            "172a278d46f98e97fd53a7895c928bcf445f0e3859e6995d5d192b7bd04f637f",
         ),
     ] {
         let original = original(root, variant);

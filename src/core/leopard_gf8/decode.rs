@@ -415,37 +415,63 @@ fn reconstruct_with_plan(
     }
 
     with_decode_buffers(driver, |buffers| {
-        let mut offset = 0usize;
-        while offset < driver.shard_size {
-            let end = core::cmp::min(offset + driver.chunk_size, driver.shard_size);
-            let size = end - offset;
-
-            compute_reconstruct_chunk(
-                buffers,
-                offset,
-                end,
-                size,
-                present,
-                input_data,
-                driver,
-                tables,
-                plan,
-                needed.as_ref(),
-            )?;
-
-            // Step 5: Recover missing shards.
-            for &(shard_idx, work_idx, inv_err) in &missing {
-                mulgf8(
-                    &mut outputs[shard_idx][offset..end],
-                    &buffers.work.lane(work_idx)[..size],
-                    inv_err,
-                    tables,
-                );
-            }
-            offset = end;
-        }
-        Ok(())
+        reconstruct_with_resources(
+            present,
+            outputs,
+            input_data,
+            driver,
+            tables,
+            plan,
+            buffers,
+            &missing,
+            needed.as_ref(),
+        )
     })
+}
+
+#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
+fn reconstruct_with_resources(
+    present: &[bool],
+    outputs: &mut [&mut [u8]],
+    input_data: &[Option<&[u8]>],
+    driver: &LeopardGf8DecodeDriver,
+    tables: &LeopardGf8Tables,
+    plan: &DecodePlan,
+    buffers: &mut DecodeBuffers,
+    missing: &[(usize, usize, u8)],
+    needed: Option<&[bool; 2 * super::ORDER8]>,
+) -> Result<(), Error> {
+    let DecodePlan {
+        err_locs,
+        ifft: ifft_plan,
+        fft: fft_plan,
+        ..
+    } = plan;
+    let DecodeBuffers { work, scratch } = buffers;
+
+    let mut offset = 0usize;
+    while offset < driver.shard_size {
+        let end = core::cmp::min(offset + driver.chunk_size, driver.shard_size);
+        let size = end - offset;
+
+        compute_reconstruct_chunk_inner(
+            work, scratch, offset, end, size, present, input_data, driver, tables, err_locs,
+            ifft_plan, fft_plan, needed,
+        )?;
+
+        // Step 5: Recover missing shards.
+        for &(shard_idx, work_idx, inv_err) in missing {
+            mulgf8(
+                &mut outputs[shard_idx][offset..end],
+                &work.lane(work_idx)[..size],
+                inv_err,
+                tables,
+            );
+        }
+        offset = end;
+    }
+
+    Ok(())
 }
 
 /// Steps 1-4 of a single GF8 reconstruct chunk: multiply received shards by the
@@ -470,7 +496,28 @@ fn compute_reconstruct_chunk(
         fft: fft_plan,
         ..
     } = plan;
+    compute_reconstruct_chunk_inner(
+        work, scratch, offset, end, size, present, input_data, driver, tables, err_locs, ifft_plan,
+        fft_plan, needed,
+    )
+}
 
+#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
+fn compute_reconstruct_chunk_inner(
+    work: &mut FlatWork,
+    scratch: &mut [u8],
+    offset: usize,
+    end: usize,
+    size: usize,
+    present: &[bool],
+    input_data: &[Option<&[u8]>],
+    driver: &LeopardGf8DecodeDriver,
+    tables: &LeopardGf8Tables,
+    err_locs: &[u8; super::ORDER8],
+    ifft_plan: &IfftDit8Plan,
+    fft_plan: &FftDit8Plan,
+    needed: Option<&[bool; 2 * super::ORDER8]>,
+) -> Result<(), Error> {
     // Step 1: Multiply received data by error locator values.
     // Parity shards go into work[0..m], data shards go into work[m..m+data_shards].
     for i in 0..driver.data_shards {
