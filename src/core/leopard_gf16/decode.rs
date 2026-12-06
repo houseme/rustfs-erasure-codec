@@ -767,7 +767,12 @@ fn build_decode_plan(
     }
 
     let ifft_plan = build_ifft_decode_dit16_plan(input_count, driver.n, &tables.fft_skew);
-    let fft_plan = super::build_fft_dit16_plan(driver.work_size, driver.n, &tables.fft_skew);
+    // At widths up to 32, the forward schedule has at most five blocks.
+    let fft_plan = if cfg!(feature = "std") && driver.n >= 64 {
+        super::build_fft_dit16_plan::<true>(driver.work_size, driver.n, &tables.fft_skew)
+    } else {
+        super::build_fft_dit16_plan::<false>(driver.work_size, driver.n, &tables.fft_skew)
+    };
 
     LeopardGf16DecodePlan {
         err_locs,

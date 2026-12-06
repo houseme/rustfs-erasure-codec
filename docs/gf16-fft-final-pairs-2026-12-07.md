@@ -134,3 +134,38 @@ the 5% drift gate. Both builds checked recovered bytes and encoded parity.
 The initial preallocation prototype also changed the encoder and forward
 FFT plan builders. Its 16+8, 64 B encoding took 6.36% longer in a
 drift-qualified run. The shipped reservation applies to the decoder IFFT.
+
+## Preallocated forward decoder schedules
+
+With `std`, GF16 recovery at FFT widths of 64 lanes and above reserves the
+forward radix-4 schedule before adding its entries. The smallest radix-4
+span is four lanes when the width is a power of four and eight lanes when
+the transform has a final radix-2 stage. Each larger stage spans four times
+as many lanes and contributes one block per span intersecting the active
+prefix. The reservation uses the sum of those block counts.
+
+The ARM64 release probe used baseline `5a210e74`, Rust 1.100.1, `std`,
+and `simd-accel`. The allocation
+probe initialized field tables and shard buffers before the first recovery
+of the measured layout. Requested bytes include reallocations.
+
+| Cold operation | Baseline requests | Candidate requests | Baseline bytes | Candidate bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 16,382+4 selective recovery, 64 B | 25 | 15 | 2,629,690 | 2,542,474 |
+
+The timing probe used one worker and paired ABBA and BAAB batches in the
+same process. The cold recovery row rotated 64 erasure masks across a
+16-entry plan cache. The warm rows reused one mask. The probes checked
+the parity and recovered bytes. All reported rows passed the 5% drift gate.
+
+| Workload | Baseline µs | Candidate µs | Elapsed change | Thread CPU change |
+| --- | ---: | ---: | ---: | ---: |
+| 16+8 encoding, 64 B | 1.009 | 0.994 | −1.50% | −1.53% |
+| 16+7 encoding, 64 KiB + 64 B | 159.240 | 158.801 | −0.28% | −0.22% |
+| 16+8 encoding, 1 MiB | 2570.989 | 2570.678 | −0.01% | −0.04% |
+| 10+4 recovery, 64 B | 1.542 | 1.541 | −0.03% | −0.02% |
+| 16+8 recovery, 64 B | 3.175 | 3.161 | −0.43% | −0.46% |
+| 15+7 recovery, 64 KiB + 64 B | 457.871 | 457.814 | −0.01% | +0.01% |
+| 16+8 recovery, 1 MiB | 7561.007 | 7563.647 | +0.03% | +0.00% |
+| 16,382+4 warm recovery, 64 B | 4476.558 | 4467.638 | −0.20% | −0.23% |
+| 16,382+4 cold recovery, 64 B | 4575.680 | 4534.883 | −0.89% | −0.86% |

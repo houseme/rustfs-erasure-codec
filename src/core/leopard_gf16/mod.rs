@@ -133,7 +133,18 @@ pub(crate) fn build_leopard_gf16_encode_driver(
     driver::build_leopard_gf16_encode_driver(data_shards, parity_shards, shard_size)
 }
 
-fn build_fft_dit16_plan(mtrunc: usize, m: usize, skew_lut: &[u16; MODULUS16]) -> FftDit16Plan {
+fn build_fft_dit16_plan<const RESERVE: bool>(
+    mtrunc: usize,
+    m: usize,
+    skew_lut: &[u16; MODULUS16],
+) -> FftDit16Plan {
+    #[cfg(feature = "std")]
+    let mut stage4_blocks = if RESERVE {
+        Vec::with_capacity(fft_decode_stage4_count(mtrunc, m))
+    } else {
+        Vec::new()
+    };
+    #[cfg(not(feature = "std"))]
     let mut stage4_blocks = Vec::new();
     let mut dist4 = m;
     let mut dist = m >> 2;
@@ -336,15 +347,27 @@ fn build_ifft_dit16_plan(mtrunc: usize, m: usize, skew_lut: &[u16]) -> IfftDit16
 }
 
 #[cfg(feature = "std")]
-fn ifft_decode_stage4_counts(active: usize, lanes: usize) -> (usize, usize) {
-    let initial = if lanes >= 4 { active.div_ceil(4) } else { 0 };
-    let mut later = 0;
-    let mut span = 16;
+fn radix4_block_count(active: usize, mut span: usize, lanes: usize) -> usize {
+    let mut count = 0;
     while span <= lanes {
-        later += active.div_ceil(span);
+        count += active.div_ceil(span);
         span *= 4;
     }
-    (initial, later)
+    count
+}
+
+#[cfg(feature = "std")]
+fn fft_decode_stage4_count(active: usize, lanes: usize) -> usize {
+    // Powers of two with an odd exponent finish with a radix-2 stage,
+    // so their smallest radix-4 block spans eight lanes instead of four.
+    let smallest_span = 4 << (lanes.trailing_zeros() & 1);
+    radix4_block_count(active, smallest_span, lanes)
+}
+
+#[cfg(feature = "std")]
+fn ifft_decode_stage4_counts(active: usize, lanes: usize) -> (usize, usize) {
+    let initial = if lanes >= 4 { active.div_ceil(4) } else { 0 };
+    (initial, radix4_block_count(active, 16, lanes))
 }
 
 fn build_ifft_decode_dit16_plan(

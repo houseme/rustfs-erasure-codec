@@ -363,7 +363,7 @@ fn test_leopard_gf16_fft_skew_values() {
     let input_count = 5usize;
 
     let _ifft_plan = super::build_ifft_decode_dit16_plan(input_count, n, &tables.fft_skew);
-    let _fft_plan = super::build_fft_dit16_plan(work_size, n, &tables.fft_skew);
+    let _fft_plan = super::build_fft_dit16_plan::<false>(work_size, n, &tables.fft_skew);
 }
 
 /// Test encode+decode roundtrip directly using encode_with_tables16 and reconstruct_with_tables16.
@@ -877,7 +877,7 @@ fn compact_radix4_blocks_cover_the_full_field() {
     use super::{ORDER16, Stage4Block, build_fft_dit16_plan, build_ifft_decode_dit16_plan};
     assert_eq!(core::mem::size_of::<Stage4Block>(), 16);
     let tables = super::init_leopard_gf16_tables();
-    let fft = build_fft_dit16_plan(ORDER16, ORDER16, &tables.fft_skew);
+    let fft = build_fft_dit16_plan::<true>(ORDER16, ORDER16, &tables.fft_skew);
     let ifft = build_ifft_decode_dit16_plan(ORDER16 - 1, ORDER16, &tables.fft_skew);
     for blocks in [&fft.stage4_blocks, &ifft.initial_blocks, &ifft.later_blocks] {
         assert!(
@@ -902,12 +902,20 @@ fn compact_radix4_blocks_cover_the_full_field() {
 
 #[cfg(feature = "std")]
 #[test]
-fn decode_ifft_reservations_match_scheduled_blocks() {
-    use super::{build_ifft_decode_dit16_plan, ifft_decode_stage4_counts};
+fn decode_fft_reservations_match_scheduled_blocks() {
+    use super::{
+        build_fft_dit16_plan, build_ifft_decode_dit16_plan, fft_decode_stage4_count,
+        ifft_decode_stage4_counts,
+    };
 
     let tables = super::init_leopard_gf16_tables();
     for width in [2usize, 4, 8, 16, 32, 64, 128, 8_192, super::ORDER16] {
         for active in [1, width / 2 + 1, width - 1, width] {
+            let fft = build_fft_dit16_plan::<true>(active, width, &tables.fft_skew);
+            assert_eq!(
+                fft.stage4_blocks.len(),
+                fft_decode_stage4_count(active, width)
+            );
             let plan = build_ifft_decode_dit16_plan(active, width, &tables.fft_skew);
             assert_eq!(
                 (plan.initial_blocks.len(), plan.later_blocks.len()),

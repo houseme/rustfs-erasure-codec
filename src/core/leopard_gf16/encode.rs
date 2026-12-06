@@ -44,7 +44,7 @@ impl EncodePlans {
     ) -> Self {
         let skew = &tables.fft_skew[driver.skew_offset..];
         let first_ifft_plan = build_ifft_dit16_plan(driver.mtrunc, driver.m, skew);
-        let fft_plan = build_fft_dit16_plan(parity_shards, driver.m, &tables.fft_skew);
+        let fft_plan = build_fft_dit16_plan::<false>(parity_shards, driver.m, &tables.fft_skew);
         let mut later_ifft_plans = Vec::new();
         let mut remainder_ifft_plan = None;
         if driver.m < data_shards {
