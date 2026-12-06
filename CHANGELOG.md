@@ -34,6 +34,8 @@ All notable changes to this project are documented in this file.
   normalized log spectrum across cold plans of the same width.
 - Reuse NEON radix-4 butterflies for the truncated GF16 locator transform on
   little-endian AArch64 with `std` when the layout exceeds 8,192 positions.
+- Vectorize the full-field GF16 locator multiplication with 32-bit modular
+  reduction on the same AArch64 recovery path.
 - Add `ReedSolomon::shard_size_multiple()`, `join_to_writer()`, `with_par1_matrix()`,
   and programmatic parallel tuning options (`CodecOptionsBuilder::min_parallel_shard_bytes`,
   `min_bytes_per_job`, `auto_parallel_for_shard_size`). Leopard decoders honor

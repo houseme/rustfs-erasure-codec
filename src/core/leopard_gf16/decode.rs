@@ -161,7 +161,10 @@ pub(crate) fn build_leopard_gf16_decode_driver(
     })
 }
 
-#[cfg(all(target_arch = "aarch64", not(feature = "std")))]
+#[cfg(all(
+    target_arch = "aarch64",
+    any(not(feature = "std"), target_endian = "little")
+))]
 #[inline(always)]
 fn mul_locator_mod16(a: u16, b: u16) -> u16 {
     let product = u32::from(a) * u32::from(b);
@@ -193,6 +196,31 @@ fn mark_locator_erasures(
 }
 
 #[allow(clippy::needless_range_loop)]
+#[inline]
+fn scale_error_locs16(err_locs: &mut [u16; ORDER16], log_walsh: &[u16; ORDER16]) {
+    #[cfg(all(target_arch = "aarch64", not(feature = "std")))]
+    for i in 0..super::ORDER16 {
+        err_locs[i] = mul_locator_mod16(err_locs[i], log_walsh[i]);
+    }
+    #[cfg(any(not(target_arch = "aarch64"), feature = "std"))]
+    for i in 0..super::ORDER16 {
+        if err_locs[i] == 0 {
+            continue;
+        }
+        let product = (err_locs[i] as u64 * log_walsh[i] as u64) % MODULUS16 as u64;
+        err_locs[i] = product as u16;
+    }
+}
+
+#[cfg(all(feature = "std", target_arch = "aarch64", target_endian = "little"))]
+#[inline(never)]
+fn scale_wide_error_locs16(err_locs: &mut [u16; ORDER16], log_walsh: &[u16; ORDER16]) {
+    // Zero needs no special case, so LLVM can vectorize the full product pass.
+    for (value, &factor) in err_locs.iter_mut().zip(log_walsh) {
+        *value = mul_locator_mod16(*value, factor);
+    }
+}
+
 fn compute_error_locs16(
     missing_parity: &[usize],
     missing_data: &[usize],
@@ -206,23 +234,15 @@ fn compute_error_locs16(
     #[cfg(all(feature = "std", target_arch = "aarch64", target_endian = "little"))]
     if driver.work_size > MAX_BOUNDED_LOCATOR_ORDER {
         super::ops::fwht16_wide_neon(&mut err_locs, driver.work_size);
+        scale_wide_error_locs16(&mut err_locs, &tables.log_walsh);
     } else {
         fwht16_mtrunc(&mut err_locs, ORDER16, driver.work_size);
+        scale_error_locs16(&mut err_locs, &tables.log_walsh);
     }
     #[cfg(not(all(feature = "std", target_arch = "aarch64", target_endian = "little")))]
-    fwht16_mtrunc(&mut err_locs, ORDER16, driver.work_size);
-
-    #[cfg(all(target_arch = "aarch64", not(feature = "std")))]
-    for i in 0..super::ORDER16 {
-        err_locs[i] = mul_locator_mod16(err_locs[i], tables.log_walsh[i]);
-    }
-    #[cfg(any(not(target_arch = "aarch64"), feature = "std"))]
-    for i in 0..super::ORDER16 {
-        if err_locs[i] == 0 {
-            continue;
-        }
-        let product = (err_locs[i] as u64 * tables.log_walsh[i] as u64) % MODULUS16 as u64;
-        err_locs[i] = product as u16;
+    {
+        fwht16_mtrunc(&mut err_locs, ORDER16, driver.work_size);
+        scale_error_locs16(&mut err_locs, &tables.log_walsh);
     }
 
     fwht16_variable(&mut err_locs[..super::ORDER16]);
@@ -1495,7 +1515,10 @@ mod decode_driver_boundary_tests {
         assert_eq!(buffers.scratch.capacity(), 0);
     }
 
-    #[cfg(all(target_arch = "aarch64", not(feature = "std")))]
+    #[cfg(all(
+        target_arch = "aarch64",
+        any(not(feature = "std"), target_endian = "little")
+    ))]
     #[test]
     fn locator_reduction_matches_division_for_all_inputs_at_edge_factors() {
         for factor in [0u16, 1, 2, 3, 255, 256, 257, 32767, 32768, 65534, 65535] {
@@ -1514,6 +1537,8 @@ mod decode_driver_boundary_tests {
             (10, 4, &[0, 3][..], &[10][..]),
             (16, 8, &[1, 15][..], &[19, 23][..]),
             (100, 27, &[0, 49, 99][..], &[100, 126][..]),
+            (8190, 4, &[0, 4095, 8189][..], &[8193][..]),
+            (16382, 4, &[2, 8191, 16381][..], &[16384][..]),
             (65532, 4, &[0, 32767, 65531][..], &[65535][..]),
         ] {
             let driver =
