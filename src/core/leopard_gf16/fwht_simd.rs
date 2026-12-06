@@ -23,6 +23,18 @@
 
 use super::ops::fwht2_alt16;
 
+/// Unit-stride stage over an integral number of four-element blocks.
+#[cfg(all(feature = "std", target_arch = "aarch64", target_endian = "little"))]
+pub(super) fn radix4_unit_neon(data: &mut [u16]) {
+    let (groups, tail) = data.as_chunks_mut::<32>();
+    // SAFETY: NEON is used by the AArch64 backend. Each group contains the
+    // 32 values read and written by one interleaved load and store.
+    unsafe { aarch64::radix4_unit_neon(groups) };
+    for r in (0..tail.len()).step_by(4) {
+        radix4_scalar(tail, r, 1);
+    }
+}
+
 /// Radix-4 FWHT block: apply the 4-way butterfly network to every `off` in
 /// `[r, r + dist)`, at strides `dist`, `2*dist`, `3*dist`. Mirrors the scalar
 /// inner loop of `fwht16_variable`; SIMD when `dist >= WIDTH`.
@@ -290,16 +302,41 @@ mod aarch64 {
     // These only call baseline NEON intrinsics (safe on aarch64), so no `unsafe`
     // block is needed even though they are `#[target_feature]` fns.
     #[target_feature(enable = "neon")]
-    unsafe fn add_mod_neon(a: uint16x8_t, b: uint16x8_t) -> uint16x8_t {
+    fn add_mod_neon(a: uint16x8_t, b: uint16x8_t) -> uint16x8_t {
         let s = vaddq_u16(a, b);
         let mask = vcltq_u16(s, a); // 0xFFFF where overflow: s <u a
         vsubq_u16(s, mask) // s - 0xFFFF == s + 1 on overflow
     }
     #[target_feature(enable = "neon")]
-    unsafe fn sub_mod_neon(a: uint16x8_t, b: uint16x8_t) -> uint16x8_t {
+    fn sub_mod_neon(a: uint16x8_t, b: uint16x8_t) -> uint16x8_t {
         let d = vsubq_u16(a, b);
         let mask = vcltq_u16(a, b); // 0xFFFF where borrow: a <u b
         vaddq_u16(d, mask) // d + 0xFFFF == d - 1 on borrow
+    }
+
+    #[inline]
+    #[target_feature(enable = "neon")]
+    fn radix4_registers(uint16x8x4_t(v0, v1, v2, v3): uint16x8x4_t) -> uint16x8x4_t {
+        let t0 = add_mod_neon(v0, v1);
+        let t1 = sub_mod_neon(v0, v1);
+        let t2 = add_mod_neon(v2, v3);
+        let t3 = sub_mod_neon(v2, v3);
+        uint16x8x4_t(
+            add_mod_neon(t0, t2),
+            add_mod_neon(t1, t3),
+            sub_mod_neon(t0, t2),
+            sub_mod_neon(t1, t3),
+        )
+    }
+
+    #[cfg(feature = "std")]
+    #[target_feature(enable = "neon")]
+    pub(super) fn radix4_unit_neon(groups: &mut [[u16; 32]]) {
+        for group in groups {
+            let ptr = group.as_mut_ptr();
+            // SAFETY: Both intrinsics access 32 u16 values in this group.
+            unsafe { vst4q_u16(ptr, radix4_registers(vld4q_u16(ptr))) };
+        }
     }
 
     #[target_feature(enable = "neon")]
@@ -314,14 +351,11 @@ mod aarch64 {
                 let v1 = vld1q_u16(p.add(off + dist));
                 let v2 = vld1q_u16(p.add(off + dist * 2));
                 let v3 = vld1q_u16(p.add(off + dist * 3));
-                let t0 = add_mod_neon(v0, v1);
-                let t1 = sub_mod_neon(v0, v1);
-                let t2 = add_mod_neon(v2, v3);
-                let t3 = sub_mod_neon(v2, v3);
-                vst1q_u16(p.add(off), add_mod_neon(t0, t2));
-                vst1q_u16(p.add(off + dist * 2), sub_mod_neon(t0, t2));
-                vst1q_u16(p.add(off + dist), add_mod_neon(t1, t3));
-                vst1q_u16(p.add(off + dist * 3), sub_mod_neon(t1, t3));
+                let uint16x8x4_t(u0, u1, u2, u3) = radix4_registers(uint16x8x4_t(v0, v1, v2, v3));
+                vst1q_u16(p.add(off), u0);
+                vst1q_u16(p.add(off + dist), u1);
+                vst1q_u16(p.add(off + dist * 2), u2);
+                vst1q_u16(p.add(off + dist * 3), u3);
                 off += 8;
             }
         }

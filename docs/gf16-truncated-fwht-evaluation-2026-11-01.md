@@ -1,7 +1,7 @@
 # GF16 truncated FWHT SIMD evaluation
 
-The GF16 error-locator plan uses `fwht16_mtrunc`, whose radix-4 blocks still use
-scalar operations. Four independent experiments reused the existing SIMD
+The November 1 experiments targeted the scalar radix-4 blocks in
+`fwht16_mtrunc` for GF16 error locators. Four variants reused the existing SIMD
 radix-4 block, with no public API or format changes. They are based on `6855f44`
 and are **not production code**:
 
@@ -83,8 +83,8 @@ fresh recovery, encode, target-matrix and compatibility validation.
 
 ## Wide std AArch64 fallback
 
-The current path uses NEON radix-4 butterflies for the first full-field locator
-transform on little-endian AArch64 with `std` when the active work size exceeds
+The first production optimization reused NEON radix-4 butterflies for the
+truncated full-field locator transform on little-endian AArch64 with `std` when the active work size exceeds
 8,192. The SIMD helper is outlined from the decode entry point. Its full-field
 array and aligned blocks preserve the truncated transform boundaries. Oracle
 tests compare the entire field with the scalar implementation, including
@@ -116,3 +116,42 @@ each reported ABBA row stayed within 5% drift. Times are mean microseconds.
 The separate 16+8, 1 MiB encoding control measured A1–B1–B2–A2 means of
 2559.400, 2549.176, 2548.622, and 2559.765 µs. The mean change was −0.42%,
 with both same-side drifts below 0.03%.
+
+## Interleaved NEON for the first radix-4 stage
+
+The little-endian AArch64 `std` full-field locator path now runs eight
+adjacent radix-4 blocks per NEON iteration in the first stage of both Walsh
+transforms. The interleaved load separates the four butterfly inputs into
+vectors, and the interleaved store restores their positions. Any remaining
+blocks in the truncated prefix use the existing scalar butterfly. The scalar
+oracle checks all 65,536 values, including partial SIMD groups and nonzero
+values beyond the active prefix.
+
+The macOS ARM64 comparison used Rust 1.100.1 release builds, `std` plus
+`simd-accel`, one worker, and baseline `96402964`. Each process warmed up
+for 0.7–0.8 seconds and timed repeated calls for at least 1.4 seconds. The
+processes ran sequentially without CPU pinning. The cold recovery cases
+cycled 64 masks, each with one erased data shard and one erased parity
+shard, and requested only the data shard. The warm case reused one mask.
+The locator probe started with initialized tables and used the same layouts
+as the three wide recovery cases. The codec harness checked recovered shard
+bytes and encoded parity.
+
+The table reports mean microseconds per operation. The percentage change
+compares the two candidate observations with the two baseline observations.
+Each reported ABBA row had at most 3.89% same-side drift.
+
+| Operation | A1 µs | B1 µs | B2 µs | A2 µs | Change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Locator, width 16,384 | 132.480 | 65.669 | 66.613 | 133.248 | −50.22% |
+| Locator, width 32,768 | 139.083 | 70.610 | 70.180 | 136.996 | −49.00% |
+| Locator, width 65,536 | 161.575 | 83.444 | 82.039 | 159.944 | −48.53% |
+| 8,190+4 cold recovery, 64 B | 2525.663 | 2481.532 | 2446.356 | 2446.462 | −0.89% |
+| 16,382+4 cold recovery, 64 B | 6321.148 | 6371.919 | 6266.121 | 6422.583 | −0.83% |
+| 32,766+4 cold recovery, 64 B | 14291.498 | 13886.355 | 13920.730 | 13734.998 | −0.78% |
+| 8,190+4 warm recovery, 64 B | 2263.028 | 2245.972 | 2284.583 | 2199.347 | +1.53% |
+| 4,093+4 bounded cold recovery, 64 B | 1137.701 | 1154.446 | 1134.078 | 1119.927 | +1.37% |
+| 16+8 encoding, 1 MiB | 2891.343 | 2911.856 | 2799.006 | 2788.084 | +0.55% |
+
+The 8,190+4 cold and warm cases and the 4,093+4 bounded case exceeded the 5%
+drift limit on their first runs. The table reports their stable repeats.

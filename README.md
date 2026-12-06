@@ -246,9 +246,10 @@ locator for wider layouts with up to 16 erased or padded positions and at most
 4,096 table lookups. Other GF16 cold recovery plans use a layout-sized Walsh
 transform for widths up to 8,192 positions. With `std`, plans of the same width
 share a lazily initialized log spectrum. When a wider layout needs a full-field
-locator, little-endian AArch64 with `std` uses NEON for the truncated transform
-and vectorized 32-bit modular reduction for the locator products.
-[GF16 locator performance notes](docs/gf16-locator-reduction-2026-11-01.md)
+locator, little-endian AArch64 with `std` uses NEON for both Walsh transforms,
+including their first radix-4 stages, and vectorized 32-bit modular reduction
+for the locator products.
+[GF16 transform measurements](docs/gf16-truncated-fwht-evaluation-2026-11-01.md#interleaved-neon-for-the-first-radix-4-stage)
 
 Sparse GF16 forward FFT pruning uses a single lane index for one target and a
 packed bitmap for multiple targets.

@@ -235,16 +235,12 @@ fn compute_error_locs16(
     if driver.work_size > MAX_BOUNDED_LOCATOR_ORDER {
         super::ops::fwht16_wide_neon(&mut err_locs, driver.work_size);
         scale_wide_error_locs16(&mut err_locs, &tables.log_walsh);
-    } else {
-        fwht16_mtrunc(&mut err_locs, ORDER16, driver.work_size);
-        scale_error_locs16(&mut err_locs, &tables.log_walsh);
-    }
-    #[cfg(not(all(feature = "std", target_arch = "aarch64", target_endian = "little")))]
-    {
-        fwht16_mtrunc(&mut err_locs, ORDER16, driver.work_size);
-        scale_error_locs16(&mut err_locs, &tables.log_walsh);
+        super::ops::fwht16_wide_neon(&mut err_locs, ORDER16);
+        return err_locs;
     }
 
+    fwht16_mtrunc(&mut err_locs, ORDER16, driver.work_size);
+    scale_error_locs16(&mut err_locs, &tables.log_walsh);
     fwht16_variable(&mut err_locs[..super::ORDER16]);
 
     err_locs

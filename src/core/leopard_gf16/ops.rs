@@ -333,7 +333,8 @@ pub(super) fn fwht16_mtrunc(data: &mut [u16], m: usize, mtrunc: usize) {
 #[inline(never)]
 pub(super) fn fwht16_wide_neon(data: &mut [u16; ORDER16], active: usize) {
     assert!(active <= ORDER16);
-    let mut dist = 1;
+    super::fwht_simd::radix4_unit_neon(&mut data[..active.next_multiple_of(4)]);
+    let mut dist = 4;
     while dist < ORDER16 {
         let width = dist * 4;
         // Every visited block is aligned to width, which divides ORDER16.
