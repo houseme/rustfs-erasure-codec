@@ -21,6 +21,7 @@ This directory contains development documentation, design documents, benchmark r
 | [gf16-encoder-active-work-follow-up-2026-10-26.md](gf16-encoder-active-work-follow-up-2026-10-26.md) | Retired GF16 encoder scratch, active work budgets and cold/warm allocation evidence |
 | [gf16-encoder-radix4-2026-12-07.md](gf16-encoder-radix4-2026-12-07.md) | GF16 encoder radix-4 block grouping and measurements |
 | [gf16-neon-nibble-tables-2026-12-07.md](gf16-neon-nibble-tables-2026-12-07.md) | AArch64 basis-expanded GF16 nibble tables and paired benchmarks |
+| [gf16-neon-butterfly-2026-12-07.md](gf16-neon-butterfly-2026-12-07.md) | AArch64 fused GF16 butterflies and paired codec benchmarks |
 | [gf16-decoder-radix4-2026-12-07.md](gf16-decoder-radix4-2026-12-07.md) | GF16 decoder radix-4 work slices and paired recovery measurements |
 | [gf16-fft-final-pairs-2026-12-07.md](gf16-fft-final-pairs-2026-12-07.md) | Compact radix-2 and radix-4 FFT plans, cold allocations, and paired timing |
 | [leopard-lane-view-follow-up-2026-10-26.md](leopard-lane-view-follow-up-2026-10-26.md) | Reusable GF8/GF16 lane views across chunks, tail correctness and bounded allocation counts |

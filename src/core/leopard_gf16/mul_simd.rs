@@ -251,6 +251,23 @@ pub(super) unsafe fn butterfly_nostd_avx2<const INVERSE: bool>(
     unsafe { x86::butterfly_avx2::<INVERSE>(out, input, &t) };
 }
 
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+pub(super) fn try_butterfly_neon<const INVERSE: bool>(
+    out: &mut [u16],
+    input: &mut [u16],
+    log_m: u16,
+    tables: &LeopardGf16Tables,
+) -> bool {
+    if out.len() != input.len() || input.len() < SIMD_MIN_LEN {
+        return false;
+    }
+    let t = NibbleTables16::build(log_m, &tables.log_lut, &tables.exp_lut);
+    // SAFETY: NEON is baseline on AArch64, and the mutable slices are equal
+    // length and disjoint.
+    unsafe { aarch64::butterfly_neon::<INVERSE>(out, input, &t) };
+    true
+}
+
 #[cfg(all(feature = "std", target_arch = "x86_64", target_endian = "little"))]
 pub(super) fn try_butterfly_avx2<const INVERSE: bool>(
     out: &mut [u16],
@@ -526,11 +543,31 @@ mod aarch64 {
         input: &[u16],
         t: &NibbleTables16,
     ) {
-        // SAFETY: whole body runs under `#[target_feature(enable = "neon")]`
-        // (baseline on aarch64). Byte views of the `u16` slices are in-bounds and
-        // aligned (u16 alignment >= u8); each 128-bit load/store covers exactly 16
-        // in-bounds bytes of the current 32-byte chunk; table lookups index 16-byte
-        // tables with 0..15 nibbles.
+        // SAFETY: The caller guarantees disjoint slices of equal length, and
+        // multiplication mode only reads the input pointer.
+        unsafe { neon_core::<XOR, false, false>(out, input.as_ptr().cast_mut(), input.len(), t) };
+    }
+
+    #[target_feature(enable = "neon")]
+    pub(super) unsafe fn butterfly_neon<const INVERSE: bool>(
+        out: &mut [u16],
+        input: &mut [u16],
+        t: &NibbleTables16,
+    ) {
+        // SAFETY: The caller guarantees two disjoint, equal-length mutable lanes.
+        unsafe { neon_core::<true, true, INVERSE>(out, input.as_mut_ptr(), input.len(), t) };
+    }
+
+    #[target_feature(enable = "neon")]
+    unsafe fn neon_core<const XOR: bool, const BUTTERFLY: bool, const INVERSE: bool>(
+        out: &mut [u16],
+        input: *mut u16,
+        n: usize,
+        t: &NibbleTables16,
+    ) {
+        // SAFETY: Both buffers cover n elements and are disjoint. Only the
+        // butterfly path writes to input. Full vector loads and stores are
+        // contained within their 16-element chunks.
         unsafe {
             let lo0 = vld1q_u8(t.lo[0].as_ptr());
             let lo1 = vld1q_u8(t.lo[1].as_ptr());
@@ -542,15 +579,24 @@ mod aarch64 {
             let hi3 = vld1q_u8(t.hi[3].as_ptr());
             let mask = vdupq_n_u8(0x0f);
 
-            let n = input.len();
             let chunks = n / 16;
-            let in_ptr = input.as_ptr().cast::<u8>();
+            let in_ptr = input.cast::<u8>();
             let out_ptr = out.as_mut_ptr().cast::<u8>();
 
             for c in 0..chunks {
                 let off = c * 32; // 16 u16 = 32 bytes
-                let p0 = vld1q_u8(in_ptr.add(off));
-                let p1 = vld1q_u8(in_ptr.add(off + 16));
+                let y0 = vld1q_u8(in_ptr.add(off));
+                let y1 = vld1q_u8(in_ptr.add(off + 16));
+                let (x0, x1) = if XOR || BUTTERFLY {
+                    (vld1q_u8(out_ptr.add(off)), vld1q_u8(out_ptr.add(off + 16)))
+                } else {
+                    (y0, y1)
+                };
+                let (p0, p1) = if INVERSE {
+                    (veorq_u8(y0, x0), veorq_u8(y1, x1))
+                } else {
+                    (y0, y1)
+                };
                 // De-interleave: even bytes = low plane, odd bytes = high plane.
                 let plane_lo = vuzp1q_u8(p0, p1);
                 let plane_hi = vuzp2q_u8(p0, p1);
@@ -572,17 +618,43 @@ mod aarch64 {
                 // Re-interleave low/high planes back to LE u16 bytes.
                 let mut r0 = vzip1q_u8(out_lo, out_hi);
                 let mut r1 = vzip2q_u8(out_lo, out_hi);
-                if XOR {
-                    r0 = veorq_u8(r0, vld1q_u8(out_ptr.add(off)));
-                    r1 = veorq_u8(r1, vld1q_u8(out_ptr.add(off + 16)));
+                if XOR || BUTTERFLY {
+                    r0 = veorq_u8(r0, x0);
+                    r1 = veorq_u8(r1, x1);
                 }
                 vst1q_u8(out_ptr.add(off), r0);
                 vst1q_u8(out_ptr.add(off + 16), r1);
+                if BUTTERFLY {
+                    let (r0, r1) = if INVERSE {
+                        (p0, p1)
+                    } else {
+                        (veorq_u8(y0, r0), veorq_u8(y1, r1))
+                    };
+                    vst1q_u8(in_ptr.add(off), r0);
+                    vst1q_u8(in_ptr.add(off + 16), r1);
+                }
             }
 
             let done = chunks * 16;
             if done < n {
-                mulgf16_tabled_scalar::<XOR>(&mut out[done..], &input[done..], t);
+                let out = &mut out[done..];
+                if BUTTERFLY {
+                    let input = core::slice::from_raw_parts_mut(input.add(done), n - done);
+                    if INVERSE {
+                        for (&x, y) in out.iter().zip(input.iter_mut()) {
+                            *y ^= x;
+                        }
+                    }
+                    mulgf16_tabled_scalar::<true>(out, input, t);
+                    if !INVERSE {
+                        for (&x, y) in out.iter().zip(input.iter_mut()) {
+                            *y ^= x;
+                        }
+                    }
+                } else {
+                    let input = core::slice::from_raw_parts(input.add(done), n - done);
+                    mulgf16_tabled_scalar::<XOR>(out, input, t);
+                }
             }
         }
     }
@@ -1407,6 +1479,42 @@ mod nostd_avx2_butterfly_tests {
                 assert_eq!(x, ex, "x log={log_m}, inverse={inverse}");
                 assert_eq!(y, ey, "y log={log_m}, inverse={inverse}");
             }
+        }
+    }
+}
+
+#[cfg(all(test, target_arch = "aarch64", target_endian = "little"))]
+#[test]
+fn neon_butterflies_match_scalar_for_every_multiplier() {
+    use super::{MODULUS16, init_leopard_gf16_tables, ops};
+
+    let tables = init_leopard_gf16_tables();
+    let x0: [u16; 35] = core::array::from_fn(|i| (i as u16).wrapping_mul(9_127));
+    let y0: [u16; 35] = core::array::from_fn(|i| (i as u16).wrapping_mul(3_571));
+    for log_m in 0..=u16::MAX {
+        let len = 15 + usize::from(log_m % 19);
+        for inverse in [false, true] {
+            let (mut x, mut y) = (x0, y0);
+            let (mut expected_x, mut expected_y) = (x0, y0);
+            for i in 1..len + 1 {
+                if inverse || log_m == MODULUS16 as u16 {
+                    expected_y[i] ^= expected_x[i];
+                }
+                if log_m != MODULUS16 as u16 {
+                    expected_x[i] ^=
+                        ops::mul_log16(expected_y[i], log_m, &tables.log_lut, &tables.exp_lut);
+                    if !inverse {
+                        expected_y[i] ^= expected_x[i];
+                    }
+                }
+            }
+            if inverse {
+                ops::dit2_step_inv16(&mut x[1..len + 1], &mut y[1..len + 1], log_m, tables);
+            } else {
+                ops::dit2_step16(&mut x[1..len + 1], &mut y[1..len + 1], log_m, tables);
+            }
+            assert_eq!(x, expected_x, "x log={log_m} len={len} inverse={inverse}");
+            assert_eq!(y, expected_y, "y log={log_m} len={len} inverse={inverse}");
         }
     }
 }

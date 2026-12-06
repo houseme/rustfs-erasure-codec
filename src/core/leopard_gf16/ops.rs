@@ -422,6 +422,10 @@ pub(super) fn dit2_step16(
         if super::mul_simd::try_butterfly_avx2::<false>(dst, src, log_m, tables) {
             return;
         }
+        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+        if super::mul_simd::try_butterfly_neon::<false>(dst, src, log_m, tables) {
+            return;
+        }
         mulgf16_xor(dst, src, log_m, tables);
         slice_xor_u16(src, dst);
     }
@@ -457,6 +461,10 @@ pub(super) fn dit2_step_inv16(
         }
         #[cfg(all(feature = "std", target_arch = "x86_64", target_endian = "little"))]
         if super::mul_simd::try_butterfly_avx2::<true>(dst, src, log_m, tables) {
+            return;
+        }
+        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+        if super::mul_simd::try_butterfly_neon::<true>(dst, src, log_m, tables) {
             return;
         }
         slice_xor_u16(src, dst);
