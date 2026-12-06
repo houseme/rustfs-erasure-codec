@@ -44,6 +44,8 @@ All notable changes to this project are documented in this file.
   `std`, grouping complete lanes into a contiguous clear.
 - Process each Leopard GF16 encoder radix-4 block as four disjoint work slices,
   checking the complete block before iterating over its lanes.
+- Check each Leopard GF16 decoder radix-4 work block once and use the full
+  workspace stride to traverse both full and partial chunks.
 - Add `ReedSolomon::shard_size_multiple()`, `join_to_writer()`, `with_par1_matrix()`,
   and programmatic parallel tuning options (`CodecOptionsBuilder::min_parallel_shard_bytes`,
   `min_bytes_per_job`, `auto_parallel_for_shard_size`). Leopard decoders honor

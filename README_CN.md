@@ -205,7 +205,9 @@ Leopard family 限制：
 - `decode_idx(...)`、`update(...)`、`encode_single*` 仍然只适用于 Classic
 
 Leopard GF16 编码器按 radix-4 块检查边界，并用四个互不重叠的工作区切片执行蝶形运算。
-[GF16 编码基准](docs/gf16-encoder-radix4-2026-12-07.md)
+解码器也按完整 radix-4 块检查边界，并对每个工作分片的有效前缀执行蝶形运算。
+[GF16 编码基准](docs/gf16-encoder-radix4-2026-12-07.md) ·
+[GF16 解码基准](docs/gf16-decoder-radix4-2026-12-07.md)
 
 数据分片全部可用且数量至少为校验分片的两倍时，校验恢复复用 Leopard 编码器。
 多块恢复遵循编解码器的并行任务上限和最小尺寸。选择性恢复只写入请求的缺失校验分片。

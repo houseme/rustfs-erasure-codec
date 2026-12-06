@@ -72,6 +72,20 @@ impl FlatWork16 {
         unsafe { core::slice::from_raw_parts_mut(self.ptr.add(start), self.lane_len) }
     }
 
+    pub(super) fn lane_len(&self) -> usize {
+        self.lane_len
+    }
+
+    /// Borrow a contiguous range of complete work lanes.
+    pub(super) fn lanes_mut(&mut self, range: core::ops::Range<usize>) -> &mut [u16] {
+        assert!(range.start <= range.end && range.end <= self.lanes);
+        let offset = range.start * self.lane_len;
+        let len = range.len() * self.lane_len;
+        // SAFETY: The checked range is in bounds. The mutable borrow owns the
+        // initialized lane storage for the lifetime of the returned slice.
+        unsafe { core::slice::from_raw_parts_mut(self.ptr.add(offset), len) }
+    }
+
     #[cfg(all(feature = "std", target_arch = "aarch64"))]
     pub(super) fn clear_lanes(&mut self, range: core::ops::Range<usize>, size: usize) {
         assert!(range.start <= range.end && range.end <= self.lanes && size <= self.lane_len);

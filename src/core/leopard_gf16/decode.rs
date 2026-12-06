@@ -13,7 +13,7 @@ use super::ops::{
 use super::work::FlatWork16;
 use super::{
     FftDit16Plan, IfftDit16Plan, LeopardGf16Tables, MAX_BOUNDED_LOCATOR_ORDER, MODULUS16, ORDER16,
-    WORK_SIZE16, build_ifft_decode_dit16_plan, ceil_pow2, init_leopard_gf16_tables,
+    Stage4Block, WORK_SIZE16, build_ifft_decode_dit16_plan, ceil_pow2, init_leopard_gf16_tables,
 };
 
 // At most one workspace is retained per calling/Rayon worker thread. FFT
@@ -1149,11 +1149,11 @@ fn compute_reconstruct_chunk(
     }
 
     // Step 2: IFFT.
-    ifft_dit_decode16_with_plan(work, size, ifft_plan, tables, driver.n, scratch);
+    ifft_dit_decode16_with_plan(work, size, ifft_plan, tables, driver.n);
     // Step 3: formal derivative.
     compute_formal_derivative16(work, driver.n, size);
     // Step 4: FFT.
-    fft_dit_decode16_with_plan(work, size, fft_plan, tables, driver.n, scratch, needed);
+    fft_dit_decode16_with_plan(work, size, fft_plan, tables, driver.n, needed);
 
     Ok(())
 }
@@ -1164,7 +1164,6 @@ pub(super) fn ifft_dit_decode16_with_plan(
     plan: &IfftDit16Plan,
     tables: &LeopardGf16Tables,
     n: usize,
-    scratch: &mut [u16],
 ) {
     // The suffix starts before all omitted data and transform padding. Clear
     // it before the first butterfly reads the possibly partial radix-4 group.
@@ -1186,18 +1185,7 @@ pub(super) fn ifft_dit_decode16_with_plan(
                     }
                 }
             }
-            dit4_decode_at_16(
-                false,
-                work,
-                size,
-                block.r,
-                block.dist,
-                block.log_m01,
-                block.log_m23,
-                block.log_m02,
-                tables,
-                scratch,
-            );
+            dit4_decode_at_16::<false>(work, size, block, tables);
         }
 
         #[cfg(not(all(feature = "std", target_arch = "aarch64")))]
@@ -1209,18 +1197,7 @@ pub(super) fn ifft_dit_decode16_with_plan(
             }
         }
         for block in &plan.later_blocks {
-            dit4_decode_at_16(
-                false,
-                work,
-                size,
-                block.r,
-                block.dist,
-                block.log_m01,
-                block.log_m23,
-                block.log_m02,
-                tables,
-                scratch,
-            );
+            dit4_decode_at_16::<false>(work, size, block, tables);
         }
     }
 
@@ -1323,7 +1300,6 @@ fn fft_dit_decode16_with_plan(
     plan: &FftDit16Plan,
     tables: &LeopardGf16Tables,
     n: usize,
-    scratch: &mut [u16],
     needed: Option<&FftTargets>,
 ) {
     for block in &plan.stage4_blocks {
@@ -1332,18 +1308,7 @@ fn fft_dit_decode16_with_plan(
         if needed.is_some_and(|needed| !needed.needs(n, block.r, width)) {
             continue;
         }
-        dit4_decode_at_16(
-            true,
-            work,
-            size,
-            block.r,
-            block.dist,
-            block.log_m01,
-            block.log_m23,
-            block.log_m02,
-            tables,
-            scratch,
-        );
+        dit4_decode_at_16::<true>(work, size, block, tables);
     }
 
     for stage in &plan.final_stage {
@@ -1407,126 +1372,52 @@ fn get_pair_mut_flat16(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn dit4_decode_at_16(
-    forward: bool,
+fn dit4_decode_at_16<const FORWARD: bool>(
     work: &mut FlatWork16,
     size: usize,
-    base: usize,
-    dist: usize,
-    log_m01: u16,
-    log_m23: u16,
-    log_m02: u16,
+    block: &Stage4Block,
     tables: &LeopardGf16Tables,
-    scratch: &mut [u16],
 ) {
-    for i in 0..dist {
-        let a = base + i;
-        let d = a + dist * 3;
-        if d >= work.lanes() {
-            dit4_decode_pairwise_16(
-                forward, work, size, a, dist, log_m01, log_m23, log_m02, tables,
+    let stride = work.lane_len();
+    assert!(size <= stride);
+    let group_len = block.dist * stride;
+    // Decode plans include every lane of each butterfly, including initialized padding.
+    let lanes = work.lanes_mut(block.r..block.r + 4 * block.dist);
+    let base = lanes.as_mut_ptr();
+    for i in 0..block.dist {
+        // SAFETY: The checked block contains four groups of dist lanes. Each
+        // slice starts within a different group, and size fits within a lane.
+        let (a, b, c, d) = unsafe {
+            let lane = base.add(i * stride);
+            (
+                core::slice::from_raw_parts_mut(lane, size),
+                core::slice::from_raw_parts_mut(lane.add(group_len), size),
+                core::slice::from_raw_parts_mut(lane.add(group_len * 2), size),
+                core::slice::from_raw_parts_mut(lane.add(group_len * 3), size),
+            )
+        };
+        if FORWARD {
+            fft_dit4_16(
+                a,
+                b,
+                c,
+                d,
+                block.log_m01,
+                block.log_m23,
+                block.log_m02,
+                tables,
             );
-            continue;
-        }
-
-        let b = a + dist;
-        let c = a + dist * 2;
-
-        // SAFETY: d < work.lanes() (checked above) and a<b<c<d are distinct (dist >= 1), so the four lane_mut calls via the raw *mut reborrow return four disjoint, non-aliasing lane slices.
-        unsafe {
-            let ptr = work as *mut FlatWork16;
-            let a_ref = &mut (*ptr).lane_mut(a)[..size];
-            let b_ref = &mut (*ptr).lane_mut(b)[..size];
-            let c_ref = &mut (*ptr).lane_mut(c)[..size];
-            let d_ref = &mut (*ptr).lane_mut(d)[..size];
-            if forward {
-                fft_dit4_16(
-                    a_ref, b_ref, c_ref, d_ref, log_m01, log_m23, log_m02, tables,
-                );
-            } else {
-                ifft_dit4_16(
-                    a_ref, b_ref, c_ref, d_ref, log_m01, log_m23, log_m02, tables,
-                );
-            }
-        }
-        let _ = scratch;
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn dit4_decode_pairwise_16(
-    forward: bool,
-    work: &mut FlatWork16,
-    size: usize,
-    a: usize,
-    dist: usize,
-    log_m01: u16,
-    log_m23: u16,
-    log_m02: u16,
-    tables: &LeopardGf16Tables,
-) {
-    let b = a + dist;
-    let c = a + dist * 2;
-    let d = a + dist * 3;
-    let has_a = a < work.lanes();
-    let has_b = b < work.lanes();
-    let has_c = c < work.lanes();
-    let has_d = d < work.lanes();
-    let available = has_a as usize + has_b as usize + has_c as usize + has_d as usize;
-    if available < 2 {
-        return;
-    }
-
-    if forward {
-        if has_a
-            && has_c
-            && let Some((r1, r2)) = get_pair_mut_flat16(work, a, c, size)
-        {
-            fft_dit2_16(r1, r2, log_m02, tables);
-        }
-        if has_b
-            && has_d
-            && let Some((r1, r2)) = get_pair_mut_flat16(work, b, d, size)
-        {
-            fft_dit2_16(r1, r2, log_m02, tables);
-        }
-        if has_a
-            && has_b
-            && let Some((r1, r2)) = get_pair_mut_flat16(work, a, b, size)
-        {
-            fft_dit2_16(r1, r2, log_m01, tables);
-        }
-        if has_c
-            && has_d
-            && let Some((r1, r2)) = get_pair_mut_flat16(work, c, d, size)
-        {
-            fft_dit2_16(r1, r2, log_m23, tables);
-        }
-    } else {
-        if has_a
-            && has_b
-            && let Some((r1, r2)) = get_pair_mut_flat16(work, a, b, size)
-        {
-            ifft_dit2_16(r1, r2, log_m01, tables);
-        }
-        if has_c
-            && has_d
-            && let Some((r1, r2)) = get_pair_mut_flat16(work, c, d, size)
-        {
-            ifft_dit2_16(r1, r2, log_m23, tables);
-        }
-        if has_a
-            && has_c
-            && let Some((r1, r2)) = get_pair_mut_flat16(work, a, c, size)
-        {
-            ifft_dit2_16(r1, r2, log_m02, tables);
-        }
-        if has_b
-            && has_d
-            && let Some((r1, r2)) = get_pair_mut_flat16(work, b, d, size)
-        {
-            ifft_dit2_16(r1, r2, log_m02, tables);
+        } else {
+            ifft_dit4_16(
+                a,
+                b,
+                c,
+                d,
+                block.log_m01,
+                block.log_m23,
+                block.log_m02,
+                tables,
+            );
         }
     }
 }
@@ -1552,9 +1443,8 @@ mod decode_driver_boundary_tests {
                             clean.lane_mut(i)[..size].fill(0);
                         }
                     }
-                    let mut scratch = [0; 64];
-                    ifft_dit_decode16_with_plan(&mut reused, size, &plan, tables, n, &mut scratch);
-                    ifft_dit_decode16_with_plan(&mut clean, size, &plan, tables, n, &mut scratch);
+                    ifft_dit_decode16_with_plan(&mut reused, size, &plan, tables, n);
+                    ifft_dit_decode16_with_plan(&mut clean, size, &plan, tables, n);
                     for i in 0..n {
                         assert_eq!(reused.lane(i), clean.lane(i));
                         assert!(

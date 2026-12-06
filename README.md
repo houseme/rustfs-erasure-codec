@@ -239,7 +239,10 @@ Leopard-family constraints:
 - `decode_idx(...)`, `update(...)`, and `encode_single*` remain Classic-only
 
 The Leopard GF16 encoder checks each radix-4 block once and processes its four
-work slices together. [GF16 encoder benchmarks](docs/gf16-encoder-radix4-2026-12-07.md)
+work slices together. The decoder likewise checks each complete radix-4 block
+before processing its active lane prefixes.
+[GF16 encoder benchmarks](docs/gf16-encoder-radix4-2026-12-07.md) ·
+[GF16 decoder benchmarks](docs/gf16-decoder-radix4-2026-12-07.md)
 
 With all data shards available and at least twice as many data shards as parity
 shards, recovery reuses the Leopard encoder. Multi-chunk recovery follows the
