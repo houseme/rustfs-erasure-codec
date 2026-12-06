@@ -238,6 +238,9 @@ Leopard-family constraints:
 - all shard buffers must have the same length
 - `decode_idx(...)`, `update(...)`, and `encode_single*` remain Classic-only
 
+The Leopard GF16 encoder checks each radix-4 block once and processes its four
+work slices together. [GF16 encoder benchmarks](docs/gf16-encoder-radix4-2026-12-07.md)
+
 With all data shards available and at least twice as many data shards as parity
 shards, recovery reuses the Leopard encoder. Multi-chunk recovery follows the
 codec's parallel job limits and minimum sizes. Selective recovery writes only

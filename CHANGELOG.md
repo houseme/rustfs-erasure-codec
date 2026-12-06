@@ -42,6 +42,8 @@ All notable changes to this project are documented in this file.
   `std`, using existing workspace storage.
 - Clear each GF16 recovery padding range once before the IFFT on AArch64 with
   `std`, grouping complete lanes into a contiguous clear.
+- Process each Leopard GF16 encoder radix-4 block as four disjoint work slices,
+  checking the complete block before iterating over its lanes.
 - Add `ReedSolomon::shard_size_multiple()`, `join_to_writer()`, `with_par1_matrix()`,
   and programmatic parallel tuning options (`CodecOptionsBuilder::min_parallel_shard_bytes`,
   `min_bytes_per_job`, `auto_parallel_for_shard_size`). Leopard decoders honor

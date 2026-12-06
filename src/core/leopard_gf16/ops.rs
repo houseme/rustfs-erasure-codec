@@ -824,22 +824,6 @@ pub(super) fn work_u16_to_user_bytes(src: &[u16], dst: &mut [u8]) {
     }
 }
 
-/// Helper to get two mutable references from a slice at indices i and j.
-pub(super) fn get_pair_mut_16<T>(slice: &mut [T], i: usize, j: usize) -> Option<(&mut T, &mut T)> {
-    if i == j || i >= slice.len() || j >= slice.len() {
-        return None;
-    }
-    let (lo, hi, swapped) = if i < j { (i, j, false) } else { (j, i, true) };
-    let (left, right) = slice.split_at_mut(hi);
-    let first = &mut left[lo];
-    let second = &mut right[0];
-    if swapped {
-        Some((second, first))
-    } else {
-        Some((first, second))
-    }
-}
-
 #[cfg(test)]
 mod layout_conversion_dispatch_tests {
     use super::*;

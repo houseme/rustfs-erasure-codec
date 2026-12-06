@@ -19,6 +19,7 @@ This directory contains development documentation, design documents, benchmark r
 | [data-recovery-owner-follow-up-2026-10-26.md](data-recovery-owner-follow-up-2026-10-26.md) | Indexed survivors and reusable output owners in streaming data recovery |
 | [gf16-shared-scratch-follow-up-2026-10-26.md](gf16-shared-scratch-follow-up-2026-10-26.md) | Shared GF16 decode scratch, cold allocation and cache-budget boundary evidence |
 | [gf16-encoder-active-work-follow-up-2026-10-26.md](gf16-encoder-active-work-follow-up-2026-10-26.md) | Retired GF16 encoder scratch, active work budgets and cold/warm allocation evidence |
+| [gf16-encoder-radix4-2026-12-07.md](gf16-encoder-radix4-2026-12-07.md) | GF16 encoder radix-4 block grouping and measurements |
 | [leopard-lane-view-follow-up-2026-10-26.md](leopard-lane-view-follow-up-2026-10-26.md) | Reusable GF8/GF16 lane views across chunks, tail correctness and bounded allocation counts |
 | [gf16-parallel-views-follow-up-2026-10-26.md](gf16-parallel-views-follow-up-2026-10-26.md) | GF16 parallel output views bounded by existing job groups, with all-thread allocation evidence |
 | [gf16-derivative-grouping-2026-12-06.md](gf16-derivative-grouping-2026-12-06.md) | Grouped XOR for GF16 recovery on AArch64 and end-to-end timings |

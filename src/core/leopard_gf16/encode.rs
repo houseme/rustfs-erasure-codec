@@ -8,14 +8,13 @@ use crate::core::leopard::{LEOPARD_MAX_CACHED_WORK_BYTES, leopard_work_cache_fit
 use crate::core::leopard_cache::TwoEntryCache;
 use crate::errors::Error;
 
-use super::ops::{
-    fft_dit2_16, fft_dit4_16, get_pair_mut_16, ifft_dit2_16, ifft_dit4_16, slice_xor_u16,
-};
+use super::ops::{fft_dit2_16, fft_dit4_16, ifft_dit2_16, ifft_dit4_16, slice_xor_u16};
 use super::work::FlatWork16;
 
 use super::{
-    FftDit16Plan, IfftDit16Plan, LeopardGf16EncodeDriver, LeopardGf16Tables, build_fft_dit16_plan,
-    build_ifft_dit16_plan, build_leopard_gf16_encode_driver, init_leopard_gf16_tables,
+    FftDit16Plan, IfftDit16Plan, LeopardGf16EncodeDriver, LeopardGf16Tables, Stage4Block,
+    build_fft_dit16_plan, build_ifft_dit16_plan, build_leopard_gf16_encode_driver,
+    init_leopard_gf16_tables,
 };
 
 #[cfg(feature = "std")]
@@ -264,16 +263,7 @@ fn zero_trailing_lanes_16(work: &mut [&mut [u16]], start_lane: usize, count: usi
 
 fn fft_dit16_with_plan(work: &mut [&mut [u16]], plan: &FftDit16Plan, tables: &LeopardGf16Tables) {
     for block in &plan.stage4_blocks {
-        dit4_at_16(
-            true,
-            work,
-            block.r,
-            block.dist,
-            block.log_m01,
-            block.log_m23,
-            block.log_m02,
-            tables,
-        );
+        dit4_at_16::<true>(work, block, tables);
     }
 
     for stage in &plan.final_stage {
@@ -321,16 +311,7 @@ fn ifft_dit_encoder16_with_plan<T: AsRef<[u8]>>(
                 slot[..size].fill(0);
             }
 
-            dit4_at_16(
-                false,
-                work,
-                block.r,
-                block.dist,
-                block.log_m01,
-                block.log_m23,
-                block.log_m02,
-                tables,
-            );
+            dit4_at_16::<false>(work, block, tables);
         }
 
         zero_trailing_lanes_16(
@@ -340,16 +321,7 @@ fn ifft_dit_encoder16_with_plan<T: AsRef<[u8]>>(
         );
 
         for block in &plan.later_blocks {
-            dit4_at_16(
-                false,
-                work,
-                block.r,
-                block.dist,
-                block.log_m01,
-                block.log_m23,
-                block.log_m02,
-                tables,
-            );
+            dit4_at_16::<false>(work, block, tables);
         }
     }
 
@@ -371,116 +343,40 @@ fn ifft_dit_encoder16_with_plan<T: AsRef<[u8]>>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn dit4_at_16(
-    forward: bool,
+fn dit4_at_16<const FORWARD: bool>(
     work: &mut [&mut [u16]],
-    base: usize,
-    dist: usize,
-    log_m01: u16,
-    log_m23: u16,
-    log_m02: u16,
+    block: &Stage4Block,
     tables: &LeopardGf16Tables,
 ) {
-    for i in 0..dist {
-        let a = base + i;
-        let b = a + dist;
-        let c = a + dist * 2;
-        let d = a + dist * 3;
-
-        if d < work.len() {
-            // SAFETY: d < work.len() (checked above) and a<b<c<d are distinct (dist >= 1), so reading the four &mut [u16] elements through the raw *mut and reborrowing yields four disjoint, non-aliasing lanes.
-            let (a_ref, b_ref, c_ref, d_ref) = unsafe {
-                let ptr = work.as_mut_ptr();
-                let a_ref = &mut *(*ptr.add(a));
-                let b_ref = &mut *(*ptr.add(b));
-                let c_ref = &mut *(*ptr.add(c));
-                let d_ref = &mut *(*ptr.add(d));
-                (a_ref, b_ref, c_ref, d_ref)
-            };
-            if forward {
-                fft_dit4_16(
-                    a_ref, b_ref, c_ref, d_ref, log_m01, log_m23, log_m02, tables,
-                );
-            } else {
-                ifft_dit4_16(
-                    a_ref, b_ref, c_ref, d_ref, log_m01, log_m23, log_m02, tables,
-                );
-            }
+    let dist = block.dist;
+    // Encoder plans place each complete radix-4 block within the m work lanes.
+    // The input stage initializes padding lanes before reaching this butterfly.
+    let (a, rest) = work[block.r..block.r + dist * 4].split_at_mut(dist);
+    let (b, rest) = rest.split_at_mut(dist);
+    let (c, d) = rest.split_at_mut(dist);
+    for (((a, b), c), d) in a.iter_mut().zip(b).zip(c).zip(d) {
+        if FORWARD {
+            fft_dit4_16(
+                a,
+                b,
+                c,
+                d,
+                block.log_m01,
+                block.log_m23,
+                block.log_m02,
+                tables,
+            );
         } else {
-            dit4_pairwise_16(forward, work, a, dist, log_m01, log_m23, log_m02, tables);
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn dit4_pairwise_16(
-    forward: bool,
-    work: &mut [&mut [u16]],
-    a: usize,
-    dist: usize,
-    log_m01: u16,
-    log_m23: u16,
-    log_m02: u16,
-    tables: &LeopardGf16Tables,
-) {
-    let b = a + dist;
-    let c = a + dist * 2;
-    let d = a + dist * 3;
-    let has_a = a < work.len();
-    let has_b = b < work.len();
-    let has_c = c < work.len();
-    let has_d = d < work.len();
-
-    if forward {
-        if has_a
-            && has_c
-            && let Some((r1, r2)) = get_pair_mut_16(work, a, c)
-        {
-            fft_dit2_16(r1, r2, log_m02, tables);
-        }
-        if has_b
-            && has_d
-            && let Some((r1, r2)) = get_pair_mut_16(work, b, d)
-        {
-            fft_dit2_16(r1, r2, log_m02, tables);
-        }
-        if has_a
-            && has_b
-            && let Some((r1, r2)) = get_pair_mut_16(work, a, b)
-        {
-            fft_dit2_16(r1, r2, log_m01, tables);
-        }
-        if has_c
-            && has_d
-            && let Some((r1, r2)) = get_pair_mut_16(work, c, d)
-        {
-            fft_dit2_16(r1, r2, log_m23, tables);
-        }
-    } else {
-        if has_a
-            && has_b
-            && let Some((r1, r2)) = get_pair_mut_16(work, a, b)
-        {
-            ifft_dit2_16(r1, r2, log_m01, tables);
-        }
-        if has_c
-            && has_d
-            && let Some((r1, r2)) = get_pair_mut_16(work, c, d)
-        {
-            ifft_dit2_16(r1, r2, log_m23, tables);
-        }
-        if has_a
-            && has_c
-            && let Some((r1, r2)) = get_pair_mut_16(work, a, c)
-        {
-            ifft_dit2_16(r1, r2, log_m02, tables);
-        }
-        if has_b
-            && has_d
-            && let Some((r1, r2)) = get_pair_mut_16(work, b, d)
-        {
-            ifft_dit2_16(r1, r2, log_m02, tables);
+            ifft_dit4_16(
+                a,
+                b,
+                c,
+                d,
+                block.log_m01,
+                block.log_m23,
+                block.log_m02,
+                tables,
+            );
         }
     }
 }
