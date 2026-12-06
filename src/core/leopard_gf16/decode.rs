@@ -174,6 +174,24 @@ fn mul_locator_mod16(a: u16, b: u16) -> u16 {
     }
 }
 
+fn mark_locator_erasures(
+    err_locs: &mut [u16],
+    missing_parity: &[usize],
+    missing_data: &[usize],
+    driver: &LeopardGf16DecodeDriver,
+) {
+    for &shard_idx in missing_parity {
+        let pos = shard_idx - driver.data_shards;
+        err_locs[pos] = 1;
+    }
+
+    err_locs[driver.parity_shards..driver.m].fill(1);
+
+    for &shard_idx in missing_data {
+        err_locs[driver.m + shard_idx] = 1;
+    }
+}
+
 #[allow(clippy::needless_range_loop)]
 fn compute_error_locs16(
     missing_parity: &[usize],
@@ -183,18 +201,7 @@ fn compute_error_locs16(
 ) -> [u16; super::ORDER16] {
     let mut err_locs = [0u16; super::ORDER16];
 
-    for &shard_idx in missing_parity {
-        let pos = shard_idx - driver.data_shards;
-        err_locs[pos] = 1;
-    }
-
-    for i in driver.parity_shards..driver.m {
-        err_locs[i] = 1;
-    }
-
-    for &shard_idx in missing_data {
-        err_locs[driver.m + shard_idx] = 1;
-    }
+    mark_locator_erasures(&mut err_locs, missing_parity, missing_data, driver);
 
     fwht16_mtrunc(&mut err_locs, ORDER16, driver.work_size);
 
@@ -216,14 +223,45 @@ fn compute_error_locs16(
     err_locs
 }
 
+// Keep both temporary slices small on the cold planning path. Wider layouts
+// use the cached full-field log spectrum.
+const MAX_BOUNDED_LOCATOR_ORDER: usize = 8192;
+
+#[inline(never)]
+fn fill_bounded_error_locs16(
+    work: &mut [u16],
+    missing_parity: &[usize],
+    missing_data: &[usize],
+    driver: &LeopardGf16DecodeDriver,
+    tables: &LeopardGf16Tables,
+) {
+    let (err_locs, scratch) = work.split_at_mut(driver.n);
+    let spectrum = &mut scratch[..driver.n];
+    spectrum.copy_from_slice(&tables.log_lut[..driver.n]);
+    spectrum[0] = 0;
+    // All consumed locators and erasures are below n. Their XOR stays in
+    // that prefix, so the convolution only needs the n-point Walsh basis.
+    fwht16_variable(spectrum);
+    mark_locator_erasures(err_locs, missing_parity, missing_data, driver);
+    fwht16_variable(err_locs);
+    // H_n squared is n * I. Multiplying by 2^16 / n gives the inverse
+    // normalization modulo 65535, implemented as a 16-bit rotation.
+    let shift = driver.n.trailing_zeros();
+    for (value, &factor) in err_locs.iter_mut().zip(spectrum.iter()) {
+        let product = u32::from(*value) * u32::from(factor.rotate_right(shift));
+        *value = (product % MODULUS16 as u32) as u16;
+    }
+    fwht16_variable(err_locs);
+}
+
 #[cfg(feature = "std")]
 type ErrorLocations = [u16];
 #[cfg(not(feature = "std"))]
 type ErrorLocations = [u16; ORDER16];
 
 /// The erasure-pattern-dependent part of a GF(2^16) Leopard decode: the error
-/// locator (two full-length FWHTs + a point-wise multiply, the fixed per-call
-/// cost that dominates small-shard reconstructs) and the IFFT/FFT schedules.
+/// locator and the IFFT/FFT schedules. Cold locator construction is a fixed
+/// cost that can dominate small-shard reconstruction.
 ///
 /// It is a pure function of `(data_shards, parity_shards, present)` and the
 /// global tables — **not** of `shard_size` (the schedules use `driver.n` /
@@ -481,7 +519,6 @@ impl SharedDecodePlanCache {
 }
 
 #[cfg(feature = "std")]
-
 const INLINE_LOCATOR_ELEMENTS: usize = 256;
 const SPARSE_LOCATOR_MAX_TERMS: usize = 16;
 // The previous 256-position by 16-term cutoff allowed up to this much work.
@@ -592,6 +629,21 @@ fn build_decode_plan(
         #[cfg(not(feature = "std"))]
         {
             sparse_error_locs16(missing_parity, missing_data, driver, tables)
+        }
+    } else if driver.n <= MAX_BOUNDED_LOCATOR_ORDER {
+        #[cfg(feature = "std")]
+        {
+            let mut locs = [0u16; 2 * MAX_BOUNDED_LOCATOR_ORDER];
+            fill_bounded_error_locs16(&mut locs, missing_parity, missing_data, driver, tables);
+            SmallVec::from_slice(&locs[..driver.work_size])
+        }
+        #[cfg(not(feature = "std"))]
+        {
+            let mut locs = [0u16; ORDER16];
+            // Reuse the unused tail of the fixed no_std locator for scratch.
+            fill_bounded_error_locs16(&mut locs, missing_parity, missing_data, driver, tables);
+            locs[driver.n..2 * driver.n].fill(0);
+            locs
         }
     } else {
         #[cfg(feature = "std")]
@@ -1513,8 +1565,9 @@ mod sparse_locator_tests {
             (508, 4, 1, 1, true),  // wide and mixed
             (2044, 3, 1, 0, true), // 2048 * 2, including padding
             (2045, 3, 1, 0, false),
-            (4092, 4, 1, 0, true), // 4096 * 1
-            (4093, 4, 1, 0, false),
+            (4092, 4, 1, 0, true),  // 4096 * 1
+            (4093, 4, 1, 1, false), // 8,192-point transform with radix-2 tail
+            (8190, 4, 2, 1, false), // full-field fallback
         ] {
             let driver = build_leopard_gf16_decode_driver(data, parity, 64).unwrap();
             let terms = data_lost + parity_lost + driver.m - parity;
@@ -1545,7 +1598,7 @@ mod sparse_locator_tests {
                     plan.err_locs.spilled(),
                     driver.work_size > INLINE_LOCATOR_ELEMENTS
                 );
-                if !sparse {
+                if !sparse && driver.n > MAX_BOUNDED_LOCATOR_ORDER {
                     assert_eq!(plan.err_locs.as_slice(), &expected[..driver.work_size]);
                 }
             }
@@ -1553,6 +1606,8 @@ mod sparse_locator_tests {
             {
                 if sparse {
                     assert!(plan.err_locs[driver.work_size..].iter().all(|&v| v == 0));
+                } else if driver.n <= MAX_BOUNDED_LOCATOR_ORDER {
+                    assert!(plan.err_locs[driver.n..].iter().all(|&v| v == 0));
                 } else {
                     assert_eq!(plan.err_locs.as_slice(), expected.as_slice());
                 }

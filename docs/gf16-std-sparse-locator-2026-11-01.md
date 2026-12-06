@@ -3,8 +3,8 @@
 The original implementation shared the sparse locator between `no_std` and std
 for work sizes up to 256 with at most 16 erased or padded positions. The current
 selector allows up to 4,096 table lookups with the same 16-term limit. Parity
-padding counts toward the budget. Patterns that exceed either limit use the
-full transform. The existing 16-entry plan
+padding counts toward the budget. Patterns that exceed either limit use a Walsh transform. The current fallback
+uses the layout width for up to 8,192 positions and the full field for wider layouts. The existing 16-entry plan
 cache, its key, ownership and publication behavior are unchanged; no public API
 or shard format changes.
 
@@ -155,3 +155,38 @@ The table reports mean time per recovery in microseconds.
 The wider boundary cases also compare locator coefficients with the full transform
 modulo 65,535. Selective recovery tests cover both data and parity output while
 leaving the other erased shard unfilled.
+
+## Walsh transforms sized to the layout
+
+The transform path uses the next power-of-two layout width `n` through 8,192
+positions. Erasure positions and the locator indices consumed by recovery are
+below `n`, so their XOR indexes the same prefix of the log table.
+An `n`-point Walsh transform squared multiplies by `n`. Scaling by
+`2^16 / n` gives its inverse modulo 65,535. The implementation applies the
+scaling as a 16-bit rotation. The std plan still retains only the locators
+needed by recovery, and `no_std` uses the unused tail of its locator buffer
+for transform scratch. Wider layouts use the full-field transform and
+patterns within the sparse budget use direct evaluation.
+
+A local macOS ARM64 release comparison with `simd-accel` and one worker used
+`c91d2f33` as the baseline. Each process warmed for 0.8 seconds and measured
+for at least 1.4 seconds. Cold cases cycle 64 masks to exceed the 16-entry
+plan cache. The warm case repeats one mask. Each mask erases at least one data
+shard and one parity shard, and requests only the first erased data shard.
+Recovered bytes were checked before and after every round. Both sides of each
+reported ABBA row stayed within 5% drift. The 16,384-point control was rerun
+because the first candidate pair exceeded the drift limit. Times are mean
+microseconds per recovery.
+
+| Layout width | Data+parity | Bytes per shard | Erasures and case | A1 | B1 | B2 | A2 | Mean change |
+|---:|---:|---:|---|---:|---:|---:|---:|---:|
+| 512 | 480+32 | 64 | 17, cold | 272.390 | 133.997 | 136.487 | 275.147 | −50.60% |
+| 4,096 | 4064+32 | 64 | 17, cold | 1025.343 | 890.069 | 898.246 | 1017.225 | −12.45% |
+| 8,192 | 4093+4 | 64 | 2, cold | 1294.974 | 1200.048 | 1201.362 | 1316.421 | −8.04% |
+| 16,384 | 8190+4 | 64 | 2, full-field control | 2501.167 | 2520.131 | 2515.012 | 2510.033 | +0.48% |
+| 512 | 480+32 | 64 | 17, warm | 126.940 | 127.211 | 129.637 | 127.213 | +1.06% |
+| 512 | 508+4 | 64 | 2, sparse control | 133.900 | 131.839 | 132.603 | 132.679 | −0.80% |
+| 512 | 480+32 | 4,096 | 17, cold | 1028.932 | 849.673 | 849.003 | 1000.423 | −16.29% |
+
+Coefficient tests compare against the full-field transform modulo 65,535.
+End-to-end tests verify both selective and full reconstruction with mixed erasures.

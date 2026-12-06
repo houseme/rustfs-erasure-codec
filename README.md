@@ -243,7 +243,8 @@ shards, recovery reuses the Leopard encoder. Multi-chunk recovery follows the
 codec's parallel job limits and minimum sizes. Selective recovery writes only
 the requested missing parity shards. GF16 recovery can build a sparse error
 locator for wider layouts with up to 16 erased or padded positions and at most
-4,096 table lookups.
+4,096 table lookups. Other GF16 cold recovery plans use a layout-sized Walsh
+transform for widths up to 8,192 positions.
 
 ## Matrix Modes
 

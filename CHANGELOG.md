@@ -21,6 +21,8 @@ All notable changes to this project are documented in this file.
   recovery follows the configured Leopard parallel job limits.
 - Apply the GF16 sparse locator to wider layouts when the erased and padded
   positions still fit within the existing 4,096 lookup budget.
+- Use a layout-sized Walsh transform to build GF16 locators outside the sparse
+  budget for transform widths up to 8,192 positions.
 - Add `ReedSolomon::shard_size_multiple()`, `join_to_writer()`, `with_par1_matrix()`,
   and programmatic parallel tuning options (`CodecOptionsBuilder::min_parallel_shard_bytes`,
   `min_bytes_per_job`, `auto_parallel_for_shard_size`). Leopard decoders honor

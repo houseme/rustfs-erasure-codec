@@ -892,3 +892,44 @@ fn leopard_gf16_wide_sparse_locator_recovers_mixed_erasures() {
         }
     }
 }
+
+#[cfg(target_endian = "little")]
+#[test]
+fn leopard_gf16_bounded_transform_recovers_dense_and_wide_mixed_erasures() {
+    for (data, parity, lost_data) in [(480, 32, 16), (4093, 4, 1)] {
+        let codec = galois_8::ReedSolomon::with_options(
+            data,
+            parity,
+            CodecOptions::builder()
+                .codec_family(CodecFamily::LeopardGF16)
+                .max_parallel_jobs(1)
+                .build(),
+        )
+        .unwrap();
+        let mut shards: Vec<_> = (0..data + parity)
+            .map(|index| pattern_bytes(64, index))
+            .collect();
+        codec.encode(&mut shards).unwrap();
+        let mut damaged: Vec<_> = shards.iter().cloned().map(Some).collect();
+        for i in 0..lost_data {
+            damaged[i * 19] = None;
+        }
+        let missing_parity = data + parity - 1;
+        damaged[missing_parity] = None;
+        let mut required = vec![false; data + parity];
+        required[missing_parity] = true;
+        codec.reconstruct_some(&mut damaged, &required).unwrap();
+        assert_eq!(
+            damaged[missing_parity].as_ref(),
+            Some(&shards[missing_parity])
+        );
+        assert!(damaged[0].is_none());
+        codec.reconstruct(&mut damaged).unwrap();
+        assert!(
+            damaged
+                .iter()
+                .zip(&shards)
+                .all(|(actual, expected)| actual.as_ref() == Some(expected))
+        );
+    }
+}
