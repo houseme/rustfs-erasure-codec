@@ -507,8 +507,14 @@ pub(super) fn fft_dit4_16(
     debug_assert_eq!(a.len(), c.len());
     debug_assert_eq!(a.len(), d.len());
 
-    dit2_step16(a, c, log_m02, tables);
-    dit2_step16(b, d, log_m02, tables);
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    let paired = super::mul_simd::try_butterfly_pair_neon::<false>(a, c, b, d, log_m02, tables);
+    #[cfg(not(all(target_arch = "aarch64", target_endian = "little")))]
+    let paired = false;
+    if !paired {
+        dit2_step16(a, c, log_m02, tables);
+        dit2_step16(b, d, log_m02, tables);
+    }
     dit2_step16(a, b, log_m01, tables);
     dit2_step16(c, d, log_m23, tables);
 }
@@ -532,8 +538,14 @@ pub(super) fn ifft_dit4_16(
 
     dit2_step_inv16(a, b, log_m01, tables);
     dit2_step_inv16(c, d, log_m23, tables);
-    dit2_step_inv16(b, d, log_m02, tables);
-    dit2_step_inv16(a, c, log_m02, tables);
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    let paired = super::mul_simd::try_butterfly_pair_neon::<true>(b, d, a, c, log_m02, tables);
+    #[cfg(not(all(target_arch = "aarch64", target_endian = "little")))]
+    let paired = false;
+    if !paired {
+        dit2_step_inv16(b, d, log_m02, tables);
+        dit2_step_inv16(a, c, log_m02, tables);
+    }
 }
 
 /// Convert user byte layout to Go's GF16 split layout for u16 processing.
@@ -869,6 +881,54 @@ mod layout_conversion_dispatch_tests {
                 );
                 assert!(restored[..restored_offset].iter().all(|&b| b == 0x5A));
                 assert!(restored[restored_offset + len..].iter().all(|&b| b == 0x5A));
+            }
+        }
+    }
+}
+
+#[cfg(all(test, target_arch = "aarch64", target_endian = "little"))]
+#[test]
+fn neon_radix4_pair_matches_ordered_radix2_steps() {
+    let tables = super::init_leopard_gf16_tables();
+    let original: [[u16; 67]; 4] = core::array::from_fn(|lane| {
+        core::array::from_fn(|i| (lane * 1681 + i * (3571 + lane * 13) + 1) as u16)
+    });
+    for len in [15, 16, 17, 31, 32, 33, 65] {
+        for log_m02 in [0, 1, 31, 32768, 65534, u16::MAX] {
+            let (log_m01, log_m23) = (2048, 17);
+            for inverse in [false, true] {
+                let (mut actual, mut expected) = (original, original);
+                let [a, b, c, d] = &mut actual;
+                let (a, b, c, d) = (
+                    &mut a[1..len + 1],
+                    &mut b[1..len + 1],
+                    &mut c[1..len + 1],
+                    &mut d[1..len + 1],
+                );
+                let [x, y, z, w] = &mut expected;
+                let (x, y, z, w) = (
+                    &mut x[1..len + 1],
+                    &mut y[1..len + 1],
+                    &mut z[1..len + 1],
+                    &mut w[1..len + 1],
+                );
+                if inverse {
+                    ifft_dit4_16(a, b, c, d, log_m01, log_m23, log_m02, tables);
+                    dit2_step_inv16(x, y, log_m01, tables);
+                    dit2_step_inv16(z, w, log_m23, tables);
+                    dit2_step_inv16(y, w, log_m02, tables);
+                    dit2_step_inv16(x, z, log_m02, tables);
+                } else {
+                    fft_dit4_16(a, b, c, d, log_m01, log_m23, log_m02, tables);
+                    dit2_step16(x, z, log_m02, tables);
+                    dit2_step16(y, w, log_m02, tables);
+                    dit2_step16(x, y, log_m01, tables);
+                    dit2_step16(z, w, log_m23, tables);
+                }
+                assert_eq!(
+                    actual, expected,
+                    "len={len} log_m02={log_m02} inverse={inverse}"
+                );
             }
         }
     }

@@ -44,3 +44,34 @@ scalar arithmetic for every multiplier. It varies lane length around
 the vector boundary, uses unaligned slices, and checks the surrounding
 elements. The release probe checks exact parity and cross-decodes
 between the published codec and the candidate.
+
+## Shared tables in radix-4 butterflies
+
+In the little-endian AArch64 codec, the two cross-pair butterflies in
+a radix-4 block share a multiplier and a NEON lookup table. The forward
+stage applies the shared table to lanes A and C, then B and D. The inverse
+stage processes those pairs in reverse order. Each pair still updates
+only its own lanes. The modulus sentinel follows the XOR shortcut, and
+lanes shorter than a SIMD block use the existing scalar path.
+
+The ARM64 paired benchmark used baseline `26c6b24b`, Rust 1.100.1,
+`simd-accel`, and the ABBA/BAAB method above. It measured `std` and
+`no_std` separately. The cold wide workload recovered two outputs while
+rotating 64 erasure masks. Every reported row passed the 5% drift gate.
+
+| Build | Workload | Baseline µs | Candidate µs | Elapsed change | Thread CPU change |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `std` | 10+4 encoding, 64 B | 0.452 | 0.398 | −11.78% | −11.78% |
+| `std` | 16+8 encoding, 64 B | 0.789 | 0.720 | −8.82% | −8.82% |
+| `std` | 16+8 encoding, 1 MiB | 2074.846 | 2073.840 | −0.05% | −0.04% |
+| `std` | 10+4 recovery, 64 B | 1.245 | 1.210 | −2.87% | −2.89% |
+| `std` | 16+8 recovery, 64 B | 2.453 | 2.235 | −8.91% | −8.93% |
+| `std` | 15+7 recovery, 64 KiB + 64 B | 395.700 | 394.643 | −0.27% | −0.29% |
+| `std` | 40+16 recovery, 64 KiB | 962.233 | 965.275 | +0.32% | +0.14% |
+| `std` | 16+8 recovery, 1 MiB | 6228.972 | 6254.869 | +0.42% | +0.37% |
+| `std` | 16,378+8 cold recovery, 64 B | 3758.226 | 3330.474 | −11.38% | −11.38% |
+| `no_std` | 16+8 encoding, 64 B | 0.874 | 0.819 | −6.37% | −6.36% |
+| `no_std` | 16+8 encoding, 1 MiB | 2083.948 | 2082.653 | −0.06% | −0.07% |
+| `no_std` | 16+8 recovery, 64 B | 7.411 | 7.245 | −2.24% | −2.23% |
+| `no_std` | 16+8 recovery, 1 MiB | 6336.683 | 6334.488 | −0.03% | −0.05% |
+| `no_std` | 16,378+8 cold recovery, 64 B | 4105.940 | 3617.609 | −11.89% | −11.90% |

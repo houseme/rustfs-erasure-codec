@@ -268,6 +268,34 @@ pub(super) fn try_butterfly_neon<const INVERSE: bool>(
     true
 }
 
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+pub(super) fn try_butterfly_pair_neon<const INVERSE: bool>(
+    x0: &mut [u16],
+    y0: &mut [u16],
+    x1: &mut [u16],
+    y1: &mut [u16],
+    log_m: u16,
+    tables: &LeopardGf16Tables,
+) -> bool {
+    let len = x0.len();
+    if log_m == u16::MAX
+        || len < SIMD_MIN_LEN
+        || y0.len() != len
+        || x1.len() != len
+        || y1.len() != len
+    {
+        return false;
+    }
+    let table = NibbleTables16::build(log_m, &tables.log_lut, &tables.exp_lut);
+    // SAFETY: NEON is baseline on AArch64. The four mutable slices are
+    // disjoint and the checked lengths match.
+    unsafe {
+        aarch64::butterfly_neon::<INVERSE>(x0, y0, &table);
+        aarch64::butterfly_neon::<INVERSE>(x1, y1, &table);
+    }
+    true
+}
+
 #[cfg(all(feature = "std", target_arch = "x86_64", target_endian = "little"))]
 pub(super) fn try_butterfly_avx2<const INVERSE: bool>(
     out: &mut [u16],
