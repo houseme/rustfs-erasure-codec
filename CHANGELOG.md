@@ -61,6 +61,8 @@ All notable changes to this project are documented in this file.
   that same multi-output path.
 - Remove the idle GF16 decode conversion buffer in little-endian AArch64
   standard builds. A 64-lane workspace with 64 KiB chunks now fits the cache.
+- Build GF16 nibble tables from four basis products per position on
+  little-endian AArch64.
 - Add `ReedSolomon::shard_size_multiple()`, `join_to_writer()`, `with_par1_matrix()`,
   and programmatic parallel tuning options (`CodecOptionsBuilder::min_parallel_shard_bytes`,
   `min_bytes_per_job`, `auto_parallel_for_shard_size`). Leopard decoders honor

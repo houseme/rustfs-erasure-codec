@@ -225,6 +225,8 @@ GF16 恢复可直接计算稀疏错误定位器。擦除位置和校验填充合
 在启用 `std` 的 ARM64 上，GF16 恢复会对完整的工作区分片批量执行形式导数异或，
 并在每个块的 IFFT 前只清零一次输入尾部，连续的完整填充分片合并清零。
 小端 ARM64 的 GF16 恢复使用融合转换，64 条工作分片的完整 64 KiB 块可在 4 MiB 限额内复用工作区。
+NEON 查找表在每个 4 位位置只计算四个基向量的乘积，其余表项通过异或展开。
+[GF16 查找表基准](docs/gf16-neon-nibble-tables-2026-12-07.md) ·
 [GF16 工作区基准](docs/gf16-nostd-scratch-2026-11-01.md#standard-aarch64-fused-workspace) ·
 [GF16 形式导数基准](docs/gf16-derivative-grouping-2026-12-06.md) ·
 [GF16 填充清零基准](docs/gf16-padding-clear-evaluation-2026-11-01.md#batched-padding-clear-on-aarch64)

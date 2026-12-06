@@ -76,10 +76,13 @@ impl NibbleTables16 {
         let mut hi = [[0u8; 16]; 4];
         for i in 0..4 {
             let shift = 4 * i as u32;
-            #[cfg(all(
-                any(feature = "std", target_feature = "avx2"),
-                target_arch = "x86_64",
-                target_endian = "little"
+            #[cfg(any(
+                all(
+                    any(feature = "std", target_feature = "avx2"),
+                    target_arch = "x86_64",
+                    target_endian = "little"
+                ),
+                all(target_arch = "aarch64", target_endian = "little")
             ))]
             {
                 let a = mul_log16(1 << shift, log_m, log_lut, exp_lut);
@@ -88,10 +91,13 @@ impl NibbleTables16 {
                 let d = mul_log16(8 << shift, log_m, log_lut, exp_lut);
                 fill_nibble_tables(&mut lo[i], &mut hi[i], a, b, c, d);
             }
-            #[cfg(not(all(
-                any(feature = "std", target_feature = "avx2"),
-                target_arch = "x86_64",
-                target_endian = "little"
+            #[cfg(not(any(
+                all(
+                    any(feature = "std", target_feature = "avx2"),
+                    target_arch = "x86_64",
+                    target_endian = "little"
+                ),
+                all(target_arch = "aarch64", target_endian = "little")
             )))]
             for nib in 0u16..16 {
                 let v = mul_log16(nib << shift, log_m, log_lut, exp_lut);
@@ -105,10 +111,13 @@ impl NibbleTables16 {
 
 // Keep one shared expansion body: inlining it into every nibble position
 // substantially increases x86 code size and slows large GFNI recoveries.
-#[cfg(all(
-    any(feature = "std", target_feature = "avx2"),
-    target_arch = "x86_64",
-    target_endian = "little"
+#[cfg(any(
+    all(
+        any(feature = "std", target_feature = "avx2"),
+        target_arch = "x86_64",
+        target_endian = "little"
+    ),
+    all(target_arch = "aarch64", target_endian = "little")
 ))]
 #[inline(never)]
 fn fill_nibble_tables(lo: &mut [u8; 16], hi: &mut [u8; 16], a: u16, b: u16, c: u16, d: u16) {
