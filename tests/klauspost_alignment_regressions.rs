@@ -849,3 +849,46 @@ fn leopard_multichunk_parity_recovery_respects_selected_indices_and_short_tail()
         );
     }
 }
+
+#[cfg(target_endian = "little")]
+#[test]
+fn leopard_gf16_wide_sparse_locator_recovers_mixed_erasures() {
+    for (data, parity) in [(508, 3), (1020, 4)] {
+        let codec = galois_8::ReedSolomon::with_options(
+            data,
+            parity,
+            CodecOptions::builder()
+                .codec_family(CodecFamily::LeopardGF16)
+                .max_parallel_jobs(1)
+                .build(),
+        )
+        .unwrap();
+        let mut shards: Vec<_> = (0..data + parity)
+            .map(|index| pattern_bytes(64, index))
+            .collect();
+        codec.encode(&mut shards).unwrap();
+        // Exercise different missing data offsets and alternate which shard is
+        // requested. Keep the other missing position in the locator input.
+        for (data_lost, parity_lost, require_data) in
+            [(0, data, true), (data - 1, data + parity - 1, false)]
+        {
+            let mut damaged: Vec<_> = shards.iter().cloned().map(Some).collect();
+            damaged[data_lost] = None;
+            damaged[parity_lost] = None;
+            let (target, skipped) = if require_data {
+                (data_lost, parity_lost)
+            } else {
+                (parity_lost, data_lost)
+            };
+            let mut required = vec![false; data + parity];
+            required[target] = true;
+            codec.reconstruct_some(&mut damaged, &required).unwrap();
+            assert!(damaged[skipped].is_none());
+            for (index, shard) in damaged.iter().enumerate() {
+                if index != skipped {
+                    assert_eq!(shard.as_ref(), Some(&shards[index]));
+                }
+            }
+        }
+    }
+}

@@ -233,7 +233,7 @@ type ErrorLocations = [u16; ORDER16];
 /// same missing disks), which is what [`decode_plan_for`] does.
 pub(crate) struct LeopardGf16DecodePlan {
     #[cfg(feature = "std")]
-    err_locs: SmallVec<[u16; SPARSE_LOCATOR_MAX_WORK_SIZE]>,
+    err_locs: SmallVec<[u16; INLINE_LOCATOR_ELEMENTS]>,
     #[cfg(not(feature = "std"))]
     err_locs: [u16; super::ORDER16],
     input_count: usize,
@@ -480,8 +480,17 @@ impl SharedDecodePlanCache {
     }
 }
 
-const SPARSE_LOCATOR_MAX_WORK_SIZE: usize = 256;
+#[cfg(feature = "std")]
+
+const INLINE_LOCATOR_ELEMENTS: usize = 256;
 const SPARSE_LOCATOR_MAX_TERMS: usize = 16;
+// The previous 256-position by 16-term cutoff allowed up to this much work.
+const SPARSE_LOCATOR_MAX_LOOKUPS: usize = 4096;
+
+fn use_sparse_locator(work_size: usize, terms: usize) -> bool {
+    terms <= SPARSE_LOCATOR_MAX_TERMS
+        && work_size.saturating_mul(terms.max(1)) <= SPARSE_LOCATOR_MAX_LOOKUPS
+}
 
 // The locator is an XOR convolution of the erasure indicator with the log
 // table. The Walsh transform is its own inverse up to a factor of 65,536,
@@ -548,54 +557,53 @@ fn build_decode_plan(
 ) -> LeopardGf16DecodePlan {
     // Cap direct work at 256 * 16 table lookups, including padded parity.
     let terms = missing_parity.len() + missing_data.len() + (driver.m - driver.parity_shards);
-    let err_locs =
-        if driver.work_size <= SPARSE_LOCATOR_MAX_WORK_SIZE && terms <= SPARSE_LOCATOR_MAX_TERMS {
-            #[cfg(feature = "std")]
-            {
-                // Both zero encodings mean identity. Use the sentinel for
-                // present inputs to select direct conversion, and retain zero
-                // for missing outputs so inverse scaling selects it as well.
-                let mut locs = SmallVec::<[u16; SPARSE_LOCATOR_MAX_WORK_SIZE]>::new();
-                locs.resize(driver.work_size, 0);
-                fill_sparse_error_locs16(
-                    &mut locs[..driver.work_size],
-                    missing_parity,
-                    missing_data,
-                    driver,
-                    tables,
-                );
-                for (i, &is_present) in present.iter().take(driver.data_shards).enumerate() {
-                    if is_present && locs[driver.m + i] == 0 {
-                        locs[driver.m + i] = MODULUS16 as u16;
-                    }
+    let err_locs = if use_sparse_locator(driver.work_size, terms) {
+        #[cfg(feature = "std")]
+        {
+            // Both zero encodings mean identity. Use the sentinel for
+            // present inputs to select direct conversion, and retain zero
+            // for missing outputs so inverse scaling selects it as well.
+            let mut locs = SmallVec::<[u16; INLINE_LOCATOR_ELEMENTS]>::new();
+            locs.resize(driver.work_size, 0);
+            fill_sparse_error_locs16(
+                &mut locs[..driver.work_size],
+                missing_parity,
+                missing_data,
+                driver,
+                tables,
+            );
+            for (i, &is_present) in present.iter().take(driver.data_shards).enumerate() {
+                if is_present && locs[driver.m + i] == 0 {
+                    locs[driver.m + i] = MODULUS16 as u16;
                 }
-                for (i, &is_present) in present
-                    .iter()
-                    .skip(driver.data_shards)
-                    .take(driver.parity_shards)
-                    .enumerate()
-                {
-                    if is_present && locs[i] == 0 {
-                        locs[i] = MODULUS16 as u16;
-                    }
+            }
+            for (i, &is_present) in present
+                .iter()
+                .skip(driver.data_shards)
+                .take(driver.parity_shards)
+                .enumerate()
+            {
+                if is_present && locs[i] == 0 {
+                    locs[i] = MODULUS16 as u16;
                 }
-                locs
             }
-            #[cfg(not(feature = "std"))]
-            {
-                sparse_error_locs16(missing_parity, missing_data, driver, tables)
-            }
-        } else {
-            #[cfg(feature = "std")]
-            {
-                let full = compute_error_locs16(missing_parity, missing_data, driver, tables);
-                SmallVec::from_slice(&full[..driver.work_size])
-            }
-            #[cfg(not(feature = "std"))]
-            {
-                compute_error_locs16(missing_parity, missing_data, driver, tables)
-            }
-        };
+            locs
+        }
+        #[cfg(not(feature = "std"))]
+        {
+            sparse_error_locs16(missing_parity, missing_data, driver, tables)
+        }
+    } else {
+        #[cfg(feature = "std")]
+        {
+            let full = compute_error_locs16(missing_parity, missing_data, driver, tables);
+            SmallVec::from_slice(&full[..driver.work_size])
+        }
+        #[cfg(not(feature = "std"))]
+        {
+            compute_error_locs16(missing_parity, missing_data, driver, tables)
+        }
+    };
 
     // input_count = m + last-present-data-index + 1 (matches Go's inputCount).
     let mut input_count = driver.m;
@@ -1496,18 +1504,25 @@ mod sparse_locator_tests {
     #[test]
     fn plan_selector_preserves_values_at_thresholds() {
         let tables = init_leopard_gf16_tables();
-        for (data, parity, missing) in [
-            (224usize, 17usize, 1usize),
-            (224, 17, 2),
-            (225, 17, 1),
-            (32, 16, 16),
-            (248, 8, 8),
+        for (data, parity, data_lost, parity_lost, sparse) in [
+            (224usize, 17usize, 1usize, 0usize, true), // 256 * 16
+            (224, 17, 2, 0, false),                    // 17 terms
+            (225, 17, 1, 0, false),                    // 257 * 16
+            (32, 16, 16, 0, true),
+            (248, 8, 8, 0, true),
+            (508, 4, 1, 1, true),  // wide and mixed
+            (2044, 3, 1, 0, true), // 2048 * 2, including padding
+            (2045, 3, 1, 0, false),
+            (4092, 4, 1, 0, true), // 4096 * 1
+            (4093, 4, 1, 0, false),
         ] {
             let driver = build_leopard_gf16_decode_driver(data, parity, 64).unwrap();
-            let missing_data: Vec<usize> = (0..missing).map(|i| i * 3 % data).collect();
-            let missing_parity: Vec<usize> = vec![];
+            let terms = data_lost + parity_lost + driver.m - parity;
+            assert_eq!(use_sparse_locator(driver.work_size, terms), sparse);
+            let missing_data: Vec<_> = (0..data_lost).map(|i| i * 3 % data).collect();
+            let missing_parity: Vec<_> = (data..data + parity_lost).collect();
             let mut present = vec![true; data + parity];
-            for &i in &missing_data {
+            for &i in missing_data.iter().chain(&missing_parity) {
                 present[i] = false;
             }
             let plan = build_decode_plan(&driver, &present, &missing_parity, &missing_data, tables);
@@ -1520,7 +1535,7 @@ mod sparse_locator_tests {
                 assert_eq!(
                     u32::from(actual) % MODULUS16 as u32,
                     u32::from(reference) % MODULUS16 as u32,
-                    "data={data}, parity={parity}, missing={missing}, i={i}"
+                    "data={data}, parity={parity}, terms={terms}, i={i}"
                 );
             }
             #[cfg(feature = "std")]
@@ -1528,21 +1543,15 @@ mod sparse_locator_tests {
                 assert_eq!(plan.err_locs.len(), driver.work_size);
                 assert_eq!(
                     plan.err_locs.spilled(),
-                    driver.work_size > SPARSE_LOCATOR_MAX_WORK_SIZE
+                    driver.work_size > INLINE_LOCATOR_ELEMENTS
                 );
-                let terms = missing + driver.m - parity;
-                if driver.work_size > SPARSE_LOCATOR_MAX_WORK_SIZE
-                    || terms > SPARSE_LOCATOR_MAX_TERMS
-                {
+                if !sparse {
                     assert_eq!(plan.err_locs.as_slice(), &expected[..driver.work_size]);
                 }
             }
             #[cfg(not(feature = "std"))]
             {
-                let terms = missing + driver.m - parity;
-                if driver.work_size <= SPARSE_LOCATOR_MAX_WORK_SIZE
-                    && terms <= SPARSE_LOCATOR_MAX_TERMS
-                {
+                if sparse {
                     assert!(plan.err_locs[driver.work_size..].iter().all(|&v| v == 0));
                 } else {
                     assert_eq!(plan.err_locs.as_slice(), expected.as_slice());

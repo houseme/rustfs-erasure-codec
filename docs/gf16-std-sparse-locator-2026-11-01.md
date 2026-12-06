@@ -1,8 +1,10 @@
 # Sparse GF16 locator for std recovery
 
-The bounded sparse locator used by `no_std` also builds std GF16 recovery plans
-when the work size is at most 256 and erased plus padded parity positions total
-at most 16. Other patterns retain the full transform. The existing 16-entry plan
+The original implementation shared the sparse locator between `no_std` and std
+for work sizes up to 256 with at most 16 erased or padded positions. The current
+selector allows up to 4,096 table lookups with the same 16-term limit. Parity
+padding counts toward the budget. Patterns that exceed either limit use the
+full transform. The existing 16-entry plan
 cache, its key, ownership and publication behavior are unchanged; no public API
 or shard format changes.
 
@@ -125,3 +127,31 @@ CARGO_TARGET_DIR=target/std-sparse-compat RUSTUP_TOOLCHAIN=stable \
 The benchmark sources and raw stage estimates are retained alongside the probe.
 The fuzz command in the `no_std` evaluation can be reused with
 `--features std-simd` before the target name to exercise std instead.
+
+## Wider layouts within the lookup budget
+
+The selector multiplies the number of active work positions by the number of
+erased and padded positions. The direct path evaluates up to 16 terms with
+at most 4,096 lookups. The inline locator capacity stays at 256 entries.
+The full transform still handles larger products or denser erasure patterns.
+
+A local macOS ARM64 release comparison with `simd-accel` and one worker used
+`fc59b0ae` as the baseline. Cold cases cycle 64 distinct masks to exceed the
+16-entry plan cache. The warm case repeats one mask. Each process warmed for
+0.8 seconds and measured for at least 1.4 seconds. Both sides of each ABBA row
+stayed within 5% drift, and recovered bytes were checked before and after timing.
+The table reports mean time per recovery in microseconds.
+
+| Work positions | Data+parity | Bytes per shard | Case | A1 | B1 | B2 | A2 | Mean change |
+|---:|---:|---:|---|---:|---:|---:|---:|---:|
+| 512 | 508+4 | 64 | Cold, mixed | 270.129 | 130.354 | 129.538 | 271.098 | −52.0% |
+| 1,024 | 1020+4 | 64 | Cold, mixed | 428.348 | 288.187 | 287.688 | 425.974 | −32.6% |
+| 2,048 | 2044+3 | 64 | Cold, one missing data shard plus one padded position | 545.439 | 397.543 | 395.071 | 535.670 | −26.7% |
+| 4,096 | 4092+4 | 64 | Cold, one missing data shard | 998.355 | 854.624 | 850.018 | 995.884 | −14.5% |
+| 4,097 | 4093+4 | 64 | Cold, full-transform control | 1260.173 | 1265.881 | 1267.083 | 1254.441 | +0.7% |
+| 512 | 508+4 | 64 | Warm, mixed | 131.228 | 126.196 | 128.379 | 125.332 | −0.8% |
+| 512 | 508+4 | 4,096 | Cold, mixed | 1331.950 | 1193.950 | 1195.100 | 1348.189 | −10.9% |
+
+The wider boundary cases also compare locator coefficients with the full transform
+modulo 65,535. Selective recovery tests cover both data and parity output while
+leaving the other erased shard unfilled.

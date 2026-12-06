@@ -241,7 +241,9 @@ Leopard-family constraints:
 With all data shards available and at least twice as many data shards as parity
 shards, recovery reuses the Leopard encoder. Multi-chunk recovery follows the
 codec's parallel job limits and minimum sizes. Selective recovery writes only
-the requested missing parity shards.
+the requested missing parity shards. GF16 recovery can build a sparse error
+locator for wider layouts with up to 16 erased or padded positions and at most
+4,096 table lookups.
 
 ## Matrix Modes
 
