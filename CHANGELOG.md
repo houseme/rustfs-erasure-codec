@@ -46,6 +46,8 @@ All notable changes to this project are documented in this file.
   checking the complete block before iterating over its lanes.
 - Check each Leopard GF16 decoder radix-4 work block once and use the full
   workspace stride to traverse both full and partial chunks.
+- Store the GF16 forward FFT’s final stage as a pair count on `std` and jump
+  directly to the required pair for single-shard recovery.
 - Add `ReedSolomon::shard_size_multiple()`, `join_to_writer()`, `with_par1_matrix()`,
   and programmatic parallel tuning options (`CodecOptionsBuilder::min_parallel_shard_bytes`,
   `min_bytes_per_job`, `auto_parallel_for_shard_size`). Leopard decoders honor

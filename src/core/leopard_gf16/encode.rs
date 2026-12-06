@@ -82,7 +82,6 @@ impl EncodePlans {
                 * core::mem::size_of::<super::Stage4Block>()
         }
         self.fft_plan.stage4_blocks.capacity() * core::mem::size_of::<super::Stage4Block>()
-            + self.fft_plan.final_stage.capacity() * core::mem::size_of::<super::Stage2Block>()
             + ifft_bytes(&self.first_ifft_plan)
             + self.later_ifft_plans.capacity() * core::mem::size_of::<IfftDit16Plan>()
             + self.later_ifft_plans.iter().map(ifft_bytes).sum::<usize>()
@@ -266,6 +265,14 @@ fn fft_dit16_with_plan(work: &mut [&mut [u16]], plan: &FftDit16Plan, tables: &Le
         dit4_at_16::<true>(work, block, tables);
     }
 
+    #[cfg(feature = "std")]
+    {
+        let (pairs, _) = work[..2 * plan.final_pairs].as_chunks_mut::<2>();
+        for ([a, b], &log_m) in pairs.iter_mut().zip(tables.fft_skew.iter().step_by(2)) {
+            fft_dit2_16(a, b, log_m, tables);
+        }
+    }
+    #[cfg(not(feature = "std"))]
     for stage in &plan.final_stage {
         let r = stage.r;
         if r + stage.dist < work.len() {

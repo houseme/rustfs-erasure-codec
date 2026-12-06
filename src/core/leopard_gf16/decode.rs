@@ -323,7 +323,6 @@ impl LeopardGf16DecodePlan {
                 + self.ifft_plan.later_blocks.capacity()
                 + self.fft_plan.stage4_blocks.capacity())
                 * core::mem::size_of::<super::Stage4Block>()
-            + self.fft_plan.final_stage.capacity() * core::mem::size_of::<super::Stage2Block>()
     }
 }
 
@@ -1311,12 +1310,39 @@ fn fft_dit_decode16_with_plan(
         dit4_decode_at_16::<true>(work, size, block, tables);
     }
 
+    #[cfg(feature = "std")]
+    {
+        let (pairs, needed) = match needed {
+            // The last stage only mixes adjacent lanes, so a single requested
+            // lane needs exactly one pair.
+            Some(FftTargets::Single(lane)) => {
+                let pair = lane / 2;
+                (pair..(pair + 1).min(plan.final_pairs), None)
+            }
+            _ => (0..plan.final_pairs, needed),
+        };
+        if pairs.is_empty() {
+            return;
+        }
+        let first_lane = 2 * pairs.start;
+        let stride = work.lane_len();
+        let lanes = work.lanes_mut(first_lane..2 * pairs.end);
+        let skew = tables.fft_skew[first_lane..].iter().step_by(2);
+        for (i, (lanes, &log_m)) in lanes.chunks_exact_mut(2 * stride).zip(skew).enumerate() {
+            if needed.is_some_and(|needed| !needed.needs(n, first_lane + i * 2, 2)) {
+                continue;
+            }
+            let (a, b) = lanes.split_at_mut(stride);
+            fft_dit2_16(&mut a[..size], &mut b[..size], log_m, tables);
+        }
+    }
+    #[cfg(not(feature = "std"))]
     for stage in &plan.final_stage {
         if needed.is_some_and(|needed| !needed.needs(n, stage.r, 2)) {
             continue;
         }
         let a = stage.r;
-        let b = stage.r + stage.dist;
+        let b = a + stage.dist;
         if b < n
             && let Some((ra, rb)) = get_pair_mut_flat16(work, a, b, size)
         {

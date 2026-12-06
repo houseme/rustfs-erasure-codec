@@ -244,6 +244,10 @@ before processing its active lane prefixes.
 [GF16 encoder benchmarks](docs/gf16-encoder-radix4-2026-12-07.md) ·
 [GF16 decoder benchmarks](docs/gf16-decoder-radix4-2026-12-07.md)
 
+With `std`, the final radix-2 FFT stage reuses coefficients from the shared
+table. When FFT pruning selects one output lane, this stage visits its pair directly.
+[GF16 final-stage measurements](docs/gf16-fft-final-pairs-2026-12-07.md)
+
 With all data shards available and at least twice as many data shards as parity
 shards, recovery reuses the Leopard encoder. Multi-chunk recovery follows the
 codec's parallel job limits and minimum sizes. Selective recovery writes only

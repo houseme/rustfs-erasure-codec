@@ -64,6 +64,7 @@ struct Stage4Block {
 
 #[derive(Debug, Clone, Copy)]
 struct Stage2Block {
+    #[cfg(not(feature = "std"))]
     r: usize,
     dist: usize,
     log_m: u16,
@@ -71,8 +72,12 @@ struct Stage2Block {
 
 #[derive(Debug, Clone)]
 pub(crate) struct FftDit16Plan {
+    #[cfg(not(feature = "std"))]
     mtrunc: usize,
     stage4_blocks: Vec<Stage4Block>,
+    #[cfg(feature = "std")]
+    final_pairs: usize,
+    #[cfg(not(feature = "std"))]
     final_stage: Vec<Stage2Block>,
 }
 
@@ -121,6 +126,11 @@ fn build_fft_dit16_plan(mtrunc: usize, m: usize, skew_lut: &[u16; MODULUS16]) ->
         dist >>= 2;
     }
 
+    // The last stage walks consecutive pairs. Their coefficients already
+    // live at the corresponding even indices in the shared skew table.
+    #[cfg(feature = "std")]
+    let final_pairs = if dist4 == 2 { mtrunc.div_ceil(2) } else { 0 };
+    #[cfg(not(feature = "std"))]
     let final_stage = if dist4 == 2 {
         let mut blocks = Vec::new();
         let mut r = 0usize;
@@ -138,8 +148,12 @@ fn build_fft_dit16_plan(mtrunc: usize, m: usize, skew_lut: &[u16; MODULUS16]) ->
     };
 
     FftDit16Plan {
+        #[cfg(not(feature = "std"))]
         mtrunc,
         stage4_blocks,
+        #[cfg(feature = "std")]
+        final_pairs,
+        #[cfg(not(feature = "std"))]
         final_stage,
     }
 }
@@ -187,6 +201,11 @@ pub(crate) fn build_fft_decode_dit16_plan(
         dist >>= 2;
     }
 
+    // The last stage walks consecutive pairs. Their coefficients already
+    // live at the corresponding even indices in the shared skew table.
+    #[cfg(feature = "std")]
+    let final_pairs = if dist4 == 2 { mtrunc.div_ceil(2) } else { 0 };
+    #[cfg(not(feature = "std"))]
     let final_stage = if dist4 == 2 {
         let mut blocks = Vec::new();
         let mut r = 0usize;
@@ -204,8 +223,12 @@ pub(crate) fn build_fft_decode_dit16_plan(
     };
 
     FftDit16Plan {
+        #[cfg(not(feature = "std"))]
         mtrunc,
         stage4_blocks,
+        #[cfg(feature = "std")]
+        final_pairs,
+        #[cfg(not(feature = "std"))]
         final_stage,
     }
 }
@@ -265,6 +288,7 @@ fn build_ifft_dit16_plan(mtrunc: usize, m: usize, skew_lut: &[u16]) -> IfftDit16
 
     let final_stage = if dist < m {
         Some(Stage2Block {
+            #[cfg(not(feature = "std"))]
             r: 0,
             dist,
             log_m: skew_lut[dist],
@@ -346,6 +370,7 @@ fn build_ifft_decode_dit16_plan(
 
     let final_stage = if dist < m {
         Some(Stage2Block {
+            #[cfg(not(feature = "std"))]
             r: 0,
             dist,
             log_m: skew_lut[dist - 1],
