@@ -69,7 +69,8 @@ All notable changes to this project are documented in this file.
   each little-endian AArch64 radix-4 block. For 64-byte lanes, load the table
   into NEON registers once for both butterflies.
 - Cache the 16 fixed GF16 basis logarithms during little-endian AArch64
-  table initialization.
+  table initialization. Generate each GF16 nibble table with NEON XOR
+  and store its two byte planes in full vectors.
 - Add `ReedSolomon::shard_size_multiple()`, `join_to_writer()`, `with_par1_matrix()`,
   and programmatic parallel tuning options (`CodecOptionsBuilder::min_parallel_shard_bytes`,
   `min_bytes_per_job`, `auto_parallel_for_shard_size`). Leopard decoders honor

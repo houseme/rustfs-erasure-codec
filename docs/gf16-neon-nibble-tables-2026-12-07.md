@@ -78,3 +78,46 @@ elapsed time changed from 7.609 µs to 7.519 µs (−1.18%).
 Thread CPU time changed by −1.20%. Both sides stayed within 5% drift.
 The separate-executable wide trials exceeded that drift limit. The wide
 figures in the table describe the paired executable.
+
+## Vector expansion of nibble tables
+
+The little-endian AArch64 builder expands the four field products for
+each nibble position in NEON. Three bit masks select the basis products
+for entries 0–7. XOR with the fourth product produces entries 8–15.
+NEON narrows the two halves into separate low and high byte tables
+and stores each table as a 16-byte vector. The butterfly, fused
+conversion, and scalar remainder use the same table entries.
+
+The paired probe compared baseline `e8e8aad1` and the candidate using
+Rust 1.100.1 release builds on macOS ARM64. It used the single-worker
+ABBA/BAAB procedure above and checked parity and recovered bytes. All
+rows passed the 5% drift gate for elapsed and thread CPU time.
+
+| Build | Workload | Baseline µs | Candidate µs | Elapsed change | Thread CPU change |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `std` | 10+4 encoding, 64 B | 0.429 | 0.275 | −35.89% | −35.88% |
+| `std` | 16+8 encoding, 64 B | 0.801 | 0.410 | −48.88% | −48.91% |
+| `std` | 16+8 encoding, 1 MiB | 2504.329 | 2483.577 | −0.83% | −0.52% |
+| `std` | 10+4 recovery, 64 B | 1.259 | 0.600 | −52.32% | −52.33% |
+| `std` | 16+8 recovery, 64 B | 2.381 | 1.086 | −54.39% | −54.40% |
+| `std` | 15+7 recovery, 64 KiB + 64 B | 449.632 | 445.371 | −0.95% | −0.94% |
+| `std` | 40+16 recovery, 64 KiB | 1068.041 | 1064.614 | −0.32% | −0.31% |
+| `std` | 16+8 recovery, 1 MiB | 6882.609 | 6853.853 | −0.42% | −0.44% |
+| `std` | 16,378+8 cold recovery, 64 B | 3540.163 | 1612.970 | −54.44% | −54.45% |
+| `no_std` | 16+8 encoding, 64 B | 0.885 | 0.505 | −42.96% | −42.78% |
+| `no_std` | 16+8 encoding, 1 MiB | 2238.724 | 2231.984 | −0.30% | −0.31% |
+| `no_std` | 16+8 recovery, 64 B | 8.232 | 6.629 | −19.47% | −19.47% |
+| `no_std` | 16+8 recovery, 1 MiB | 7065.001 | 7040.266 | −0.35% | −0.16% |
+| `no_std` | 16,378+8 cold recovery, 64 B | 4773.743 | 2784.996 | −41.66% | −41.56% |
+
+The recovery probe also built each variant as a separate executable
+using the same source and target paths. It ran the 64-byte workloads
+in ABBA order with the same recovery layout and checked all restored
+bytes. All four pairs passed the same 5% drift gate.
+
+| Build | Workload | Baseline µs | Candidate µs | Elapsed change | Thread CPU change |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `std` | 16+8 recovery, 64 B | 2.341 | 1.095 | −53.23% | −53.23% |
+| `std` | 16,378+8 cold recovery, 64 B | 3289.377 | 1505.432 | −54.23% | −54.25% |
+| `no_std` | 16+8 recovery, 64 B | 7.295 | 6.004 | −17.70% | −17.71% |
+| `no_std` | 16,378+8 cold recovery, 64 B | 3598.276 | 1763.199 | −51.00% | −51.01% |

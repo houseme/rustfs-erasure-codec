@@ -74,14 +74,8 @@ pub(super) struct NibbleTables16 {
 impl NibbleTables16 {
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     pub(super) fn build_neon(log_m: u16, tables: &LeopardGf16Tables) -> Self {
-        let mut lo = [[0u8; 16]; 4];
-        let mut hi = [[0u8; 16]; 4];
-        for (i, basis) in tables.nibble_basis_logs.iter().enumerate() {
-            let [a, b, c, d] =
-                basis.map(|log| tables.exp_lut[usize::from(super::ops::add_mod16(log, log_m))]);
-            fill_nibble_tables(&mut lo[i], &mut hi[i], a, b, c, d);
-        }
-        NibbleTables16 { lo, hi }
+        // SAFETY: NEON is baseline on AArch64.
+        unsafe { aarch64::build_nibble_tables(log_m, tables) }
     }
 
     #[cfg(not(all(target_arch = "aarch64", target_endian = "little")))]
@@ -123,13 +117,10 @@ impl NibbleTables16 {
 
 // Keep one shared expansion body: inlining it into every nibble position
 // substantially increases x86 code size and slows large GFNI recoveries.
-#[cfg(any(
-    all(
-        any(feature = "std", target_feature = "avx2"),
-        target_arch = "x86_64",
-        target_endian = "little"
-    ),
-    all(target_arch = "aarch64", target_endian = "little")
+#[cfg(all(
+    any(feature = "std", target_feature = "avx2"),
+    target_arch = "x86_64",
+    target_endian = "little"
 ))]
 #[inline(never)]
 fn fill_nibble_tables(lo: &mut [u8; 16], hi: &mut [u8; 16], a: u16, b: u16, c: u16, d: u16) {
@@ -577,11 +568,55 @@ mod gfni_butterfly {
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 mod aarch64 {
-    use super::{NibbleTables16, PAIRED_NEON_LEN, mulgf16_tabled_scalar};
+    use super::{LeopardGf16Tables, NibbleTables16, PAIRED_NEON_LEN, mulgf16_tabled_scalar};
+    use crate::core::leopard_gf16::ops::add_mod16;
     use core::arch::aarch64::{
-        vandq_u8, vdupq_n_u8, veorq_u8, vld1q_u8, vqtbl1q_u8, vshrq_n_u8, vst1q_u8, vuzp1q_u8,
-        vuzp2q_u8, vzip1q_u8, vzip2q_u8,
+        vandq_u8, vandq_u16, vdupq_n_u8, vdupq_n_u16, veorq_u8, veorq_u16, vld1q_u8, vld1q_u16,
+        vmovn_high_u16, vmovn_u16, vqtbl1q_u8, vshrn_high_n_u16, vshrn_n_u16, vshrq_n_u8, vst1q_u8,
+        vuzp1q_u8, vuzp2q_u8, vzip1q_u8, vzip2q_u8,
     };
+
+    #[target_feature(enable = "neon")]
+    pub(super) unsafe fn build_nibble_tables(
+        log_m: u16,
+        tables: &LeopardGf16Tables,
+    ) -> NibbleTables16 {
+        const SET: u16 = u16::MAX;
+        const BIT0: [u16; 8] = [0, SET, 0, SET, 0, SET, 0, SET];
+        const BIT1: [u16; 8] = [0, 0, SET, SET, 0, 0, SET, SET];
+        const BIT2: [u16; 8] = [0, 0, 0, 0, SET, SET, SET, SET];
+        // SAFETY: Each mask contains exactly eight initialized u16 lanes.
+        let (bit0, bit1, bit2) = unsafe {
+            (
+                vld1q_u16(BIT0.as_ptr()),
+                vld1q_u16(BIT1.as_ptr()),
+                vld1q_u16(BIT2.as_ptr()),
+            )
+        };
+        let mut lo = [[0; 16]; 4];
+        let mut hi = [[0; 16]; 4];
+        for ((basis, lo), hi) in tables.nibble_basis_logs.iter().zip(&mut lo).zip(&mut hi) {
+            let [a, b, c, d] = basis.map(|log| tables.exp_lut[usize::from(add_mod16(log, log_m))]);
+            // Entries 0–7 select products a, b, c. Entries 8–15 also include d.
+            let lower = veorq_u16(
+                veorq_u16(
+                    vandq_u16(vdupq_n_u16(a), bit0),
+                    vandq_u16(vdupq_n_u16(b), bit1),
+                ),
+                vandq_u16(vdupq_n_u16(c), bit2),
+            );
+            let upper = veorq_u16(lower, vdupq_n_u16(d));
+            // SAFETY: Each destination covers the 16 bytes stored by NEON.
+            unsafe {
+                vst1q_u8(lo.as_mut_ptr(), vmovn_high_u16(vmovn_u16(lower), upper));
+                vst1q_u8(
+                    hi.as_mut_ptr(),
+                    vshrn_high_n_u16::<8>(vshrn_n_u16::<8>(lower), upper),
+                );
+            }
+        }
+        NibbleTables16 { lo, hi }
+    }
 
     /// NEON kernel: 16 `u16` elements (32 interleaved bytes) per iteration.
     #[target_feature(enable = "neon")]
