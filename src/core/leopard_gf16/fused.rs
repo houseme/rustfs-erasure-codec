@@ -71,8 +71,7 @@ pub(super) fn user_to_work_mul(
     }
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     {
-        let nibble =
-            super::mul_simd::NibbleTables16::build(log_m, &tables.log_lut, &tables.exp_lut);
+        let nibble = super::mul_simd::NibbleTables16::build_neon(log_m, tables);
         // SAFETY: NEON is aarch64 baseline; both slices cover the same number
         // of complete 64-byte blocks and do not overlap.
         unsafe { neon::user_to_work(user, out, &nibble) };
@@ -151,8 +150,7 @@ pub(super) fn work_mul_to_user(
     }
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     {
-        let nibble =
-            super::mul_simd::NibbleTables16::build(log_m, &tables.log_lut, &tables.exp_lut);
+        let nibble = super::mul_simd::NibbleTables16::build_neon(log_m, tables);
         // SAFETY: NEON is aarch64 baseline; both slices cover the same number
         // of complete 64-byte blocks and do not overlap.
         unsafe { neon::work_to_user(work, user, &nibble) };

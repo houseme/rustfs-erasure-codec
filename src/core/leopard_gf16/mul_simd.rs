@@ -39,8 +39,9 @@
 //! (identity) is handled by the general kernel (its tables reproduce the input);
 //! only `log_m == MODULUS16` is short-circuited by the callers in `ops.rs`.
 
-use super::ops::mul_log16;
-use super::{LeopardGf16Tables, ORDER16};
+use super::LeopardGf16Tables;
+#[cfg(not(all(target_arch = "aarch64", target_endian = "little")))]
+use super::{ORDER16, ops::mul_log16};
 
 /// Minimum element count worth the per-call table build + SIMD setup. Shorter
 /// slices use the scalar path directly.
@@ -67,6 +68,19 @@ pub(super) struct NibbleTables16 {
 }
 
 impl NibbleTables16 {
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    pub(super) fn build_neon(log_m: u16, tables: &LeopardGf16Tables) -> Self {
+        let mut lo = [[0u8; 16]; 4];
+        let mut hi = [[0u8; 16]; 4];
+        for (i, basis) in tables.nibble_basis_logs.iter().enumerate() {
+            let [a, b, c, d] =
+                basis.map(|log| tables.exp_lut[usize::from(super::ops::add_mod16(log, log_m))]);
+            fill_nibble_tables(&mut lo[i], &mut hi[i], a, b, c, d);
+        }
+        NibbleTables16 { lo, hi }
+    }
+
+    #[cfg(not(all(target_arch = "aarch64", target_endian = "little")))]
     pub(super) fn build(
         log_m: u16,
         log_lut: &[u16; ORDER16],
@@ -76,13 +90,10 @@ impl NibbleTables16 {
         let mut hi = [[0u8; 16]; 4];
         for i in 0..4 {
             let shift = 4 * i as u32;
-            #[cfg(any(
-                all(
-                    any(feature = "std", target_feature = "avx2"),
-                    target_arch = "x86_64",
-                    target_endian = "little"
-                ),
-                all(target_arch = "aarch64", target_endian = "little")
+            #[cfg(all(
+                any(feature = "std", target_feature = "avx2"),
+                target_arch = "x86_64",
+                target_endian = "little"
             ))]
             {
                 let a = mul_log16(1 << shift, log_m, log_lut, exp_lut);
@@ -91,13 +102,10 @@ impl NibbleTables16 {
                 let d = mul_log16(8 << shift, log_m, log_lut, exp_lut);
                 fill_nibble_tables(&mut lo[i], &mut hi[i], a, b, c, d);
             }
-            #[cfg(not(any(
-                all(
-                    any(feature = "std", target_feature = "avx2"),
-                    target_arch = "x86_64",
-                    target_endian = "little"
-                ),
-                all(target_arch = "aarch64", target_endian = "little")
+            #[cfg(not(all(
+                any(feature = "std", target_feature = "avx2"),
+                target_arch = "x86_64",
+                target_endian = "little"
             )))]
             for nib in 0u16..16 {
                 let v = mul_log16(nib << shift, log_m, log_lut, exp_lut);
@@ -182,6 +190,9 @@ pub(super) fn mulgf16_simd<const XOR: bool>(
     log_m: u16,
     tables: &LeopardGf16Tables,
 ) {
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    let t = NibbleTables16::build_neon(log_m, tables);
+    #[cfg(not(all(target_arch = "aarch64", target_endian = "little")))]
     let t = NibbleTables16::build(log_m, &tables.log_lut, &tables.exp_lut);
 
     #[cfg(all(feature = "std", target_arch = "x86_64", target_endian = "little"))]
@@ -261,7 +272,7 @@ pub(super) fn try_butterfly_neon<const INVERSE: bool>(
     if out.len() != input.len() || input.len() < SIMD_MIN_LEN {
         return false;
     }
-    let t = NibbleTables16::build(log_m, &tables.log_lut, &tables.exp_lut);
+    let t = NibbleTables16::build_neon(log_m, tables);
     // SAFETY: NEON is baseline on AArch64, and the mutable slices are equal
     // length and disjoint.
     unsafe { aarch64::butterfly_neon::<INVERSE>(out, input, &t) };
@@ -286,7 +297,7 @@ pub(super) fn try_butterfly_pair_neon<const INVERSE: bool>(
     {
         return false;
     }
-    let table = NibbleTables16::build(log_m, &tables.log_lut, &tables.exp_lut);
+    let table = NibbleTables16::build_neon(log_m, tables);
     // SAFETY: NEON is baseline on AArch64. The four mutable slices are
     // disjoint and the checked lengths match.
     unsafe {
@@ -976,8 +987,19 @@ mod mul_simd_tests {
         if should_use_simd(input.len()) {
             mulgf16_simd::<XOR>(out, input, log_m, tables);
         } else {
-            let t = NibbleTables16::build(log_m, &tables.log_lut, &tables.exp_lut);
+            let t = build_table(log_m, tables);
             mulgf16_tabled_scalar::<XOR>(out, input, &t);
+        }
+    }
+
+    fn build_table(log_m: u16, tables: &LeopardGf16Tables) -> NibbleTables16 {
+        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+        {
+            NibbleTables16::build_neon(log_m, tables)
+        }
+        #[cfg(not(all(target_arch = "aarch64", target_endian = "little")))]
+        {
+            NibbleTables16::build(log_m, &tables.log_lut, &tables.exp_lut)
         }
     }
 
@@ -985,7 +1007,7 @@ mod mul_simd_tests {
     fn nibble_tables_match_direct_products_for_every_multiplier() {
         let tables = build_tables16();
         for log_m in 0..=u16::MAX {
-            let t = NibbleTables16::build(log_m, &tables.log_lut, &tables.exp_lut);
+            let t = build_table(log_m, &tables);
             for i in 0..4 {
                 for nib in 0u16..16 {
                     let expected =
@@ -1003,7 +1025,7 @@ mod mul_simd_tests {
         let tables = build_tables16();
         for _ in 0..64 {
             let log_m = rand::random::<u16>();
-            let t = NibbleTables16::build(log_m, &tables.log_lut, &tables.exp_lut);
+            let t = build_table(log_m, &tables);
             let input: Vec<u16> = (0..300).map(|_| rand::random::<u16>()).collect();
             let mut got = vec![0u16; input.len()];
             mulgf16_tabled_scalar::<false>(&mut got, &input, &t);
@@ -1057,7 +1079,7 @@ mod mul_simd_tests {
         let len = 32768usize;
         let log_m: u16 = 0x1234;
         let input: Vec<u16> = (0..len).map(|i| (i as u16).wrapping_mul(2027)).collect();
-        let t = NibbleTables16::build(log_m, &tables.log_lut, &tables.exp_lut);
+        let t = build_table(log_m, &tables);
 
         let mut out = vec![0u16; len];
         let iters = 4000u32;

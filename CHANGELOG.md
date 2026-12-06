@@ -67,6 +67,8 @@ All notable changes to this project are documented in this file.
   loop on little-endian AArch64.
 - Reuse one GF16 lookup table for the two same-coefficient butterflies in
   each little-endian AArch64 radix-4 block.
+- Cache the 16 fixed GF16 basis logarithms during little-endian AArch64
+  table initialization.
 - Add `ReedSolomon::shard_size_multiple()`, `join_to_writer()`, `with_par1_matrix()`,
   and programmatic parallel tuning options (`CodecOptionsBuilder::min_parallel_shard_bytes`,
   `min_bytes_per_job`, `auto_parallel_for_shard_size`). Leopard decoders honor

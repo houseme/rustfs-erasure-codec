@@ -38,6 +38,8 @@ pub(crate) struct LeopardGf16Tables {
     pub(crate) exp_lut: Box<[u16; ORDER16 * 2]>,
     pub(crate) fft_skew: Box<[u16; MODULUS16]>,
     pub(crate) log_walsh: Box<[u16; ORDER16]>,
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    nibble_basis_logs: [[u16; 4]; 4],
     #[cfg(feature = "std")]
     bounded_log_walsh: [std::sync::OnceLock<Box<[u16]>>; BOUNDED_LOCATOR_BITS],
 }

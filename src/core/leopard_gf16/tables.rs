@@ -14,6 +14,10 @@ pub(crate) fn build_tables16() -> LeopardGf16Tables {
     LeopardGf16Tables {
         fft_skew,
         log_walsh,
+        #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+        nibble_basis_logs: core::array::from_fn(|nibble| {
+            core::array::from_fn(|bit| log_lut_ref[1 << (4 * nibble + bit)])
+        }),
         #[cfg(feature = "std")]
         bounded_log_walsh: [const { std::sync::OnceLock::new() }; super::BOUNDED_LOCATOR_BITS],
         log_lut,

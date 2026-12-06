@@ -272,7 +272,8 @@ complete workspace lanes. It also clears the unused IFFT input suffix once per
 chunk and zeros complete padding lanes together.
 On little-endian AArch64, GF16 uses the fused recovery conversion path and
 can cache a 64-lane workspace with full 64 KiB chunks.
-The NEON nibble tables expand four basis products for each nibble position.
+The NEON nibble tables expand four basis products for each nibble position
+using basis logarithms cached during initialization.
 AArch64 GF16 butterflies update both lanes in one pass. Within a radix-4
 block the two butterflies with equal coefficients share one lookup table.
 [GF16 butterfly benchmarks](docs/gf16-neon-butterfly-2026-12-07.md) ·

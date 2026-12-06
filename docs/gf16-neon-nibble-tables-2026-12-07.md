@@ -42,3 +42,39 @@ The nibble-table test compares every entry with direct field multiplication
 for all multipliers. The fused conversion tests also compare both directions
 against the reference. The release probe checks exact parity and cross-decodes
 between the published codec and the candidate.
+
+## Cached basis logarithms
+
+The little-endian AArch64 GF16 table initialization gathers the 16 fixed
+basis logarithms from the generated log table into a 32-byte array. Each
+NEON nibble-table build reads those contiguous values, adds the current
+multiplier logarithm, and reads the corresponding exponent products.
+The same builder serves the conversion and butterfly kernels.
+
+The paired ARM64 probe used baseline `9f2728fe`, Rust 1.100.1 release
+builds with `simd-accel`, and the ABBA/BAAB procedure above. All table
+rows passed the 5% same-side drift gate.
+
+| Build | Workload | Baseline µs | Candidate µs | Elapsed change | Thread CPU change |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `std` | 10+4 encoding, 64 B | 0.410 | 0.410 | −0.08% | −0.10% |
+| `std` | 16+8 encoding, 64 B | 0.767 | 0.770 | +0.42% | +0.41% |
+| `std` | 16+8 encoding, 1 MiB | 2364.004 | 2359.282 | −0.20% | −0.20% |
+| `std` | 10+4 recovery, 64 B | 1.152 | 1.153 | +0.14% | +0.14% |
+| `std` | 16+8 recovery, 64 B | 2.321 | 2.309 | −0.51% | −0.54% |
+| `std` | 15+7 recovery, 64 KiB + 64 B | 408.091 | 408.927 | +0.20% | +0.22% |
+| `std` | 40+16 recovery, 64 KiB | 1048.091 | 1048.408 | +0.03% | +0.01% |
+| `std` | 16+8 recovery, 1 MiB | 6865.860 | 6883.868 | +0.26% | +0.25% |
+| `std` | 16,378+8 cold recovery, 64 B | 3582.954 | 3566.839 | −0.45% | −0.44% |
+| `no_std` | 16+8 encoding, 64 B | 0.824 | 0.848 | +3.00% | +2.99% |
+| `no_std` | 16+8 encoding, 1 MiB | 2230.250 | 2235.589 | +0.24% | +0.24% |
+| `no_std` | 16+8 recovery, 64 B | 8.089 | 7.525 | −6.97% | −6.98% |
+| `no_std` | 16+8 recovery, 1 MiB | 6764.059 | 6769.461 | +0.08% | +0.09% |
+| `no_std` | 16,378+8 cold recovery, 64 B | 5036.461 | 3704.571 | −26.44% | −26.45% |
+
+A separate `no_std` ABBA run built both executables from the same source
+and target paths. For 16+8 warm recovery with 64 B shards, the mean
+elapsed time changed from 7.609 µs to 7.519 µs (−1.18%).
+Thread CPU time changed by −1.20%. Both sides stayed within 5% drift.
+The separate-executable wide trials exceeded that drift limit. The wide
+figures in the table describe the paired executable.
