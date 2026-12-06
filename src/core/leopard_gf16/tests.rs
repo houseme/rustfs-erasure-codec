@@ -870,3 +870,32 @@ fn wide_locator_neon_fwht_matches_scalar_at_partial_block_boundaries() {
         assert!(actual == expected, "active prefix {active}");
     }
 }
+
+#[cfg(feature = "std")]
+#[test]
+fn compact_radix4_blocks_cover_the_full_field() {
+    use super::{ORDER16, Stage4Block, build_fft_dit16_plan, build_ifft_decode_dit16_plan};
+    assert_eq!(core::mem::size_of::<Stage4Block>(), 16);
+    let tables = super::init_leopard_gf16_tables();
+    let fft = build_fft_dit16_plan(ORDER16, ORDER16, &tables.fft_skew);
+    let ifft = build_ifft_decode_dit16_plan(ORDER16 - 1, ORDER16, &tables.fft_skew);
+    for blocks in [&fft.stage4_blocks, &ifft.initial_blocks, &ifft.later_blocks] {
+        assert!(
+            blocks
+                .iter()
+                .all(|block| block.r() + 4 * block.dist() <= ORDER16)
+        );
+    }
+    assert_eq!(
+        fft.stage4_blocks.iter().map(Stage4Block::r).max(),
+        Some(ORDER16 - 4)
+    );
+    assert_eq!(
+        fft.stage4_blocks.iter().map(Stage4Block::dist).max(),
+        Some(ORDER16 / 4)
+    );
+    assert_eq!(
+        ifft.initial_blocks.last().map(Stage4Block::r),
+        Some(ORDER16 - 4)
+    );
+}

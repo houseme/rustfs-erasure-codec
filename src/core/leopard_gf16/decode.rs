@@ -1177,8 +1177,8 @@ pub(super) fn ifft_dit_decode16_with_plan(
         for block in &plan.initial_blocks {
             #[cfg(not(all(feature = "std", target_arch = "aarch64")))]
             {
-                let available = core::cmp::min(plan.mtrunc.saturating_sub(block.r), 4);
-                for slot_idx in (block.r + available)..(block.r + 4) {
+                let available = core::cmp::min(plan.mtrunc.saturating_sub(block.r()), 4);
+                for slot_idx in (block.r() + available)..(block.r() + 4) {
                     if slot_idx < n {
                         work.lane_mut(slot_idx)[..size].fill(0);
                     }
@@ -1303,8 +1303,8 @@ fn fft_dit_decode16_with_plan(
 ) {
     for block in &plan.stage4_blocks {
         // A radix-4 block feeds exactly the leaves in this contiguous subtree.
-        let width = 4 * block.dist;
-        if needed.is_some_and(|needed| !needed.needs(n, block.r, width)) {
+        let width = 4 * block.dist();
+        if needed.is_some_and(|needed| !needed.needs(n, block.r(), width)) {
             continue;
         }
         dit4_decode_at_16::<true>(work, size, block, tables);
@@ -1406,11 +1406,11 @@ fn dit4_decode_at_16<const FORWARD: bool>(
 ) {
     let stride = work.lane_len();
     assert!(size <= stride);
-    let group_len = block.dist * stride;
+    let group_len = block.dist() * stride;
     // Decode plans include every lane of each butterfly, including initialized padding.
-    let lanes = work.lanes_mut(block.r..block.r + 4 * block.dist);
+    let lanes = work.lanes_mut(block.r()..block.r() + 4 * block.dist());
     let base = lanes.as_mut_ptr();
-    for i in 0..block.dist {
+    for i in 0..block.dist() {
         // SAFETY: The checked block contains four groups of dist lanes. Each
         // slice starts within a different group, and size fits within a lane.
         let (a, b, c, d) = unsafe {

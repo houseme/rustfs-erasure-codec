@@ -53,13 +53,41 @@ pub(crate) struct LeopardGf16EncodeDriver {
     pub(crate) skew_offset: usize,
 }
 
+#[cfg(feature = "std")]
+type Stage4Index = u32;
+#[cfg(not(feature = "std"))]
+type Stage4Index = usize;
+
 #[derive(Debug, Clone, Copy)]
 struct Stage4Block {
-    r: usize,
-    dist: usize,
+    r: Stage4Index,
+    dist: Stage4Index,
     log_m01: u16,
     log_m23: u16,
     log_m02: u16,
+}
+
+impl Stage4Block {
+    fn new(r: usize, dist: usize, log_m01: u16, log_m02: u16, log_m23: u16) -> Self {
+        // Every block fits inside the at most 65,536-lane transform. Its
+        // first lane is below ORDER16 and its stride is at most ORDER16 / 4.
+        debug_assert!(r < ORDER16 && dist <= ORDER16 / 4);
+        Self {
+            r: r as Stage4Index,
+            dist: dist as Stage4Index,
+            log_m01,
+            log_m23,
+            log_m02,
+        }
+    }
+
+    fn r(&self) -> usize {
+        self.r as usize
+    }
+
+    fn dist(&self) -> usize {
+        self.dist as usize
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -113,13 +141,13 @@ fn build_fft_dit16_plan(mtrunc: usize, m: usize, skew_lut: &[u16; MODULUS16]) ->
         let mut r = 0usize;
         while r < mtrunc {
             let i_end = r + dist;
-            stage4_blocks.push(Stage4Block {
+            stage4_blocks.push(Stage4Block::new(
                 r,
                 dist,
-                log_m01: skew_lut[i_end - 1],
-                log_m02: skew_lut[i_end + dist - 1],
-                log_m23: skew_lut[i_end + dist * 2 - 1],
-            });
+                skew_lut[i_end - 1],
+                skew_lut[i_end + dist - 1],
+                skew_lut[i_end + dist * 2 - 1],
+            ));
             r += dist4;
         }
         dist4 = dist;
@@ -187,13 +215,13 @@ pub(crate) fn build_fft_decode_dit16_plan(
         while r < mtrunc {
             let i_end = r + dist;
             for i in r..i_end {
-                stage4_blocks.push(Stage4Block {
-                    r: i,
+                stage4_blocks.push(Stage4Block::new(
+                    i,
                     dist,
-                    log_m01: skew_lut[i_end - 1],
-                    log_m02: skew_lut[i_end + dist - 1],
-                    log_m23: skew_lut[i_end + dist * 2 - 1],
-                });
+                    skew_lut[i_end - 1],
+                    skew_lut[i_end + dist - 1],
+                    skew_lut[i_end + dist * 2 - 1],
+                ));
             }
             r += dist4;
         }
@@ -244,26 +272,26 @@ fn build_ifft_dit16_plan(mtrunc: usize, m: usize, skew_lut: &[u16]) -> IfftDit16
         let mut r = 0usize;
         while r < full_groups {
             let i_end = r + dist;
-            initial_blocks.push(Stage4Block {
+            initial_blocks.push(Stage4Block::new(
                 r,
                 dist,
-                log_m01: skew_lut[i_end],
-                log_m02: skew_lut[i_end + dist],
-                log_m23: skew_lut[i_end + dist * 2],
-            });
+                skew_lut[i_end],
+                skew_lut[i_end + dist],
+                skew_lut[i_end + dist * 2],
+            ));
             r += dist4;
         }
 
         if full_groups < mtrunc {
             let r = full_groups;
             let i_end = r + dist;
-            initial_blocks.push(Stage4Block {
+            initial_blocks.push(Stage4Block::new(
                 r,
                 dist,
-                log_m01: skew_lut[i_end],
-                log_m02: skew_lut[i_end + dist],
-                log_m23: skew_lut[i_end + dist * 2],
-            });
+                skew_lut[i_end],
+                skew_lut[i_end + dist],
+                skew_lut[i_end + dist * 2],
+            ));
         }
 
         dist = dist4;
@@ -272,13 +300,13 @@ fn build_ifft_dit16_plan(mtrunc: usize, m: usize, skew_lut: &[u16]) -> IfftDit16
             let mut r = 0usize;
             while r < mtrunc {
                 let i_end = r + dist;
-                later_blocks.push(Stage4Block {
+                later_blocks.push(Stage4Block::new(
                     r,
                     dist,
-                    log_m01: skew_lut[i_end],
-                    log_m02: skew_lut[i_end + dist],
-                    log_m23: skew_lut[i_end + dist * 2],
-                });
+                    skew_lut[i_end],
+                    skew_lut[i_end + dist],
+                    skew_lut[i_end + dist * 2],
+                ));
                 r += dist4;
             }
             dist = dist4;
@@ -326,26 +354,26 @@ fn build_ifft_decode_dit16_plan(
         let mut r = 0usize;
         while r < full_groups {
             let i_end = r + dist;
-            initial_blocks.push(Stage4Block {
+            initial_blocks.push(Stage4Block::new(
                 r,
                 dist,
-                log_m01: skew_lut[i_end - 1],
-                log_m02: skew_lut[i_end + dist - 1],
-                log_m23: skew_lut[i_end + dist * 2 - 1],
-            });
+                skew_lut[i_end - 1],
+                skew_lut[i_end + dist - 1],
+                skew_lut[i_end + dist * 2 - 1],
+            ));
             r += dist4;
         }
 
         if full_groups < mtrunc {
             let r = full_groups;
             let i_end = r + dist;
-            initial_blocks.push(Stage4Block {
+            initial_blocks.push(Stage4Block::new(
                 r,
                 dist,
-                log_m01: skew_lut[i_end - 1],
-                log_m02: skew_lut[i_end + dist - 1],
-                log_m23: skew_lut[i_end + dist * 2 - 1],
-            });
+                skew_lut[i_end - 1],
+                skew_lut[i_end + dist - 1],
+                skew_lut[i_end + dist * 2 - 1],
+            ));
         }
 
         dist = dist4;
@@ -354,13 +382,13 @@ fn build_ifft_decode_dit16_plan(
             let mut r = 0usize;
             while r < mtrunc {
                 let i_end = r + dist;
-                later_blocks.push(Stage4Block {
+                later_blocks.push(Stage4Block::new(
                     r,
                     dist,
-                    log_m01: skew_lut[i_end - 1],
-                    log_m02: skew_lut[i_end + dist - 1],
-                    log_m23: skew_lut[i_end + dist * 2 - 1],
-                });
+                    skew_lut[i_end - 1],
+                    skew_lut[i_end + dist - 1],
+                    skew_lut[i_end + dist * 2 - 1],
+                ));
                 r += dist4;
             }
             dist = dist4;

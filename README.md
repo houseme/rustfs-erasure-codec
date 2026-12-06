@@ -246,7 +246,8 @@ before processing its active lane prefixes.
 
 With `std`, the final radix-2 FFT stage reuses coefficients from the shared
 table. When FFT pruning selects one output lane, this stage visits its pair directly.
-[GF16 final-stage measurements](docs/gf16-fft-final-pairs-2026-12-07.md)
+The radix-4 plan entries also use 32-bit lane indexes.
+[GF16 FFT plan measurements](docs/gf16-fft-final-pairs-2026-12-07.md)
 
 With all data shards available and at least twice as many data shards as parity
 shards, recovery reuses the Leopard encoder. Multi-chunk recovery follows the

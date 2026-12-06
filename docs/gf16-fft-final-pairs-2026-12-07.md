@@ -1,4 +1,4 @@
-# Compact GF16 final FFT plans
+# Compact GF16 FFT plans
 
 In `std` builds, the GF16 forward FFT plan stores its final radix-2 stage
 as a pair count. Each coefficient is read from an even index in the shared
@@ -48,3 +48,49 @@ The early `no_std` candidate increased wide recovery time by 5.42% and
 | Elapsed | 16+8 recovery, 1 MiB | 9654.854 | 9836.944 | 9640.696 | 9477.998 | +1.80% |
 | CPU | 16,382+4 recovery, 64 B | 4676.596 | 4664.505 | 4629.115 | 4670.023 | −0.57% |
 | Elapsed | 16,382+4 recovery, 64 B | 4680.364 | 4669.223 | 4633.207 | 4675.843 | −0.57% |
+
+## Narrower radix-4 plan entries
+
+The `std` codec stores each scheduled radix-4 block’s first lane and stride
+as 32-bit indexes. The decoder and encoder widen both indexes when they
+address the workspace. A full-field plan has at most 65,536 lanes. The last
+radix-4 block can start at lane 65,532, and the largest stride is 16,384.
+On the 64-bit benchmark host, each entry shrank from 24 to 16 bytes.
+The allocation budgets use the actual entry size when charging plan storage.
+A 10-byte prototype took 3.04% longer on the qualified wide recovery run.
+The measured 16-byte layout is the production configuration.
+
+The baseline was `6aec68c0`. The ARM64 `std` allocation probe measured the
+first operation of each layout with initialized field tables and preallocated
+shard buffers. Requested bytes include allocation and reallocation requests.
+
+| Cold operation | Baseline requests | Candidate requests | Baseline bytes | Candidate bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 16+8 encoding, 64 B | 5 | 5 | 1,696 | 1,600 |
+| 16,382+4 selective recovery, 64 B | 45 | 45 | 3,099,034 | 2,869,754 |
+
+The paired ARM64 timing probe used the same Rust 1.100.1 release configuration
+and ABBA/BAAB method as above. Recovery reused an erasure mask and requested
+one data shard. Both probes checked the resulting shard bytes. Each reported
+row passed the 5% drift gate on both sides.
+
+| Metric | Workload | A1 µs | B1 µs | B2 µs | A2 µs | Change |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| CPU | 10+4 encoding, 64 B | 0.549 | 0.547 | 0.545 | 0.551 | −0.77% |
+| Elapsed | 10+4 encoding, 64 B | 0.550 | 0.548 | 0.546 | 0.552 | −0.81% |
+| CPU | 16+8 encoding, 64 B | 1.044 | 1.029 | 1.041 | 1.042 | −0.77% |
+| Elapsed | 16+8 encoding, 64 B | 1.045 | 1.031 | 1.044 | 1.045 | −0.71% |
+| CPU | 16+7 encoding, 64 KiB + 64 B | 162.154 | 162.120 | 162.843 | 162.620 | +0.06% |
+| Elapsed | 16+7 encoding, 64 KiB + 64 B | 162.612 | 162.630 | 163.433 | 162.974 | +0.15% |
+| CPU | 16+8 encoding, 1 MiB | 2610.263 | 2613.110 | 2618.763 | 2630.859 | −0.18% |
+| Elapsed | 16+8 encoding, 1 MiB | 2614.317 | 2618.005 | 2623.478 | 2637.485 | −0.20% |
+| CPU | 10+4 recovery, 64 B | 1.604 | 1.585 | 1.585 | 1.607 | −1.25% |
+| Elapsed | 10+4 recovery, 64 B | 1.606 | 1.588 | 1.588 | 1.610 | −1.24% |
+| CPU | 16+8 recovery, 64 B | 3.295 | 3.252 | 3.249 | 3.303 | −1.46% |
+| Elapsed | 16+8 recovery, 64 B | 3.299 | 3.258 | 3.258 | 3.309 | −1.41% |
+| CPU | 15+7 recovery, 64 KiB + 64 B | 468.050 | 468.463 | 467.646 | 466.090 | +0.21% |
+| Elapsed | 15+7 recovery, 64 KiB + 64 B | 468.489 | 468.991 | 468.042 | 466.588 | +0.21% |
+| CPU | 16+8 recovery, 1 MiB | 7344.520 | 7374.313 | 7379.899 | 7371.226 | +0.26% |
+| Elapsed | 16+8 recovery, 1 MiB | 7349.851 | 7379.874 | 7387.713 | 7377.341 | +0.27% |
+| CPU | 16,382+4 recovery, 64 B | 4700.553 | 4659.775 | 4607.885 | 4673.983 | −1.14% |
+| Elapsed | 16,382+4 recovery, 64 B | 4710.977 | 4666.020 | 4614.255 | 4680.836 | −1.19% |

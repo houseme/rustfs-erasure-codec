@@ -303,16 +303,16 @@ fn ifft_dit_encoder16_with_plan<T: AsRef<[u8]>>(
         zero_trailing_lanes_16(work, plan.mtrunc, plan.m - plan.mtrunc);
     } else {
         for block in &plan.initial_blocks {
-            let available = core::cmp::min(plan.mtrunc.saturating_sub(block.r), 4);
+            let available = core::cmp::min(plan.mtrunc.saturating_sub(block.r()), 4);
             for i in 0..available {
                 super::ops::user_bytes_to_work_u16_into(
-                    &data[block.r + i].as_ref()[start * 2..end * 2],
-                    &mut work[block.r + i][..size],
+                    &data[block.r() + i].as_ref()[start * 2..end * 2],
+                    &mut work[block.r() + i][..size],
                 );
             }
             for slot in work
                 .iter_mut()
-                .skip(block.r + available)
+                .skip(block.r() + available)
                 .take(4usize.saturating_sub(available))
             {
                 slot[..size].fill(0);
@@ -355,10 +355,10 @@ fn dit4_at_16<const FORWARD: bool>(
     block: &Stage4Block,
     tables: &LeopardGf16Tables,
 ) {
-    let dist = block.dist;
+    let dist = block.dist();
     // Encoder plans place each complete radix-4 block within the m work lanes.
     // The input stage initializes padding lanes before reaching this butterfly.
-    let (a, rest) = work[block.r..block.r + dist * 4].split_at_mut(dist);
+    let (a, rest) = work[block.r()..block.r() + dist * 4].split_at_mut(dist);
     let (b, rest) = rest.split_at_mut(dist);
     let (c, d) = rest.split_at_mut(dist);
     for (((a, b), c), d) in a.iter_mut().zip(b).zip(c).zip(d) {
