@@ -14,9 +14,64 @@ pub(crate) fn build_tables16() -> LeopardGf16Tables {
     LeopardGf16Tables {
         fft_skew,
         log_walsh,
+        #[cfg(feature = "std")]
+        bounded_log_walsh: [const { std::sync::OnceLock::new() }; super::BOUNDED_LOCATOR_BITS],
         log_lut,
         exp_lut,
     }
+}
+
+#[cfg(feature = "std")]
+impl LeopardGf16Tables {
+    pub(super) fn normalized_bounded_spectrum(&self, width: usize) -> &[u16] {
+        debug_assert!(
+            width.is_power_of_two() && (2..=super::MAX_BOUNDED_LOCATOR_ORDER).contains(&width)
+        );
+        let shift = width.trailing_zeros();
+        self.bounded_log_walsh[shift as usize - 1].get_or_init(|| {
+            let mut spectrum = Box::<[u16]>::from(&self.log_lut[..width]);
+            spectrum[0] = 0;
+            super::ops::fwht16_variable(&mut spectrum);
+            // H_n squared is n * I. Since 2^16 is 1 modulo 65535,
+            // this rotation multiplies by the modular inverse of n.
+            for value in spectrum.iter_mut() {
+                *value = value.rotate_right(shift);
+            }
+            spectrum
+        })
+    }
+}
+
+#[cfg(all(test, feature = "std"))]
+#[test]
+fn bounded_spectra_are_initialized_once_per_used_width() {
+    let tables = build_tables16();
+    assert!(
+        tables
+            .bounded_log_walsh
+            .iter()
+            .all(|entry| entry.get().is_none())
+    );
+    let views = std::thread::scope(|scope| {
+        let workers: alloc::vec::Vec<_> = (0..4)
+            .map(|_| scope.spawn(|| tables.normalized_bounded_spectrum(2048)))
+            .collect();
+        workers
+            .into_iter()
+            .map(|worker| worker.join().unwrap())
+            .collect::<alloc::vec::Vec<_>>()
+    });
+    assert!(views.iter().all(|view| core::ptr::eq(*view, views[0])));
+    assert_eq!(views[0].len(), 2048);
+    assert_eq!(tables.normalized_bounded_spectrum(512).len(), 512);
+    assert_eq!(
+        tables
+            .bounded_log_walsh
+            .iter()
+            .filter(|entry| entry.get().is_some())
+            .count(),
+        2
+    );
 }
 
 fn init_luts16() -> (Box<[u16; ORDER16]>, Box<[u16; ORDER16 * 2]>) {

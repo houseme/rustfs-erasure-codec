@@ -12,8 +12,8 @@ use super::ops::{
 };
 use super::work::FlatWork16;
 use super::{
-    FftDit16Plan, IfftDit16Plan, LeopardGf16Tables, MODULUS16, ORDER16, WORK_SIZE16,
-    build_ifft_decode_dit16_plan, ceil_pow2, init_leopard_gf16_tables,
+    FftDit16Plan, IfftDit16Plan, LeopardGf16Tables, MAX_BOUNDED_LOCATOR_ORDER, MODULUS16, ORDER16,
+    WORK_SIZE16, build_ifft_decode_dit16_plan, ceil_pow2, init_leopard_gf16_tables,
 };
 
 // At most one workspace is retained per calling/Rayon worker thread. FFT
@@ -223,10 +223,6 @@ fn compute_error_locs16(
     err_locs
 }
 
-// Keep both temporary slices small on the cold planning path. Wider layouts
-// use the cached full-field log spectrum.
-const MAX_BOUNDED_LOCATOR_ORDER: usize = 8192;
-
 #[inline(never)]
 fn fill_bounded_error_locs16(
     work: &mut [u16],
@@ -235,20 +231,31 @@ fn fill_bounded_error_locs16(
     driver: &LeopardGf16DecodeDriver,
     tables: &LeopardGf16Tables,
 ) {
-    let (err_locs, scratch) = work.split_at_mut(driver.n);
-    let spectrum = &mut scratch[..driver.n];
-    spectrum.copy_from_slice(&tables.log_lut[..driver.n]);
-    spectrum[0] = 0;
     // All consumed locators and erasures are below n. Their XOR stays in
     // that prefix, so the convolution only needs the n-point Walsh basis.
-    fwht16_variable(spectrum);
+    #[cfg(feature = "std")]
+    let (err_locs, spectrum) = (
+        &mut work[..driver.n],
+        tables.normalized_bounded_spectrum(driver.n),
+    );
+    #[cfg(not(feature = "std"))]
+    let (err_locs, spectrum) = {
+        let (err_locs, scratch) = work.split_at_mut(driver.n);
+        let spectrum = &mut scratch[..driver.n];
+        spectrum.copy_from_slice(&tables.log_lut[..driver.n]);
+        spectrum[0] = 0;
+        fwht16_variable(spectrum);
+        (err_locs, spectrum)
+    };
     mark_locator_erasures(err_locs, missing_parity, missing_data, driver);
     fwht16_variable(err_locs);
-    // H_n squared is n * I. Multiplying by 2^16 / n gives the inverse
-    // normalization modulo 65535, implemented as a 16-bit rotation.
+    #[cfg(not(feature = "std"))]
     let shift = driver.n.trailing_zeros();
     for (value, &factor) in err_locs.iter_mut().zip(spectrum.iter()) {
-        let product = u32::from(*value) * u32::from(factor.rotate_right(shift));
+        // std cached the inverse normalization with the shared spectrum.
+        #[cfg(not(feature = "std"))]
+        let factor = factor.rotate_right(shift);
+        let product = u32::from(*value) * u32::from(factor);
         *value = (product % MODULUS16 as u32) as u16;
     }
     fwht16_variable(err_locs);
@@ -705,7 +712,7 @@ fn build_decode_plan(
     } else if driver.n <= MAX_BOUNDED_LOCATOR_ORDER {
         #[cfg(feature = "std")]
         {
-            let mut locs = [0u16; 2 * MAX_BOUNDED_LOCATOR_ORDER];
+            let mut locs = [0u16; MAX_BOUNDED_LOCATOR_ORDER];
             fill_bounded_error_locs16(&mut locs, missing_parity, missing_data, driver, tables);
             SmallVec::from_slice(&locs[..driver.work_size])
         }

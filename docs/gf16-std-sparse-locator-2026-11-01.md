@@ -243,3 +243,40 @@ End-to-end tests verify both selective and full reconstruction with mixed erasur
 2.81% 和 2.38%，耗时变化 −0.83%。32 宽度的复测耗时持平。
 16,384 宽度的稀疏热对照两轮耗时变化分别为 +3.47% 与 −2.31%。
 密集冷用例的计时漂移超限，表中只采用可重复的堆请求数据。
+
+## Reusing the normalized Walsh spectrum
+
+With `std`, each bounded transform width from 2 through 8,192 initializes its
+normalized log spectrum on first use. Plans with different erasure masks
+borrow the same spectrum. The shared coefficient payload is at most 32 KiB
+across all widths. The std bounded builder uses one temporary locator array;
+`no_std` continues to calculate the spectrum in the locator buffer tail.
+
+This macOS ARM64 comparison uses release, `simd-accel`, and one worker against
+`4030a7c3`. Each process warms the field and width for 0.8 seconds, then samples
+for at least 1.4 seconds. Cold recovery cycles 64 erasure masks to exceed
+the plan cache. Each mask requests one erased data shard. The table reports
+A1–B1–B2–A2 mean microseconds per recovery with both sides within 5% drift.
+
+| Width | Data+parity | Bytes per shard | Erasures and case | A1 | B1 | B2 | A2 | Mean change |
+|---:|---:|---:|---|---:|---:|---:|---:|---:|
+| 8,192 | 4093+4 | 64 | 2, cold | 1212.498 | 1175.871 | 1187.251 | 1180.501 | −1.25% |
+| 4,096 | 4064+32 | 64 | 17, cold | 921.095 | 908.552 | 903.701 | 891.661 | −0.03% |
+| 512 | 480+32 | 64 | 17, cold | 138.604 | 137.365 | 135.511 | 135.655 | −0.50% |
+| 512 | 480+32 | 4,096 | 17, cold | 885.269 | 886.282 | 873.099 | 881.785 | −0.43% |
+| 16,384 | 8190+4 | 64 | 2, full-field control | 2522.894 | 2510.361 | 2528.539 | 2629.675 | −2.21% |
+| 512 | 480+32 | 64 | 17, warm plan | 131.435 | 130.854 | 130.751 | 131.351 | −0.45% |
+| 512 | 508+4 | 64 | 2, sparse control | 133.158 | 132.623 | 132.926 | 133.953 | −0.58% |
+
+A separate release probe calls the existing plan builder directly through a
+temporary adapter. It cycles the same erasure patterns and warms the width
+before sampling. This measures plan construction with mask preparation,
+excluding cache lookup and shard transforms. Each process warms for 0.7 seconds
+and samples for at least 1.4 seconds. Both sides stayed within 5% drift. Times
+are mean microseconds per plan.
+
+| Width | A1 | B1 | B2 | A2 | Mean change |
+|---:|---:|---:|---:|---:|---:|
+| 512 | 4.025 | 3.180 | 3.171 | 4.037 | −21.22% |
+| 4,096 | 27.073 | 19.994 | 19.950 | 26.929 | −26.03% |
+| 8,192 | 51.095 | 35.408 | 35.390 | 49.859 | −29.87% |

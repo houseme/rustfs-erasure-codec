@@ -244,7 +244,8 @@ codec's parallel job limits and minimum sizes. Selective recovery writes only
 the requested missing parity shards. GF16 recovery can build a sparse error
 locator for wider layouts with up to 16 erased or padded positions and at most
 4,096 table lookups. Other GF16 cold recovery plans use a layout-sized Walsh
-transform for widths up to 8,192 positions. Sparse GF16 forward FFT pruning
+transform for widths up to 8,192 positions. With `std`, plans of the same width
+share a lazily initialized log spectrum. Sparse GF16 forward FFT pruning
 uses a single lane index for one target and a packed bitmap for multiple targets.
 Generic Leopard recovery stages only requested missing shards and publishes
 them in shard order. Both Leopard decoders bind writable views for those

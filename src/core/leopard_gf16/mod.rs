@@ -29,6 +29,8 @@ pub(crate) const ORDER16: usize = 1 << BITWIDTH16;
 pub(crate) const MODULUS16: usize = ORDER16 - 1;
 pub(crate) const POLYNOMIAL16: u32 = 0x1002D;
 pub(crate) const WORK_SIZE16: usize = 32 << 10;
+const BOUNDED_LOCATOR_BITS: usize = 13;
+const MAX_BOUNDED_LOCATOR_ORDER: usize = 1 << BOUNDED_LOCATOR_BITS;
 
 #[derive(Debug)]
 pub(crate) struct LeopardGf16Tables {
@@ -36,6 +38,8 @@ pub(crate) struct LeopardGf16Tables {
     pub(crate) exp_lut: Box<[u16; ORDER16 * 2]>,
     pub(crate) fft_skew: Box<[u16; MODULUS16]>,
     pub(crate) log_walsh: Box<[u16; ORDER16]>,
+    #[cfg(feature = "std")]
+    bounded_log_walsh: [std::sync::OnceLock<Box<[u16]>>; BOUNDED_LOCATOR_BITS],
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
