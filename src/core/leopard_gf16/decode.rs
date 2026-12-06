@@ -832,25 +832,10 @@ pub(crate) fn reconstruct_with_tables16_with_options(
         })
         .collect();
 
-    // Skip forward FFT subtrees that cannot feed any requested missing shard,
-    // mirroring the GF8 and Go Leopard decoders. Using SmallVec keeps small
-    // layouts (n <= 256) inline on the stack while scaling up to n = 65536.
-    let needed: Option<SmallVec<[bool; 512]>> = if driver.shard_size.saturating_mul(total_shards)
-        >= 64 << 10
-        && missing.len() <= (parity_shards / 4).max(1)
-    {
-        let mut tree = SmallVec::<[bool; 512]>::new();
-        tree.resize(2 * driver.n, false);
-        for &(_, work_idx, _) in &missing {
-            tree[driver.n + work_idx] = true;
-        }
-        for node in (1..driver.n).rev() {
-            tree[node] = tree[2 * node] || tree[2 * node + 1];
-        }
-        Some(tree)
-    } else {
-        None
-    };
+    // Skip forward FFT subtrees that cannot feed any requested missing shard.
+    let needed = (driver.shard_size.saturating_mul(total_shards) >= 64 << 10
+        && missing.len() <= (parity_shards / 4).max(1))
+    .then(|| FftTargets::new(driver.n, missing.iter().map(|&(_, lane, _)| lane)));
 
     // Each `driver.chunk_size` (64 KiB) window is an independent IFFT ->
     // formal-derivative -> FFT job writing a disjoint output byte range, so shards
@@ -883,7 +868,7 @@ pub(crate) fn reconstruct_with_tables16_with_options(
                         err_locs,
                         ifft_plan,
                         fft_plan,
-                        needed.as_deref(),
+                        needed.as_ref(),
                         tables,
                         &driver,
                     )?;
@@ -923,7 +908,7 @@ pub(crate) fn reconstruct_with_tables16_with_options(
                 err_locs,
                 ifft_plan,
                 fft_plan,
-                needed.as_deref(),
+                needed.as_ref(),
                 tables,
                 &driver,
             )?;
@@ -961,7 +946,7 @@ fn compute_reconstruct_chunk(
     err_locs: &ErrorLocations,
     ifft_plan: &IfftDit16Plan,
     fft_plan: &FftDit16Plan,
-    needed: Option<&[bool]>,
+    needed: Option<&FftTargets>,
     tables: &LeopardGf16Tables,
     driver: &LeopardGf16DecodeDriver,
 ) -> Result<(), Error> {
@@ -1089,19 +1074,99 @@ pub(super) fn ifft_dit_decode16_with_plan(
     }
 }
 
-pub(super) fn fft_dit_decode16_with_plan(
+enum FftTargets {
+    Single(usize),
+    // Only internal nodes are tested. A set leaf is represented by marking
+    // its parent and ancestors, so n bits suffice for n output lanes.
+    Packed(SmallVec<[u64; 16]>),
+}
+
+impl FftTargets {
+    const WORD_BITS: usize = u64::BITS as usize;
+
+    fn new(n: usize, mut lanes: impl ExactSizeIterator<Item = usize>) -> Self {
+        if lanes.len() == 1 {
+            return Self::Single(lanes.next().expect("one requested FFT output"));
+        }
+        let mut nodes = SmallVec::from_elem(0u64, n.div_ceil(Self::WORD_BITS));
+        for lane in lanes {
+            let mut node = (n + lane) / 2;
+            while node != 0 {
+                let word = &mut nodes[node / Self::WORD_BITS];
+                let bit = 1 << (node % Self::WORD_BITS);
+                if *word & bit != 0 {
+                    break;
+                }
+                *word |= bit;
+                node /= 2;
+            }
+        }
+        Self::Packed(nodes)
+    }
+
+    #[inline]
+    fn needs(&self, n: usize, start: usize, width: usize) -> bool {
+        match self {
+            // Each block starts on a multiple of its power-of-two width.
+            // The XOR stays below width exactly when both lanes share it.
+            Self::Single(lane) => (lane ^ start) < width,
+            Self::Packed(nodes) => {
+                let node = (n + start) / width;
+                nodes[node / Self::WORD_BITS] & (1 << (node % Self::WORD_BITS)) != 0
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn fft_targets_match_subtree_ranges() {
+    for n in [2usize, 8, 64, 128, 1024, 2048, ORDER16] {
+        for lanes in [
+            &[][..],
+            &[0],
+            &[n - 1],
+            &[0, (n - 1).min(63), (n - 1).min(64), n - 1],
+        ] {
+            let targets = FftTargets::new(n, lanes.iter().copied());
+            for shift in 1..=n.trailing_zeros() {
+                let width = 1 << shift;
+                for start in (0..n).step_by(width) {
+                    let wanted = lanes
+                        .iter()
+                        .any(|&lane| (start..start + width).contains(&lane));
+                    assert_eq!(
+                        targets.needs(n, start, width),
+                        wanted,
+                        "n={n}, width={width}, start={start}, lanes={lanes:?}"
+                    );
+                }
+            }
+            match targets {
+                FftTargets::Single(_) => assert_eq!(lanes.len(), 1),
+                FftTargets::Packed(nodes) => {
+                    assert_ne!(lanes.len(), 1);
+                    assert_eq!(nodes.len(), n.div_ceil(FftTargets::WORD_BITS));
+                    assert_eq!(nodes.spilled(), n > 1024);
+                }
+            }
+        }
+    }
+}
+
+fn fft_dit_decode16_with_plan(
     work: &mut FlatWork16,
     size: usize,
     plan: &FftDit16Plan,
     tables: &LeopardGf16Tables,
     n: usize,
     scratch: &mut [u16],
-    needed: Option<&[bool]>,
+    needed: Option<&FftTargets>,
 ) {
     for block in &plan.stage4_blocks {
         // A radix-4 block feeds exactly the leaves in this contiguous subtree.
         let width = 4 * block.dist;
-        if needed.is_some_and(|needed| !needed[(n + block.r) / width]) {
+        if needed.is_some_and(|needed| !needed.needs(n, block.r, width)) {
             continue;
         }
         dit4_decode_at_16(
@@ -1119,7 +1184,7 @@ pub(super) fn fft_dit_decode16_with_plan(
     }
 
     for stage in &plan.final_stage {
-        if needed.is_some_and(|needed| !needed[(n + stage.r) / 2]) {
+        if needed.is_some_and(|needed| !needed.needs(n, stage.r, 2)) {
             continue;
         }
         let a = stage.r;

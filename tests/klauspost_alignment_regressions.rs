@@ -933,3 +933,41 @@ fn leopard_gf16_bounded_transform_recovers_dense_and_wide_mixed_erasures() {
         );
     }
 }
+
+#[cfg(target_endian = "little")]
+#[test]
+fn leopard_gf16_sparse_outputs_recover_distant_lanes_in_wide_layouts() {
+    for (data, parity) in [(1016, 8), (4090, 8)] {
+        let codec = galois_8::ReedSolomon::with_options(
+            data,
+            parity,
+            CodecOptions::builder()
+                .codec_family(CodecFamily::LeopardGF16)
+                .max_parallel_jobs(1)
+                .build(),
+        )
+        .unwrap();
+        let mut shards: Vec<_> = (0..data + parity)
+            .map(|index| pattern_bytes(64, index))
+            .collect();
+        codec.encode(&mut shards).unwrap();
+        for targets in [&[data - 1][..], &[0, data + parity - 1], &[data - 1, 0]] {
+            let mut damaged: Vec<_> = shards.iter().cloned().map(Some).collect();
+            for index in [0, data - 1, data + parity - 1] {
+                damaged[index] = None;
+            }
+            let mut required = vec![false; data + parity];
+            for &index in targets {
+                required[index] = true;
+            }
+            codec.reconstruct_some(&mut damaged, &required).unwrap();
+            for (index, shard) in damaged.iter().enumerate() {
+                if [0, data - 1, data + parity - 1].contains(&index) && !required[index] {
+                    assert!(shard.is_none());
+                } else {
+                    assert_eq!(shard.as_ref(), Some(&shards[index]));
+                }
+            }
+        }
+    }
+}
