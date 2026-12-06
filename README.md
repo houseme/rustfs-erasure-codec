@@ -252,7 +252,10 @@ for the locator products.
 [GF16 transform measurements](docs/gf16-truncated-fwht-evaluation-2026-11-01.md#interleaved-neon-for-the-first-radix-4-stage)
 
 On AArch64 with `std`, GF16 recovery batches the formal derivative XOR across
-complete workspace lanes. [GF16 recovery benchmarks](docs/gf16-derivative-grouping-2026-12-06.md)
+complete workspace lanes. It also clears the unused IFFT input suffix once per
+chunk and zeros complete padding lanes together.
+[GF16 derivative benchmarks](docs/gf16-derivative-grouping-2026-12-06.md) ·
+[GF16 padding benchmarks](docs/gf16-padding-clear-evaluation-2026-11-01.md#batched-padding-clear-on-aarch64)
 
 Sparse GF16 forward FFT pruning uses a single lane index for one target and a
 packed bitmap for multiple targets.

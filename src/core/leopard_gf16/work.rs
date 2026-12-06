@@ -72,6 +72,22 @@ impl FlatWork16 {
         unsafe { core::slice::from_raw_parts_mut(self.ptr.add(start), self.lane_len) }
     }
 
+    #[cfg(all(feature = "std", target_arch = "aarch64"))]
+    pub(super) fn clear_lanes(&mut self, range: core::ops::Range<usize>, size: usize) {
+        assert!(range.start <= range.end && range.end <= self.lanes && size <= self.lane_len);
+        if size == self.lane_len {
+            let offset = range.start * self.lane_len;
+            let len = range.len() * self.lane_len;
+            // SAFETY: The checked range lies within the initialized allocation.
+            // Zero is a valid u16 value, and the mutable borrow owns the range.
+            unsafe { self.ptr.add(offset).write_bytes(0, len) };
+        } else {
+            for i in range {
+                self.lane_mut(i)[..size].fill(0);
+            }
+        }
+    }
+
     /// Borrow two adjacent groups of complete lanes on either side of `mid`.
     #[cfg(all(feature = "std", target_arch = "aarch64"))]
     #[inline]

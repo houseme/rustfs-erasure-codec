@@ -40,6 +40,8 @@ All notable changes to this project are documented in this file.
   of each full-field locator transform on little-endian AArch64 with `std`.
 - XOR complete lane groups in the GF16 recovery derivative on AArch64 with
   `std`, using existing workspace storage.
+- Clear each GF16 recovery padding range once before the IFFT on AArch64 with
+  `std`, grouping complete lanes into a contiguous clear.
 - Add `ReedSolomon::shard_size_multiple()`, `join_to_writer()`, `with_par1_matrix()`,
   and programmatic parallel tuning options (`CodecOptionsBuilder::min_parallel_shard_bytes`,
   `min_bytes_per_job`, `auto_parallel_for_shard_size`). Leopard decoders honor

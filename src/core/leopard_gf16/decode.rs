@@ -1102,7 +1102,11 @@ fn compute_reconstruct_chunk(
 
     // Step 1: multiply received data by error locator values.
     // Work layout: lanes 0..m = parity, lanes m..m+data_shards = data.
-    for i in 0..driver.data_shards {
+    #[cfg(all(feature = "std", target_arch = "aarch64"))]
+    let input_data_shards = ifft_plan.mtrunc - driver.m;
+    #[cfg(not(all(feature = "std", target_arch = "aarch64")))]
+    let input_data_shards = driver.data_shards;
+    for i in 0..input_data_shards {
         let work_idx = driver.m + i;
         if present[i] {
             let input = input_data[i].ok_or(Error::TooFewShardsPresent)?;
@@ -1132,11 +1136,16 @@ fn compute_reconstruct_chunk(
             work.lane_mut(i)[..size].fill(0);
         }
     }
-    for i in driver.parity_shards..driver.m {
-        work.lane_mut(i)[..size].fill(0);
-    }
-    for i in driver.work_size..driver.n {
-        work.lane_mut(i)[..size].fill(0);
+    #[cfg(all(feature = "std", target_arch = "aarch64"))]
+    work.clear_lanes(driver.parity_shards..driver.m, size);
+    #[cfg(not(all(feature = "std", target_arch = "aarch64")))]
+    {
+        for i in driver.parity_shards..driver.m {
+            work.lane_mut(i)[..size].fill(0);
+        }
+        for i in driver.work_size..driver.n {
+            work.lane_mut(i)[..size].fill(0);
+        }
     }
 
     // Step 2: IFFT.
@@ -1157,19 +1166,26 @@ pub(super) fn ifft_dit_decode16_with_plan(
     n: usize,
     scratch: &mut [u16],
 ) {
+    // The suffix starts before all omitted data and transform padding. Clear
+    // it before the first butterfly reads the possibly partial radix-4 group.
+    #[cfg(all(feature = "std", target_arch = "aarch64"))]
+    work.clear_lanes(plan.mtrunc..plan.m, size);
     if plan.initial_blocks.is_empty() {
+        #[cfg(not(all(feature = "std", target_arch = "aarch64")))]
         for idx in plan.mtrunc..plan.m {
             work.lane_mut(idx)[..size].fill(0);
         }
     } else {
         for block in &plan.initial_blocks {
-            let available = core::cmp::min(plan.mtrunc.saturating_sub(block.r), 4);
-            for slot_idx in (block.r + available)..(block.r + 4) {
-                if slot_idx < n {
-                    work.lane_mut(slot_idx)[..size].fill(0);
+            #[cfg(not(all(feature = "std", target_arch = "aarch64")))]
+            {
+                let available = core::cmp::min(plan.mtrunc.saturating_sub(block.r), 4);
+                for slot_idx in (block.r + available)..(block.r + 4) {
+                    if slot_idx < n {
+                        work.lane_mut(slot_idx)[..size].fill(0);
+                    }
                 }
             }
-
             dit4_decode_at_16(
                 false,
                 work,
@@ -1184,12 +1200,14 @@ pub(super) fn ifft_dit_decode16_with_plan(
             );
         }
 
-        for idx in plan.clear_start..plan.m {
-            if idx < n {
-                work.lane_mut(idx)[..size].fill(0);
+        #[cfg(not(all(feature = "std", target_arch = "aarch64")))]
+        {
+            for idx in plan.clear_start..plan.m {
+                if idx < n {
+                    work.lane_mut(idx)[..size].fill(0);
+                }
             }
         }
-
         for block in &plan.later_blocks {
             dit4_decode_at_16(
                 false,
@@ -1515,6 +1533,41 @@ fn dit4_decode_pairwise_16(
 
 #[cfg(test)]
 mod decode_driver_boundary_tests {
+    #[cfg(all(feature = "std", target_arch = "aarch64"))]
+    #[test]
+    fn ifft_clears_reused_suffix_for_full_and_partial_lanes() {
+        use super::{FlatWork16, build_ifft_decode_dit16_plan, ifft_dit_decode16_with_plan};
+
+        let tables = super::init_leopard_gf16_tables();
+        for n in [2, 4, 16, 32, 128] {
+            for input_count in [1, n / 2, n / 2 + 1, n - 1, n] {
+                let plan = build_ifft_decode_dit16_plan(input_count, n, &tables.fft_skew);
+                for size in [32, 64] {
+                    let mut reused = FlatWork16::new(n, 64);
+                    let mut clean = FlatWork16::new(n, 64);
+                    for i in 0..n {
+                        reused.lane_mut(i).fill(0x4e91 ^ (i as u16 * 31));
+                        clean.lane_mut(i).copy_from_slice(reused.lane(i));
+                        if i >= input_count {
+                            clean.lane_mut(i)[..size].fill(0);
+                        }
+                    }
+                    let mut scratch = [0; 64];
+                    ifft_dit_decode16_with_plan(&mut reused, size, &plan, tables, n, &mut scratch);
+                    ifft_dit_decode16_with_plan(&mut clean, size, &plan, tables, n, &mut scratch);
+                    for i in 0..n {
+                        assert_eq!(reused.lane(i), clean.lane(i));
+                        assert!(
+                            reused.lane(i)[size..]
+                                .iter()
+                                .all(|&v| v == 0x4e91 ^ (i as u16 * 31))
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     #[cfg(all(feature = "std", target_arch = "aarch64"))]
     #[test]
     fn grouped_derivative_matches_ordered_lane_xor() {

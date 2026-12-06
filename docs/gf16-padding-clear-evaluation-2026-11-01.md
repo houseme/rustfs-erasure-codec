@@ -1,7 +1,7 @@
 # GF16 duplicate padding clear evaluation
 
-GF16 chunk preparation clears `work_size..n`; the following IFFT also initializes
-its input suffix, which includes this padding. Two independent candidates were
+The original GF16 chunk preparation cleared `work_size..n`, and the IFFT
+initialized its input suffix again, including that padding. Two independent candidates were
 reviewed against baseline `7805dc7`:
 
 * `input-padding.patch` removes only the preparation-stage padding clear and
@@ -56,3 +56,37 @@ large-shard latency increases materially. The mechanism was not isolated; the
 results do not establish whether compiler decisions, layout or another factor
 caused the regression. No general throughput or release claim follows from
 these screens.
+
+## Batched padding clear on AArch64
+
+The AArch64 `std` recovery path prepares data through the last surviving
+data shard. Before the first IFFT butterfly, it clears the entire unused
+suffix once, including trailing erasures and transform padding. It clears
+the reserved parity lanes as a separate range. Full lanes are contiguous
+and cleared together. A short final chunk clears only the active prefix of
+each affected lane. Both serial and parallel recovery share this logic.
+
+The workspace test fills the transform with nonzero values and compares the
+result with a pre-cleared reference for full and partial lanes. It also
+checks the inactive suffix of every partial lane.
+
+The macOS ARM64 comparison used baseline `28163cd1`, Rust 1.100.1 release
+builds with `std` and `simd-accel`, and one worker. The recovery probe reused
+one mask with one missing data shard and one missing parity shard. It
+requested only the data shard and checked the recovered bytes. The encoding
+control checked the parity bytes. The four ABBA processes ran sequentially
+without CPU pinning, each warming up for 0.8 seconds and timing for at least
+1.4 seconds. Each reported row stayed below the 5% same-side drift limit,
+with maximum drift of 4.18%. The table reports mean microseconds per call.
+
+| Workload | A1 µs | B1 µs | B2 µs | A2 µs | Change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 3+2 recovery, 64 B | 0.624 | 0.614 | 0.601 | 0.635 | −3.49% |
+| 16+8 recovery, 64 B | 3.342 | 3.378 | 3.345 | 3.410 | −0.43% |
+| 8,190+4 recovery, 64 B | 2270.665 | 2255.199 | 2194.710 | 2225.917 | −1.04% |
+| 10+4 recovery, 64 KiB | 208.557 | 211.903 | 208.118 | 207.393 | +0.98% |
+| 16+7 recovery, 64 KiB + 64 B | 485.069 | 473.281 | 477.966 | 472.294 | −0.64% |
+| 16+7 recovery, 1 MiB | 9612.866 | 9872.704 | 9460.486 | 9492.855 | +1.19% |
+| 16+8 recovery, 1 MiB | 8381.042 | 8182.229 | 8044.423 | 8302.396 | −2.74% |
+
+The 16+8 encoding controls at 64 B and 1 MiB exceeded the 5% drift limit.
