@@ -333,6 +333,27 @@ impl From<super::CodecOptions> for DecodeParallelism {
     }
 }
 
+// Actual recovery destinations in ascending shard order. Unrequested
+// erasures are described by the separate presence mask.
+pub(crate) type DecodeOutput<'a> = (usize, &'a mut [u8]);
+
+#[cfg(test)]
+pub(super) fn indexed_test_outputs<'a>(
+    present: &[bool],
+    outputs: &'a mut [&mut [u8]],
+) -> Result<smallvec::SmallVec<[DecodeOutput<'a>; 32]>, Error> {
+    if outputs.len() != present.len() {
+        return Err(Error::IncorrectShardSize);
+    }
+    Ok(outputs
+        .iter_mut()
+        .zip(present)
+        .enumerate()
+        .filter(|(_, (output, present))| !**present && !output.is_empty())
+        .map(|(index, (output, _))| (index, &mut **output))
+        .collect())
+}
+
 #[cfg(feature = "std")]
 impl DecodeParallelism {
     #[allow(clippy::too_many_arguments)]
@@ -341,8 +362,7 @@ impl DecodeParallelism {
         shard_bytes: usize,
         chunk_bytes: usize,
         default_min_shard_bytes: usize,
-        present: &[bool],
-        outputs: &mut [&mut [u8]],
+        outputs: &mut [DecodeOutput<'_>],
         run: impl Fn(usize, usize, &mut [&mut [u8]]) -> Result<(), Error> + Sync + Send,
     ) -> Option<Result<(), Error>> {
         use rayon::prelude::*;
@@ -385,10 +405,8 @@ impl DecodeParallelism {
         }
         let default_group_bytes = chunks.div_ceil(jobs).saturating_mul(chunk_bytes);
 
-        let mut remaining: Vec<_> = present
-            .iter()
-            .zip(outputs.iter_mut())
-            .filter(|(present, output)| !**present && !output.is_empty())
+        let mut remaining: Vec<_> = outputs
+            .iter_mut()
             .map(|(_, output)| &mut **output)
             .collect();
         let mut groups = Vec::with_capacity(jobs);
@@ -432,8 +450,8 @@ impl DecodeParallelism {
     pub(super) fn regenerate_parity(
         self,
         input_data: &[Option<&[u8]>],
-        present: &[bool],
-        outputs: &mut [&mut [u8]],
+        parity_count: usize,
+        outputs: &mut [DecodeOutput<'_>],
         chunk_bytes: usize,
         min_shard_bytes: usize,
         encode: EncodeShards,
@@ -449,34 +467,23 @@ impl DecodeParallelism {
         let _ = (self, chunk_bytes, min_shard_bytes);
         #[cfg(feature = "std")]
         if data[0].len() > chunk_bytes && self.max_jobs != 1 {
-            let requested: SmallVec<[bool; 32]> = present
+            let indices: SmallVec<[usize; 32]> = outputs
                 .iter()
-                .zip(outputs.iter())
-                .map(|(&present, output)| !present && !output.is_empty())
+                .map(|(index, _)| index - data.len())
                 .collect();
             if let Some(result) = self.reconstruct_in_parallel(
                 data[0].len(),
                 chunk_bytes,
                 min_shard_bytes,
-                present,
                 outputs,
                 |start, end, group| {
                     let chunk_data: SmallVec<[&[u8]; 64]> =
                         data.iter().map(|input| &input[start..end]).collect();
-                    let mut group = group.iter_mut();
-                    // Every job owns the same selected rows at disjoint offsets.
-                    let mut chunk_parity: SmallVec<[&mut [u8]; 32]> = requested
-                        .iter()
-                        .map(|&selected| {
-                            if selected {
-                                &mut **group
-                                    .next()
-                                    .expect("selected parity has a view in every job")
-                            } else {
-                                &mut [][..]
-                            }
-                        })
-                        .collect();
+                    let mut chunk_parity = SmallVec::<[&mut [u8]; 32]>::with_capacity(parity_count);
+                    chunk_parity.resize_with(parity_count, || &mut []);
+                    for (&index, output) in indices.iter().zip(group) {
+                        chunk_parity[index] = output;
+                    }
                     encode(
                         chunk_data.len(),
                         chunk_parity.len(),
@@ -488,11 +495,11 @@ impl DecodeParallelism {
                 return result;
             }
         }
-        let mut parity: SmallVec<[&mut [u8]; 32]> = outputs
-            .iter_mut()
-            .zip(present)
-            .map(|(output, &present)| if present { &mut [][..] } else { &mut **output })
-            .collect();
+        let mut parity = SmallVec::<[&mut [u8]; 32]>::with_capacity(parity_count);
+        parity.resize_with(parity_count, || &mut []);
+        for (index, output) in outputs {
+            parity[*index - data.len()] = output;
+        }
         encode(data.len(), parity.len(), &data, &mut parity)
     }
 }
@@ -500,7 +507,7 @@ impl DecodeParallelism {
 /// Dispatch reconstruct to the Leopard GF16 Forney decoder.
 pub(crate) fn leopard_gf16_reconstruct(
     present: &[bool],
-    outputs: &mut [&mut [u8]],
+    outputs: &mut [DecodeOutput<'_>],
     input_data: &[Option<&[u8]>],
     data_shards: usize,
     parity_shards: usize,
@@ -682,8 +689,7 @@ mod decode_parallelism_tests {
                     size,
                     chunk,
                     minimum,
-                    &[false],
-                    &mut [data],
+                    &mut [(0, data)],
                     |start, end, outputs| {
                         assert_eq!(start % chunk, 0);
                         assert!(end == size || end.is_multiple_of(chunk));

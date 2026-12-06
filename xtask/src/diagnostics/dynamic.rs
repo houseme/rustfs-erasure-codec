@@ -153,7 +153,7 @@ pub fn decode(text: &str) -> Result<String> {
                     )
                 };
                 edit.before(
-                    "        let mut outputs: SmallVec<[&mut [u8]; 32]> =",
+                    "        let mut outputs: SmallVec<[DecodeOutput<'_>; 32]> =",
                     &format!("{}\n", observe("prepared")),
                 )?;
                 return edit.after(

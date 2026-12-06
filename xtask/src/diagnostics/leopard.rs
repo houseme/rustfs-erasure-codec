@@ -92,11 +92,15 @@ fn gf16(text: &str) -> Result<String> {
     let shared = regex::Regex::new(r"(?m)^( +)let out_scratch = &mut \*scratch;")?;
     let fused = regex::Regex::new(concat!(
         r"(?m)^( +)for (?:&\(shard_idx, work_idx, inv_err\) in &missing|",
-        r"\(k, &\(_, work_idx, inv_err\)\) in missing\.iter\(\)\.enumerate\(\)) \{\n",
+        r"\(k, &\(_, work_idx, inv_err\)\) in missing\.iter\(\)\.enumerate\(\)|",
+        r"\(output, &\(work_idx, inv_err\)\) in group_out\.iter_mut\(\)\.zip\(&missing\)|",
+        r"\(\(_, output\), &\(work_idx, inv_err\)\) in outputs\.iter_mut\(\)\.zip\(&missing\)) \{\n",
         r" +super::fused::work_mul_to_user\(\n",
         r" +&work\.lane\(work_idx\)\[\.\.size\],\n",
         r" +&mut (?:outputs\[shard_idx\]\[offset \* 2\.\.end \* 2\]|",
-        r"group_out\[k\]\[\(offset - start\) \* 2\.\.\(end - start\) \* 2\]),\n",
+        r"group_out\[k\]\[\(offset - start\) \* 2\.\.\(end - start\) \* 2\]|",
+        r"output\[offset \* 2\.\.end \* 2\]|",
+        r"output\[\(offset - start\) \* 2\.\.\(end - start\) \* 2\]),\n",
         r" +(?:&mut scratch\[\.\.size\]|conversion_scratch\(scratch, size\)),\n",
         r" +inv_err,\n +tables,\n +\);",
     ))?;
@@ -109,14 +113,14 @@ fn gf16(text: &str) -> Result<String> {
         (0, 2, 0) => (false, false),
         (0, 0, 2)
             if text.matches("super::fused::work_mul_to_user(").count() == 2
-                && text
-                    .matches("for &(shard_idx, work_idx, inv_err) in &missing {")
-                    .count()
-                    == 1
-                && text
-                    .matches("for (k, &(_, work_idx, inv_err)) in missing.iter().enumerate() {")
-                    .count()
-                    == 1 =>
+                && ([
+                    "for &(shard_idx, work_idx, inv_err) in &missing {",
+                    "for (k, &(_, work_idx, inv_err)) in missing.iter().enumerate() {",
+                ].iter().all(|marker| text.matches(marker).count() == 1)
+                || [
+                    "for ((_, output), &(work_idx, inv_err)) in outputs.iter_mut().zip(&missing) {",
+                    "for (output, &(work_idx, inv_err)) in group_out.iter_mut().zip(&missing) {",
+                ].iter().all(|marker| text.matches(marker).count() == 1)) =>
         {
             (false, true)
         }
@@ -257,11 +261,32 @@ mod tests {
         // Current serial code uses the no-std-aware helper while the parallel
         // std-only path still uses a direct slice. Older snapshots use direct
         // slices in both paths; both shapes must remain observable.
-        let previous_fused = current.replacen(
-            "conversion_scratch(scratch, size),\n                    inv_err,",
-            "&mut scratch[..size],\n                    inv_err,",
-            1,
-        );
+        let previous_fused = current
+            .replacen(
+                "conversion_scratch(scratch, size),\n                    inv_err,",
+                "&mut scratch[..size],\n                    inv_err,",
+                1,
+            )
+            .replacen(
+                "for ((_, output), &(work_idx, inv_err)) in outputs.iter_mut().zip(&missing) {",
+                "for &(shard_idx, work_idx, inv_err) in &missing {",
+                1,
+            )
+            .replacen(
+                "for (output, &(work_idx, inv_err)) in group_out.iter_mut().zip(&missing) {",
+                "for (k, &(_, work_idx, inv_err)) in missing.iter().enumerate() {",
+                1,
+            )
+            .replacen(
+                "&mut output[offset * 2..end * 2],",
+                "&mut outputs[shard_idx][offset * 2..end * 2],",
+                1,
+            )
+            .replacen(
+                "&mut output[(offset - start) * 2..(end - start) * 2],",
+                "&mut group_out[k][(offset - start) * 2..(end - start) * 2],",
+                1,
+            );
         assert_ne!(previous_fused, current);
         assert_eq!(
             gf16(&previous_fused)
@@ -280,8 +305,8 @@ mod tests {
         );
 
         let loops = regex::Regex::new(concat!(
-            r"(?m)^( +)(for (?:&\(shard_idx, work_idx, inv_err\) in &missing|",
-            r"\(k, &\(_, work_idx, inv_err\)\) in missing\.iter\(\)\.enumerate\(\)) \{)",
+            r"(?m)^( +)(for (?:\(\(_, output\), &\(work_idx, inv_err\)\) in outputs\.iter_mut\(\)\.zip\(&missing\)|",
+            r"\(output, &\(work_idx, inv_err\)\) in group_out\.iter_mut\(\)\.zip\(&missing\)) \{)",
         ))
         .unwrap();
         assert_eq!(loops.captures_iter(&current).count(), 2);
@@ -328,7 +353,7 @@ mod tests {
         for invalid in [
             current.replacen("conversion_scratch(scratch, size),\n                    inv_err,", "conversion_scratch(other, size),\n                    inv_err,", 1),
             current.replacen("&mut scratch[..size],\n                            inv_err,", "&mut other[..size],\n                            inv_err,", 1),
-            current.replacen("for &(shard_idx, work_idx, inv_err) in &missing {", &format!("{alias}\n            for &(shard_idx, work_idx, inv_err) in &missing {{"), 1),
+            current.replacen("for ((_, output), &(work_idx, inv_err)) in outputs.iter_mut().zip(&missing) {", &format!("{alias}\n            for ((_, output), &(work_idx, inv_err)) in outputs.iter_mut().zip(&missing) {{"), 1),
             legacy.replace(alias, "let out_scratch = unknown();"),
             legacy.replacen(alias, &format!("{alias}\n            {alias}"), 1),
             legacy.replacen(alias, &format!("{alias}\n            if out_scratch.len() < size {{\n                out_scratch.resize(size, 0);\n            }}"), 1),

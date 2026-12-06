@@ -247,7 +247,8 @@ locator for wider layouts with up to 16 erased or padded positions and at most
 transform for widths up to 8,192 positions. Sparse GF16 forward FFT pruning
 uses a single lane index for one target and a packed bitmap for multiple targets.
 Generic Leopard recovery stages only requested missing shards and publishes
-them in shard order.
+them in shard order. Both Leopard decoders bind writable views for those
+requested shards.
 
 ## Matrix Modes
 

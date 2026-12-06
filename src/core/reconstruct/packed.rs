@@ -4,7 +4,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 use smallvec::SmallVec;
 
-use super::{LEOPARD_INLINE_RECOVERY_BYTES, ReedSolomon};
+use super::{DecodeOutput, LEOPARD_INLINE_RECOVERY_BYTES, ReedSolomon};
 use crate::errors::Error;
 use crate::{Field, ReconstructShard};
 
@@ -16,7 +16,7 @@ impl<F: Field> ReedSolomon<F> {
         required: &impl Fn(usize) -> bool,
         reconstruct_fn: impl FnOnce(
             &[bool],
-            &mut [&mut [u8]],
+            &mut [DecodeOutput<'_>],
             &[Option<&[u8]>],
             usize,
             usize,
@@ -58,14 +58,17 @@ impl<F: Field> ReedSolomon<F> {
         });
         let mut staged = scratch.chunks_exact_mut(shard_len);
         let mut extra = overflow.iter_mut();
-        let mut outputs: SmallVec<[&mut [u8]; 32]> = SmallVec::new();
-        for &is_required in &requested {
-            if !is_required {
-                outputs.push(&mut []);
-            } else if let Some(bytes) = staged.next() {
-                outputs.push(bytes);
-            } else {
-                outputs.push(extra.next().expect("overflow buffers cover outputs"));
+        let mut outputs: SmallVec<[DecodeOutput<'_>; 32]> =
+            SmallVec::with_capacity(requested_count);
+        for (index, &is_required) in requested.iter().enumerate() {
+            if is_required {
+                let bytes = staged.next().unwrap_or_else(|| {
+                    extra
+                        .next()
+                        .expect("overflow buffers cover outputs")
+                        .as_mut_slice()
+                });
+                outputs.push((index, bytes));
             }
         }
         drop(staged);

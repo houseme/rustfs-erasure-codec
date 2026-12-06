@@ -1,4 +1,4 @@
-use crate::core::leopard::DecodeParallelism;
+use crate::core::leopard::{DecodeOutput, DecodeParallelism};
 extern crate alloc;
 
 use alloc::boxed::Box;
@@ -546,7 +546,7 @@ pub(crate) fn encode_with_tables<T: AsRef<[u8]>, U: AsRef<[u8]> + AsMut<[u8]>>(
 
 pub(crate) fn reconstruct_with_tables(
     present: &[bool],
-    outputs: &mut [&mut [u8]],
+    outputs: &mut [DecodeOutput<'_>],
     input_data: &[Option<&[u8]>],
     data_shards: usize,
     parity_shards: usize,
@@ -563,7 +563,7 @@ pub(crate) fn reconstruct_with_tables(
 
 pub(crate) fn reconstruct_with_tables_with_options(
     present: &[bool],
-    outputs: &mut [&mut [u8]],
+    outputs: &mut [DecodeOutput<'_>],
     input_data: &[Option<&[u8]>],
     data_shards: usize,
     parity_shards: usize,

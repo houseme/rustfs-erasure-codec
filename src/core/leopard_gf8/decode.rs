@@ -1,4 +1,4 @@
-use crate::core::leopard::DecodeParallelism;
+use crate::core::leopard::{DecodeOutput, DecodeParallelism};
 extern crate alloc;
 use crate::errors::Error;
 use alloc::vec;
@@ -284,11 +284,10 @@ fn with_decode_buffers<R>(
 /// * `present` - Slice indicating which shards are present (true = present, false = missing).
 ///   Length must be `data_shards + parity_shards`.
 ///   Parity shards at indices `data_shards..total`, data at `0..data_shards`.
-/// * `outputs` - One output buffer per shard. Empty buffers skip publication for
-///   present or unrequested shards; nonempty buffers must match the input length.
+/// * `outputs` - One test output buffer per shard, with empty buffers for unrequested shards.
 /// * `input_data` - Slice of input shard data for present shards. Only present shard
 ///   data is read; missing shard entries are ignored.
-#[allow(clippy::needless_range_loop)]
+#[cfg(test)]
 pub(crate) fn reconstruct_with_tables(
     present: &[bool],
     outputs: &mut [&mut [u8]],
@@ -297,9 +296,10 @@ pub(crate) fn reconstruct_with_tables(
     parity_shards: usize,
     tables: &LeopardGf8Tables,
 ) -> Result<(), Error> {
+    let mut outputs = crate::core::leopard::indexed_test_outputs(present, outputs)?;
     reconstruct_with_tables_with_options(
         present,
-        outputs,
+        &mut outputs,
         input_data,
         data_shards,
         parity_shards,
@@ -311,7 +311,7 @@ pub(crate) fn reconstruct_with_tables(
 #[allow(clippy::needless_range_loop)]
 pub(crate) fn reconstruct_with_tables_with_options(
     present: &[bool],
-    outputs: &mut [&mut [u8]],
+    outputs: &mut [DecodeOutput<'_>],
     input_data: &[Option<&[u8]>],
     data_shards: usize,
     parity_shards: usize,
@@ -325,9 +325,7 @@ pub(crate) fn reconstruct_with_tables_with_options(
         data_shards,
         parity_shards,
     )?;
-    if present.iter().all(|is_present| *is_present)
-        || outputs.iter().all(|output| output.is_empty())
-    {
+    if outputs.is_empty() {
         return Ok(());
     }
 
@@ -336,8 +334,8 @@ pub(crate) fn reconstruct_with_tables_with_options(
     if data_shards / 2 >= parity_shards && present[..data_shards].iter().all(|&present| present) {
         return parallelism.regenerate_parity(
             &input_data[..data_shards],
-            &present[data_shards..],
-            &mut outputs[data_shards..],
+            parity_shards,
+            outputs,
             WORK_SIZE8,
             super::super::PARALLEL_MIN_SHARD_BYTES,
             super::super::leopard::leopard_gf8_encode,
@@ -362,7 +360,7 @@ pub(crate) fn reconstruct_with_tables_with_options(
 #[allow(clippy::needless_range_loop)]
 fn reconstruct_with_plan(
     present: &[bool],
-    outputs: &mut [&mut [u8]],
+    outputs: &mut [DecodeOutput<'_>],
     input_data: &[Option<&[u8]>],
     driver: &LeopardGf8DecodeDriver,
     tables: &LeopardGf8Tables,
@@ -376,20 +374,16 @@ fn reconstruct_with_plan(
     let total_shards = data_shards + parity_shards;
     let DecodePlan { err_locs, .. } = plan;
 
-    // Collect requested missing outputs: (shard_index, work_lane, inverse_error_locator).
-    let missing: smallvec::SmallVec<[(usize, usize, u8); 32]> = (0..total_shards)
-        .filter(|&i| !present[i] && !outputs[i].is_empty())
-        .map(|i| {
-            let work_idx = if i >= data_shards {
-                i - data_shards
+    // Work lane and inverse locator for each compact output, in output order.
+    let missing: smallvec::SmallVec<[(usize, u8); 32]> = outputs
+        .iter()
+        .map(|&(index, _)| {
+            let lane = if index >= data_shards {
+                index - data_shards
             } else {
-                driver.m + i
+                driver.m + index
             };
-            (
-                i,
-                work_idx,
-                (MODULUS8 as u8).wrapping_sub(err_locs[work_idx]),
-            )
+            (lane, (MODULUS8 as u8).wrapping_sub(err_locs[lane]))
         })
         .collect();
 
@@ -400,7 +394,7 @@ fn reconstruct_with_plan(
         && missing.len() <= (parity_shards / 4).max(1)
     {
         let mut needed = [false; 2 * super::ORDER8];
-        for &(_, lane, _) in &missing {
+        for &(lane, _) in &missing {
             needed[driver.n + lane] = true;
         }
         for node in (1..driver.n).rev() {
@@ -416,7 +410,6 @@ fn reconstruct_with_plan(
         driver.shard_size,
         driver.chunk_size,
         super::super::PARALLEL_MIN_SHARD_BYTES,
-        present,
         outputs,
         |start, group_end, group_out| {
             with_decode_buffers(driver, |buffers| {
@@ -436,9 +429,9 @@ fn reconstruct_with_plan(
                         plan,
                         needed.as_ref(),
                     )?;
-                    for (k, &(_, work_idx, inv_err)) in missing.iter().enumerate() {
+                    for (output, &(work_idx, inv_err)) in group_out.iter_mut().zip(&missing) {
                         mulgf8(
-                            &mut group_out[k][offset - start..end - start],
+                            &mut output[offset - start..end - start],
                             &buffers.work.lane(work_idx)[..size],
                             inv_err,
                             tables,
@@ -471,13 +464,13 @@ fn reconstruct_with_plan(
 #[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
 fn reconstruct_with_resources(
     present: &[bool],
-    outputs: &mut [&mut [u8]],
+    outputs: &mut [DecodeOutput<'_>],
     input_data: &[Option<&[u8]>],
     driver: &LeopardGf8DecodeDriver,
     tables: &LeopardGf8Tables,
     plan: &DecodePlan,
     buffers: &mut DecodeBuffers,
-    missing: &[(usize, usize, u8)],
+    missing: &[(usize, u8)],
     needed: Option<&[bool; 2 * super::ORDER8]>,
 ) -> Result<(), Error> {
     let DecodePlan {
@@ -499,9 +492,9 @@ fn reconstruct_with_resources(
         )?;
 
         // Step 5: Recover missing shards.
-        for &(shard_idx, work_idx, inv_err) in missing {
+        for ((_, output), &(work_idx, inv_err)) in outputs.iter_mut().zip(missing) {
             mulgf8(
-                &mut outputs[shard_idx][offset..end],
+                &mut output[offset..end],
                 &work.lane(work_idx)[..size],
                 inv_err,
                 tables,

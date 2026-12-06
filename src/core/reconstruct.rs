@@ -6,6 +6,7 @@ use alloc::vec::Vec;
 use smallvec::SmallVec;
 
 use super::decode_matrix::DecodeMatrix;
+use super::leopard::DecodeOutput;
 #[cfg(feature = "std")]
 use super::recovery_plan::ClassicReconstructRows;
 use super::{ClassicReconstructPlan, ReconstructWorkspace, ReconstructionGoal};
@@ -71,9 +72,11 @@ impl ReedSolomon<crate::galois_8::Field> {
         &self,
         shards: &mut [Option<Vec<u8>>],
         required: impl Fn(usize) -> bool,
-        decode: impl FnOnce(&[bool], &mut [&mut [u8]], &[Option<&[u8]>]) -> Result<(), Error>,
+        decode: impl FnOnce(&[bool], &mut [DecodeOutput<'_>], &[Option<&[u8]>]) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        let Some((len, _)) = self.validate_leopard_reconstruction(shards, &required)? else {
+        let Some((len, requested_outputs)) =
+            self.validate_leopard_reconstruction(shards, &required)?
+        else {
             return Ok(());
         };
         let present: SmallVec<[bool; 32]> = shards.iter().map(Option::is_some).collect();
@@ -109,14 +112,16 @@ impl ReedSolomon<crate::galois_8::Field> {
         }
         let mut inputs: SmallVec<[Option<&[u8]>; 32]> =
             SmallVec::with_capacity(rollback.shards.len());
-        let mut outputs: SmallVec<[&mut [u8]; 32]> = SmallVec::with_capacity(rollback.shards.len());
+        let mut outputs: SmallVec<[DecodeOutput<'_>; 32]> =
+            SmallVec::with_capacity(requested_outputs);
         for (index, shard) in rollback.shards.iter_mut().enumerate() {
             if present[index] {
                 inputs.push(shard.as_deref());
-                outputs.push(&mut []);
             } else {
                 inputs.push(None);
-                outputs.push(shard.as_deref_mut().unwrap_or(&mut []));
+                if let Some(output) = shard.as_deref_mut() {
+                    outputs.push((index, output));
+                }
             }
         }
         let result = decode(&present, &mut outputs, &inputs);
@@ -136,11 +141,11 @@ use super::ReedSolomon;
 use super::{ParallelPolicy, ReedSolomon};
 
 /// Validate native decoder buffers before any FFT work or output mutation.
-/// An empty output denotes a present or unrequested shard; it remains part of
-/// the erasure pattern even when no recovered bytes are requested for it.
+/// Each output identifies a requested missing shard. Unrequested erasures
+/// remain in the presence mask.
 pub(super) fn validate_leopard_decode_buffers(
     present: &[bool],
-    outputs: &[&mut [u8]],
+    outputs: &[DecodeOutput<'_>],
     input_data: &[Option<&[u8]>],
     data_shards: usize,
     parity_shards: usize,
@@ -154,7 +159,7 @@ pub(super) fn validate_leopard_decode_buffers(
     let total = data_shards
         .checked_add(parity_shards)
         .ok_or(Error::TooManyShards)?;
-    if present.len() != total || outputs.len() != total || input_data.len() != total {
+    if present.len() != total || input_data.len() != total {
         return Err(Error::IncorrectShardSize);
     }
     let mut shard_size = None;
@@ -176,11 +181,15 @@ pub(super) fn validate_leopard_decode_buffers(
         return Err(Error::TooFewShardsPresent);
     }
     let shard_size = shard_size.ok_or(Error::TooFewShardsPresent)?;
-    if outputs
-        .iter()
-        .any(|output| !output.is_empty() && output.len() != shard_size)
-    {
-        return Err(Error::IncorrectShardSize);
+    let mut previous = None;
+    for (index, output) in outputs {
+        if present.get(*index) != Some(&false) || previous.is_some_and(|p| p >= *index) {
+            return Err(Error::InvalidShardFlags);
+        }
+        if output.len() != shard_size {
+            return Err(Error::IncorrectShardSize);
+        }
+        previous = Some(*index);
     }
     Ok(shard_size)
 }
@@ -859,7 +868,7 @@ impl<F: Field> ReedSolomon<F> {
         required: impl Fn(usize) -> bool,
         reconstruct_fn: impl FnOnce(
             &[bool],
-            &mut [&mut [u8]],
+            &mut [DecodeOutput<'_>],
             &[Option<&[u8]>],
             usize,
             usize,
@@ -888,7 +897,7 @@ impl<F: Field> ReedSolomon<F> {
         required: &impl Fn(usize) -> bool,
         reconstruct_fn: impl FnOnce(
             &[bool],
-            &mut [&mut [u8]],
+            &mut [DecodeOutput<'_>],
             &[Option<&[u8]>],
             usize,
             usize,
@@ -946,11 +955,10 @@ impl<F: Field> ReedSolomon<F> {
                 }
             }
         }
-        let mut outputs: SmallVec<[&mut [u8]; 32]> = SmallVec::with_capacity(present.len());
-        outputs.resize_with(present.len(), || &mut []);
-        for (index, bytes) in &mut recovered {
-            outputs[*index] = bytes;
-        }
+        let mut outputs: SmallVec<[DecodeOutput<'_>; 32]> = recovered
+            .iter_mut()
+            .map(|(index, bytes)| (*index, bytes.as_mut_slice()))
+            .collect();
         reconstruct_fn(
             &present,
             &mut outputs,
@@ -990,7 +998,7 @@ impl<F: Field> ReedSolomon<F> {
         required: &impl Fn(usize) -> bool,
         reconstruct_fn: impl FnOnce(
             &[bool],
-            &mut [&mut [u8]],
+            &mut [DecodeOutput<'_>],
             &[Option<&[u8]>],
             usize,
             usize,
@@ -1003,7 +1011,7 @@ impl<F: Field> ReedSolomon<F> {
         let mut scratch = [0u8; LEOPARD_INLINE_RECOVERY_BYTES];
         let mut present: SmallVec<[bool; 32]> = SmallVec::new();
         let mut inputs: SmallVec<[Option<&[u8]>; 32]> = SmallVec::new();
-        let mut outputs: SmallVec<[&mut [u8]; 32]> = SmallVec::new();
+        let mut outputs: SmallVec<[DecodeOutput<'_>; 32]> = SmallVec::new();
         let mut requested: SmallVec<[bool; 32]> = SmallVec::new();
         for (index, (shard, output)) in slices
             .iter_mut()
@@ -1018,12 +1026,13 @@ impl<F: Field> ReedSolomon<F> {
                     return Err(Error::IncorrectShardSize);
                 }
                 inputs.push(Some(bytes));
-                outputs.push(&mut []);
                 requested.push(false);
             } else {
                 inputs.push(None);
                 let is_required = required(index);
-                outputs.push(if is_required { output } else { &mut [] });
+                if is_required {
+                    outputs.push((index, output));
+                }
                 requested.push(is_required);
             }
         }

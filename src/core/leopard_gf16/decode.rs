@@ -1,4 +1,4 @@
-use crate::core::leopard::DecodeParallelism;
+use crate::core::leopard::{DecodeOutput, DecodeParallelism};
 extern crate alloc;
 
 use alloc::vec::Vec;
@@ -725,9 +725,10 @@ pub(crate) fn reconstruct_with_tables16(
     parity_shards: usize,
     tables: &LeopardGf16Tables,
 ) -> Result<(), Error> {
+    let mut outputs = crate::core::leopard::indexed_test_outputs(present, outputs)?;
     reconstruct_with_tables16_with_options(
         present,
-        outputs,
+        &mut outputs,
         input_data,
         data_shards,
         parity_shards,
@@ -739,7 +740,7 @@ pub(crate) fn reconstruct_with_tables16(
 #[allow(clippy::needless_range_loop)]
 pub(crate) fn reconstruct_with_tables16_with_options(
     present: &[bool],
-    outputs: &mut [&mut [u8]],
+    outputs: &mut [DecodeOutput<'_>],
     input_data: &[Option<&[u8]>],
     data_shards: usize,
     parity_shards: usize,
@@ -754,9 +755,7 @@ pub(crate) fn reconstruct_with_tables16_with_options(
         parity_shards,
     )?;
     let total_shards = data_shards + parity_shards;
-    if present.iter().all(|is_present| *is_present)
-        || outputs.iter().all(|output| output.is_empty())
-    {
+    if outputs.is_empty() {
         return Ok(());
     }
 
@@ -765,8 +764,8 @@ pub(crate) fn reconstruct_with_tables16_with_options(
     if data_shards / 2 >= parity_shards && present[..data_shards].iter().all(|&present| present) {
         return parallelism.regenerate_parity(
             &input_data[..data_shards],
-            &present[data_shards..],
-            &mut outputs[data_shards..],
+            parity_shards,
+            outputs,
             2 * WORK_SIZE16,
             0,
             super::super::leopard::leopard_gf16_encode,
@@ -814,28 +813,23 @@ pub(crate) fn reconstruct_with_tables16_with_options(
 
     let chunk_cap = core::cmp::min(shard_u16_len, driver.chunk_size);
 
-    // Recovery targets: (shard index, work lane, inverse error-locator value) for
-    // each missing shard. The order is reused for the per-chunk output slices.
-    let missing: SmallVec<[(usize, usize, u16); 32]> = (0..total_shards)
-        .filter(|&i| !present[i] && !outputs[i].is_empty())
-        .map(|i| {
-            let (work_idx, err_idx) = if i >= data_shards {
-                (i - data_shards, i - data_shards)
+    // Work lane and inverse locator for each compact output, in output order.
+    let missing: SmallVec<[(usize, u16); 32]> = outputs
+        .iter()
+        .map(|&(index, _)| {
+            let lane = if index >= data_shards {
+                index - data_shards
             } else {
-                (driver.m + i, driver.m + i)
+                driver.m + index
             };
-            (
-                i,
-                work_idx,
-                (MODULUS16 as u16).wrapping_sub(err_locs[err_idx]),
-            )
+            (lane, (MODULUS16 as u16).wrapping_sub(err_locs[lane]))
         })
         .collect();
 
     // Skip forward FFT subtrees that cannot feed any requested missing shard.
     let needed = (driver.shard_size.saturating_mul(total_shards) >= 64 << 10
         && missing.len() <= (parity_shards / 4).max(1))
-    .then(|| FftTargets::new(driver.n, missing.iter().map(|&(_, lane, _)| lane)));
+    .then(|| FftTargets::new(driver.n, missing.iter().map(|&(lane, _)| lane)));
 
     // Each `driver.chunk_size` (64 KiB) window is an independent IFFT ->
     // formal-derivative -> FFT job writing a disjoint output byte range, so shards
@@ -846,7 +840,6 @@ pub(crate) fn reconstruct_with_tables16_with_options(
         driver.shard_size,
         2 * driver.chunk_size,
         0,
-        present,
         outputs,
         |start, group_end, group_out| {
             let start = start / 2;
@@ -872,10 +865,10 @@ pub(crate) fn reconstruct_with_tables16_with_options(
                         tables,
                         &driver,
                     )?;
-                    for (k, &(_, work_idx, inv_err)) in missing.iter().enumerate() {
+                    for (output, &(work_idx, inv_err)) in group_out.iter_mut().zip(&missing) {
                         super::fused::work_mul_to_user(
                             &work.lane(work_idx)[..size],
-                            &mut group_out[k][(offset - start) * 2..(end - start) * 2],
+                            &mut output[(offset - start) * 2..(end - start) * 2],
                             &mut scratch[..size],
                             inv_err,
                             tables,
@@ -915,10 +908,10 @@ pub(crate) fn reconstruct_with_tables16_with_options(
 
             // Step 5: scale each missing shard's transform by the inverse error locator
             // and write it straight into user byte layout at this chunk's byte range.
-            for &(shard_idx, work_idx, inv_err) in &missing {
+            for ((_, output), &(work_idx, inv_err)) in outputs.iter_mut().zip(&missing) {
                 super::fused::work_mul_to_user(
                     &work.lane(work_idx)[..size],
-                    &mut outputs[shard_idx][offset * 2..end * 2],
+                    &mut output[offset * 2..end * 2],
                     conversion_scratch(scratch, size),
                     inv_err,
                     tables,

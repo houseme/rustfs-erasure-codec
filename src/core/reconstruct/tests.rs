@@ -22,9 +22,12 @@ fn leopard_option_direct_rolls_back_after_decoder_error() {
         |index| index != 1,
         |present, outputs, _| {
             assert!(!present[0] && !present[1] && !present[4]);
-            assert!(outputs[1].is_empty());
-            outputs[0].fill(0xaa);
-            outputs[4].fill(0xbb);
+            assert_eq!(
+                outputs.iter().map(|(index, _)| *index).collect::<Vec<_>>(),
+                [0, 4]
+            );
+            outputs[0].1.fill(0xaa);
+            outputs[1].1.fill(0xbb);
             Err(Error::IncorrectShardSize)
         },
     );
@@ -53,8 +56,8 @@ fn leopard_option_direct_rolls_back_when_decoder_unwinds() {
             &mut shards,
             |index| index != 1,
             |_, outputs, _| {
-                outputs[0].fill(0xaa);
-                outputs[4].fill(0xbb);
+                outputs[0].1.fill(0xaa);
+                outputs[1].1.fill(0xbb);
                 panic!("injected decoder panic");
             },
         );
@@ -89,9 +92,12 @@ fn leopard_generic_preserves_missing_slot_bytes_when_decoder_fails_or_unwinds() 
             &mut slots,
             |index| index != 1,
             |_, outputs, _, _, _| {
-                assert!(outputs[1].is_empty());
-                outputs[0].fill(0x11);
-                outputs[4].fill(0x22);
+                assert_eq!(
+                    outputs.iter().map(|(index, _)| *index).collect::<Vec<_>>(),
+                    [0, 4]
+                );
+                outputs[0].1.fill(0x11);
+                outputs[1].1.fill(0x22);
                 Err(Error::IncorrectShardSize)
             },
         );
@@ -102,8 +108,8 @@ fn leopard_generic_preserves_missing_slot_bytes_when_decoder_fails_or_unwinds() 
                 &mut slots,
                 |index| index != 1,
                 |_, outputs, _, _, _| {
-                    outputs[0].fill(0x11);
-                    outputs[4].fill(0x22);
+                    outputs[0].1.fill(0x11);
+                    outputs[1].1.fill(0x22);
                     panic!("injected decoder panic");
                 },
             );
@@ -131,8 +137,8 @@ fn leopard_small_staging_publishes_original_storage_after_decoder_reborrows() {
             &mut slots,
             |index| index == 0,
             |_, outputs, _, _, _| {
-                outputs[0].fill(0x31);
-                outputs[0] = &mut [];
+                outputs[0].1.fill(0x31);
+                outputs[0].1 = &mut [];
                 Ok(())
             },
         )
@@ -160,8 +166,8 @@ fn leopard_small_staging_preserves_sequential_publication_on_rejection() {
         &mut slots,
         |_| true,
         |_, outputs, _, _, _| {
-            outputs[0].fill(0x31);
-            outputs[1].fill(0x42);
+            outputs[0].1.fill(0x31);
+            outputs[1].1.fill(0x42);
             Ok(())
         },
     );
@@ -724,9 +730,12 @@ fn packed_leopard_staging_preserves_errors_reborrows_and_publication_order() {
         &mut slots,
         |i| i != 3,
         |_, outputs, _, _, _| {
-            assert!(outputs[3].is_empty());
-            outputs[0].fill(0x11);
-            outputs[16].fill(0x22);
+            assert_eq!(
+                outputs.iter().map(|(index, _)| *index).collect::<Vec<_>>(),
+                [0, 16]
+            );
+            outputs[0].1.fill(0x11);
+            outputs[1].1.fill(0x22);
             Err(Error::IncorrectShardSize)
         },
     );
@@ -737,8 +746,8 @@ fn packed_leopard_staging_preserves_errors_reborrows_and_publication_order() {
             &mut slots,
             |i| i != 3,
             |_, outputs, _, _, _| {
-                outputs[0].fill(0x11);
-                outputs[16].fill(0x22);
+                outputs[0].1.fill(0x11);
+                outputs[1].1.fill(0x22);
                 panic!("injected decoder panic");
             },
         );
@@ -751,9 +760,9 @@ fn packed_leopard_staging_preserves_errors_reborrows_and_publication_order() {
             &mut slots,
             |i| i != 3,
             |_, outputs, _, _, _| {
-                outputs[0].fill(0x31);
-                outputs[16].fill(0x42);
-                outputs[0] = &mut [];
+                outputs[0].1.fill(0x31);
+                outputs[1].1.fill(0x42);
+                outputs[0].1 = &mut [];
                 Ok(())
             },
         )
@@ -770,8 +779,8 @@ fn packed_leopard_staging_preserves_errors_reborrows_and_publication_order() {
         &mut slots,
         |i| i != 16,
         |_, outputs, _, _, _| {
-            outputs[0].fill(0x31);
-            outputs[3].fill(0x42);
+            outputs[0].1.fill(0x31);
+            outputs[1].1.fill(0x42);
             Ok(())
         },
     );
@@ -838,13 +847,13 @@ fn packed_leopard_staging_handles_shards_that_change_state_during_binding() {
             |_| true,
             |present, outputs, _, _, _| {
                 assert_eq!(present, &[false, false, false, true, false, false]);
-                for (index, output) in outputs.iter_mut().enumerate() {
-                    if index == 3 {
-                        assert!(output.is_empty());
-                    } else {
-                        assert_eq!(output.len(), 512);
-                        output.fill(index as u8);
-                    }
+                assert_eq!(
+                    outputs.iter().map(|(index, _)| *index).collect::<Vec<_>>(),
+                    [0, 1, 2, 4, 5]
+                );
+                for (index, output) in outputs {
+                    assert_eq!(output.len(), 512);
+                    output.fill(*index as u8);
                 }
                 Ok(())
             },
@@ -886,9 +895,9 @@ fn packed_leopard_staging_handles_shards_that_change_state_during_binding() {
             |_| true,
             |present, outputs, _, _, _| {
                 assert!(present.iter().all(|value| !value));
-                for (index, output) in outputs.iter_mut().enumerate() {
+                for (index, output) in outputs {
                     assert_eq!(output.len(), 1024);
-                    output.fill(index as u8);
+                    output.fill(*index as u8);
                 }
                 Ok(())
             },
@@ -898,4 +907,28 @@ fn packed_leopard_staging_handles_shards_that_change_state_during_binding() {
         assert!(shard.published);
         assert_eq!(shard.bytes, vec![index as u8; 1024]);
     }
+}
+
+#[test]
+fn leopard_compact_outputs_reject_duplicate_or_present_shard_indices() {
+    let present = [true, true, false, false];
+    let bytes = [0; 64];
+    let inputs = [Some(bytes.as_slice()), Some(bytes.as_slice()), None, None];
+    let mut a = [0; 64];
+    let mut b = [0; 64];
+    for indices in [[2, 2], [3, 2], [0, 3], [2, 4]] {
+        let outputs = [
+            (indices[0], a.as_mut_slice()),
+            (indices[1], b.as_mut_slice()),
+        ];
+        assert_eq!(
+            validate_leopard_decode_buffers(&present, &outputs, &inputs, 2, 2),
+            Err(Error::InvalidShardFlags)
+        );
+    }
+    let outputs = [(2, a.as_mut_slice()), (3, b.as_mut_slice())];
+    assert_eq!(
+        validate_leopard_decode_buffers(&present, &outputs, &inputs, 2, 2),
+        Ok(64)
+    );
 }
