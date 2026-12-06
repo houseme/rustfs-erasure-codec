@@ -550,14 +550,33 @@ pub(crate) fn reconstruct_with_tables(
     data_shards: usize,
     parity_shards: usize,
 ) -> Result<(), Error> {
+    reconstruct_with_tables_with_options(
+        present,
+        outputs,
+        input_data,
+        data_shards,
+        parity_shards,
+        0,
+    )
+}
+
+pub(crate) fn reconstruct_with_tables_with_options(
+    present: &[bool],
+    outputs: &mut [&mut [u8]],
+    input_data: &[Option<&[u8]>],
+    data_shards: usize,
+    parity_shards: usize,
+    max_parallel_jobs: usize,
+) -> Result<(), Error> {
     let tables = init_leopard_gf8_tables();
-    decode::reconstruct_with_tables(
+    decode::reconstruct_with_tables_with_options(
         present,
         outputs,
         input_data,
         data_shards,
         parity_shards,
         tables,
+        max_parallel_jobs,
     )
 }
 

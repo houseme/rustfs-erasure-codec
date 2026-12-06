@@ -309,6 +309,7 @@ with the default `std` feature.
 
 Main entry points:
 
+- `stream::StreamCodec`: stateful `NewStream()`-style facade bundling codec, `StreamOptions`, and reusable `StreamWorkspace`
 - `encode_stream(...)`
 - `verify_stream(...)`
 - `reconstruct_stream_from(...)`: independent `Option<Read>` / `Option<Write>` endpoints
@@ -378,6 +379,7 @@ Useful `CodecOptions` knobs:
 - `inversion_cache_capacity`
 - `inversion_cache_max_bytes`
 - `max_parallel_jobs`
+- `min_parallel_shard_bytes` / `min_bytes_per_job` / `CodecOptionsBuilder::auto_parallel_for_shard_size(...)`
 
 Classic inverse caches have an 8 MiB default accounting budget per codec in
 addition to their entry limit. `inversion_cache_max_bytes(0)` selects that default;

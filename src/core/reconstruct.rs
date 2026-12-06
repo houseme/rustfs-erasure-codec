@@ -46,12 +46,13 @@ impl ReedSolomon<crate::galois_8::Field> {
     ) -> Result<(), Error> {
         self.reconstruct_leopard_option_direct_with(shards, required, |present, outputs, inputs| {
             if self.is_leopard_gf8_family() {
-                super::leopard_gf8::reconstruct_with_tables(
+                super::leopard_gf8::reconstruct_with_tables_with_options(
                     present,
                     outputs,
                     inputs,
                     self.data_shard_count(),
                     self.parity_shard_count(),
+                    self.options.max_parallel_jobs,
                 )
             } else {
                 super::leopard::leopard_gf16_reconstruct(
@@ -763,7 +764,16 @@ impl<F: Field> ReedSolomon<F> {
             return self.reconstruct_leopard_impl(
                 shards,
                 |index| required.get(index).copied().unwrap_or(false),
-                super::leopard_gf8::reconstruct_with_tables,
+                |present, outputs, inputs, data, parity| {
+                    super::leopard_gf8::reconstruct_with_tables_with_options(
+                        present,
+                        outputs,
+                        inputs,
+                        data,
+                        parity,
+                        self.options.max_parallel_jobs,
+                    )
+                },
             );
         }
         if self.is_leopard_gf16_family() {
@@ -1035,7 +1045,16 @@ impl<F: Field> ReedSolomon<F> {
         self.reconstruct_leopard_impl(
             slices,
             |index| !data_only || index < self.data_shard_count(),
-            super::leopard_gf8::reconstruct_with_tables,
+            |present, outputs, inputs, data, parity| {
+                super::leopard_gf8::reconstruct_with_tables_with_options(
+                    present,
+                    outputs,
+                    inputs,
+                    data,
+                    parity,
+                    self.options.max_parallel_jobs,
+                )
+            },
         )
     }
 

@@ -342,7 +342,11 @@ mod tests {
         let state = cache.state.lock();
         assert_eq!(
             state.retained_bytes,
-            state.entries.iter().map(|(_, entry)| entry.bytes).sum()
+            state
+                .entries
+                .iter()
+                .map(|(_, entry)| entry.bytes)
+                .sum::<usize>()
         );
     }
 }

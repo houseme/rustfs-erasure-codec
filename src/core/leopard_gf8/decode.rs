@@ -197,80 +197,81 @@ impl DecodeBuffers {
 }
 
 // One plan and one initialized working set per thread, bounded independently.
-// Oversized calls use local buffers and preserve any smaller cached working set.
+// Separating the two thread-locals allows parallel chunk workers to each lease
+// their own `DecodeBuffers` while sharing the caller's immutable `&DecodePlan`.
+// Oversized calls use local storage and preserve any smaller cached entry.
 #[cfg(feature = "std")]
 const MAX_CACHED_DECODE_PLAN_BYTES: usize = 64 * 1024;
 #[cfg(feature = "std")]
 const MAX_CACHED_DECODE_WORK_BYTES: usize = 4 * 1024 * 1024;
 
 #[cfg(feature = "std")]
-#[derive(Default)]
-struct DecodeCache {
-    plan: Option<DecodePlan>,
-    buffers: Option<DecodeBuffers>,
-}
-
-#[cfg(feature = "std")]
 thread_local! {
-    static DECODE_CACHE: std::cell::RefCell<DecodeCache> = const {
-        std::cell::RefCell::new(DecodeCache { plan: None, buffers: None })
-    };
+    static DECODE_PLAN_CACHE: std::cell::RefCell<Option<DecodePlan>> =
+        const { std::cell::RefCell::new(None) };
+    static DECODE_BUFFER_CACHE: std::cell::RefCell<Option<DecodeBuffers>> =
+        const { std::cell::RefCell::new(None) };
 }
 
-fn with_decode_resources<R>(
+fn with_decode_plan<R>(
     present: &[bool],
     driver: &LeopardGf8DecodeDriver,
     tables: &LeopardGf8Tables,
-    run: impl FnOnce(&DecodePlan, &mut DecodeBuffers) -> R,
+    run: impl FnOnce(&DecodePlan) -> R,
 ) -> R {
     #[cfg(feature = "std")]
     {
-        DECODE_CACHE.with(|cache| {
-            // Reentrant use falls back to local storage without panicking or
-            // exposing a second mutable view of cached work buffers.
+        DECODE_PLAN_CACHE.with(|cache| {
             let Ok(mut cache) = cache.try_borrow_mut() else {
-                return run(
-                    &DecodePlan::new(present, driver, tables),
-                    &mut DecodeBuffers::new(driver),
-                );
+                return run(&DecodePlan::new(present, driver, tables));
             };
             if !cache
-                .plan
                 .as_ref()
                 .is_some_and(|plan| plan.matches(present, driver))
             {
                 let plan = DecodePlan::new(present, driver, tables);
                 if plan.retained_bytes() > MAX_CACHED_DECODE_PLAN_BYTES {
-                    return run(&plan, &mut DecodeBuffers::new(driver));
+                    return run(&plan);
                 }
-                cache.plan = Some(plan);
+                *cache = Some(plan);
             }
-            let DecodeCache { plan, buffers } = &mut *cache;
-            let plan = plan.as_ref().expect("decode plan was initialized above");
-            if !buffers
+            run(cache.as_ref().expect("decode plan was initialized above"))
+        })
+    }
+    #[cfg(not(feature = "std"))]
+    {
+        run(&DecodePlan::new(present, driver, tables))
+    }
+}
+
+fn with_decode_buffers<R>(
+    driver: &LeopardGf8DecodeDriver,
+    run: impl FnOnce(&mut DecodeBuffers) -> R,
+) -> R {
+    #[cfg(feature = "std")]
+    {
+        DECODE_BUFFER_CACHE.with(|cache| {
+            let Ok(mut cache) = cache.try_borrow_mut() else {
+                return run(&mut DecodeBuffers::new(driver));
+            };
+            if !cache
                 .as_ref()
                 .is_some_and(|buffers| buffers.matches(driver))
             {
                 let mut fresh = DecodeBuffers::new(driver);
                 if fresh.retained_bytes() > MAX_CACHED_DECODE_WORK_BYTES {
-                    return run(plan, &mut fresh);
+                    return run(&mut fresh);
                 }
-                *buffers = Some(fresh);
+                *cache = Some(fresh);
             }
-            run(
-                plan,
-                buffers
-                    .as_mut()
-                    .expect("decode buffers were initialized above"),
-            )
+            run(cache
+                .as_mut()
+                .expect("decode buffers were initialized above"))
         })
     }
     #[cfg(not(feature = "std"))]
     {
-        run(
-            &DecodePlan::new(present, driver, tables),
-            &mut DecodeBuffers::new(driver),
-        )
+        run(&mut DecodeBuffers::new(driver))
     }
 }
 
@@ -295,6 +296,29 @@ pub(crate) fn reconstruct_with_tables(
     parity_shards: usize,
     tables: &LeopardGf8Tables,
 ) -> Result<(), Error> {
+    reconstruct_with_tables_with_options(
+        present,
+        outputs,
+        input_data,
+        data_shards,
+        parity_shards,
+        tables,
+        0,
+    )
+}
+
+#[allow(clippy::needless_range_loop)]
+pub(crate) fn reconstruct_with_tables_with_options(
+    present: &[bool],
+    outputs: &mut [&mut [u8]],
+    input_data: &[Option<&[u8]>],
+    data_shards: usize,
+    parity_shards: usize,
+    tables: &LeopardGf8Tables,
+    max_parallel_jobs: usize,
+) -> Result<(), Error> {
+    #[cfg(not(feature = "std"))]
+    let _ = max_parallel_jobs;
     let shard_size = super::super::reconstruct::validate_leopard_decode_buffers(
         present,
         outputs,
@@ -310,53 +334,62 @@ pub(crate) fn reconstruct_with_tables(
 
     let driver = build_leopard_gf8_decode_driver(data_shards, parity_shards, shard_size)?;
 
-    with_decode_resources(present, &driver, tables, |plan, buffers| {
-        reconstruct_with_resources(present, outputs, input_data, &driver, tables, plan, buffers)
+    with_decode_plan(present, &driver, tables, |plan| {
+        reconstruct_with_plan(
+            present,
+            outputs,
+            input_data,
+            &driver,
+            tables,
+            plan,
+            max_parallel_jobs,
+        )
     })
 }
 
 #[allow(clippy::needless_range_loop)]
-fn reconstruct_with_resources(
+fn reconstruct_with_plan(
     present: &[bool],
     outputs: &mut [&mut [u8]],
     input_data: &[Option<&[u8]>],
     driver: &LeopardGf8DecodeDriver,
     tables: &LeopardGf8Tables,
     plan: &DecodePlan,
-    buffers: &mut DecodeBuffers,
+    max_parallel_jobs: usize,
 ) -> Result<(), Error> {
+    #[cfg(not(feature = "std"))]
+    let _ = max_parallel_jobs;
     let data_shards = driver.data_shards;
     let parity_shards = driver.parity_shards;
     let total_shards = data_shards + parity_shards;
-    let DecodePlan {
-        err_locs,
-        ifft: ifft_plan,
-        fft: fft_plan,
-        ..
-    } = plan;
-    let DecodeBuffers { work, scratch } = buffers;
+    let DecodePlan { err_locs, .. } = plan;
+
+    // Collect requested missing outputs: (shard_index, work_lane, inverse_error_locator).
+    let missing: smallvec::SmallVec<[(usize, usize, u8); 32]> = (0..total_shards)
+        .filter(|&i| !present[i] && !outputs[i].is_empty())
+        .map(|i| {
+            let work_idx = if i >= data_shards {
+                i - data_shards
+            } else {
+                driver.m + i
+            };
+            (
+                i,
+                work_idx,
+                (MODULUS8 as u8).wrapping_sub(err_locs[work_idx]),
+            )
+        })
+        .collect();
 
     // Like the Go Leopard decoder, skip forward FFT blocks that cannot feed a
     // requested output. Count requested outputs separately from the erasures
     // used by the locator, including when the caller only wants data shards.
     let needed = if driver.shard_size.saturating_mul(total_shards) >= 64 << 10
-        && outputs
-            .iter()
-            .zip(present)
-            .filter(|(output, is_present)| !**is_present && !output.is_empty())
-            .count()
-            <= (parity_shards / 4).max(1)
+        && missing.len() <= (parity_shards / 4).max(1)
     {
         let mut needed = [false; 2 * super::ORDER8];
-        for (index, (output, &is_present)) in outputs.iter().zip(present).enumerate() {
-            if !is_present && !output.is_empty() {
-                let lane = if index < data_shards {
-                    driver.m + index
-                } else {
-                    index - data_shards
-                };
-                needed[driver.n + lane] = true;
-            }
+        for &(_, lane, _) in &missing {
+            needed[driver.n + lane] = true;
         }
         for node in (1..driver.n).rev() {
             needed[node] = needed[2 * node] || needed[2 * node + 1];
@@ -366,99 +399,219 @@ fn reconstruct_with_resources(
         None
     };
 
-    // Process in chunks.
-    let mut offset = 0usize;
-    while offset < driver.shard_size {
-        let end = core::cmp::min(offset + driver.chunk_size, driver.shard_size);
-        let size = end - offset;
-
-        // Step 1: Multiply received data by error locator values.
-        // Parity shards go into work[0..m], data shards go into work[m..m+data_shards].
-        for i in 0..data_shards {
-            let work_idx = driver.m + i;
-            if present[i] {
-                let data = input_data[i].as_ref().ok_or(Error::TooFewShardsPresent)?;
-                mulgf8(
-                    &mut work.lane_mut(work_idx)[..size],
-                    &data[offset..end],
-                    err_locs[work_idx],
-                    tables,
-                );
-            } else {
-                work.lane_mut(work_idx)[..size].fill(0);
-            }
-        }
-        for i in 0..parity_shards {
-            let shard_idx = data_shards + i;
-            if present[shard_idx] {
-                let data = input_data[shard_idx]
-                    .as_ref()
-                    .ok_or(Error::TooFewShardsPresent)?;
-                mulgf8(
-                    &mut work.lane_mut(i)[..size],
-                    &data[offset..end],
-                    err_locs[i],
-                    tables,
-                );
-            } else {
-                work.lane_mut(i)[..size].fill(0);
-            }
-        }
-        // Zero padding slots (unused parity positions parity_shards..m).
-        for i in parity_shards..driver.m {
-            work.lane_mut(i)[..size].fill(0);
-        }
-        // Zero remaining work slots (beyond work_size).
-        for i in driver.work_size..driver.n {
-            work.lane_mut(i)[..size].fill(0);
-        }
-
-        // Step 2: IFFT on work buffer.
-        ifft_dit_decode8_with_plan(
-            work,
-            size,
-            ifft_plan,
+    #[cfg(feature = "std")]
+    if max_parallel_jobs != 1 && driver.shard_size >= super::super::PARALLEL_MIN_SHARD_BYTES {
+        return reconstruct_chunks_parallel(
+            driver,
+            present,
+            outputs,
+            input_data,
+            plan,
             tables,
-            driver.n,
-            &mut scratch[..size],
-        );
-
-        // Step 3: Formal derivative.
-        compute_formal_derivative(work, driver.n, size);
-
-        // Step 4: FFT on work buffer.
-        fft_dit_decode8_with_plan(
-            work,
-            size,
-            fft_plan,
-            tables,
-            driver.n,
-            &mut scratch[..size],
+            &missing,
             needed.as_ref(),
+            max_parallel_jobs,
         );
-
-        // Step 5: Recover missing shards.
-        for i in 0..total_shards {
-            if present[i] || outputs[i].is_empty() {
-                continue;
-            }
-            let (work_idx, err_idx) = if i >= data_shards {
-                (i - data_shards, i - data_shards)
-            } else {
-                (driver.m + i, driver.m + i)
-            };
-            let inv_err = (MODULUS8 as u8).wrapping_sub(err_locs[err_idx]);
-            mulgf8(
-                &mut outputs[i][offset..end],
-                &work.lane(work_idx)[..size],
-                inv_err,
-                tables,
-            );
-        }
-        offset = end;
     }
 
+    with_decode_buffers(driver, |buffers| {
+        let mut offset = 0usize;
+        while offset < driver.shard_size {
+            let end = core::cmp::min(offset + driver.chunk_size, driver.shard_size);
+            let size = end - offset;
+
+            compute_reconstruct_chunk(
+                buffers,
+                offset,
+                end,
+                size,
+                present,
+                input_data,
+                driver,
+                tables,
+                plan,
+                needed.as_ref(),
+            )?;
+
+            // Step 5: Recover missing shards.
+            for &(shard_idx, work_idx, inv_err) in &missing {
+                mulgf8(
+                    &mut outputs[shard_idx][offset..end],
+                    &buffers.work.lane(work_idx)[..size],
+                    inv_err,
+                    tables,
+                );
+            }
+            offset = end;
+        }
+        Ok(())
+    })
+}
+
+/// Steps 1-4 of a single GF8 reconstruct chunk: multiply received shards by the
+/// error locator, then IFFT -> formal derivative -> FFT.
+#[allow(clippy::too_many_arguments, clippy::needless_range_loop)]
+fn compute_reconstruct_chunk(
+    buffers: &mut DecodeBuffers,
+    offset: usize,
+    end: usize,
+    size: usize,
+    present: &[bool],
+    input_data: &[Option<&[u8]>],
+    driver: &LeopardGf8DecodeDriver,
+    tables: &LeopardGf8Tables,
+    plan: &DecodePlan,
+    needed: Option<&[bool; 2 * super::ORDER8]>,
+) -> Result<(), Error> {
+    let DecodeBuffers { work, scratch } = buffers;
+    let DecodePlan {
+        err_locs,
+        ifft: ifft_plan,
+        fft: fft_plan,
+        ..
+    } = plan;
+
+    // Step 1: Multiply received data by error locator values.
+    // Parity shards go into work[0..m], data shards go into work[m..m+data_shards].
+    for i in 0..driver.data_shards {
+        let work_idx = driver.m + i;
+        if present[i] {
+            let data = input_data[i].as_ref().ok_or(Error::TooFewShardsPresent)?;
+            mulgf8(
+                &mut work.lane_mut(work_idx)[..size],
+                &data[offset..end],
+                err_locs[work_idx],
+                tables,
+            );
+        } else {
+            work.lane_mut(work_idx)[..size].fill(0);
+        }
+    }
+    for i in 0..driver.parity_shards {
+        let shard_idx = driver.data_shards + i;
+        if present[shard_idx] {
+            let data = input_data[shard_idx]
+                .as_ref()
+                .ok_or(Error::TooFewShardsPresent)?;
+            mulgf8(
+                &mut work.lane_mut(i)[..size],
+                &data[offset..end],
+                err_locs[i],
+                tables,
+            );
+        } else {
+            work.lane_mut(i)[..size].fill(0);
+        }
+    }
+    // Zero padding slots (unused parity positions parity_shards..m).
+    for i in driver.parity_shards..driver.m {
+        work.lane_mut(i)[..size].fill(0);
+    }
+    // Zero remaining work slots (beyond work_size).
+    for i in driver.work_size..driver.n {
+        work.lane_mut(i)[..size].fill(0);
+    }
+
+    // Step 2: IFFT on work buffer.
+    ifft_dit_decode8_with_plan(
+        work,
+        size,
+        ifft_plan,
+        tables,
+        driver.n,
+        &mut scratch[..size],
+    );
+
+    // Step 3: Formal derivative.
+    compute_formal_derivative(work, driver.n, size);
+
+    // Step 4: FFT on work buffer.
+    fft_dit_decode8_with_plan(
+        work,
+        size,
+        fft_plan,
+        tables,
+        driver.n,
+        &mut scratch[..size],
+        needed,
+    );
+
     Ok(())
+}
+
+/// Reconstruct 64 KiB GF8 chunks across contiguous Rayon groups, reusing each
+/// worker thread's `DecodeBuffers` while sharing the immutable `DecodePlan`.
+#[cfg(feature = "std")]
+#[allow(clippy::too_many_arguments)]
+fn reconstruct_chunks_parallel(
+    driver: &LeopardGf8DecodeDriver,
+    present: &[bool],
+    outputs: &mut [&mut [u8]],
+    input_data: &[Option<&[u8]>],
+    plan: &DecodePlan,
+    tables: &LeopardGf8Tables,
+    missing: &[(usize, usize, u8)],
+    needed: Option<&[bool; 2 * super::ORDER8]>,
+    max_parallel_jobs: usize,
+) -> Result<(), Error> {
+    use rayon::prelude::*;
+
+    let chunk_count = driver.shard_size.div_ceil(driver.chunk_size);
+    let available_jobs = rayon::current_num_threads().max(1);
+    let max_jobs = if max_parallel_jobs == 0 {
+        available_jobs
+    } else {
+        max_parallel_jobs.min(available_jobs).max(1)
+    };
+    let chunks_per_job = chunk_count.div_ceil(max_jobs).max(1);
+    let group_bytes = chunks_per_job.saturating_mul(driver.chunk_size);
+
+    let mut per_shard_groups: Vec<_> = outputs
+        .iter_mut()
+        .enumerate()
+        .filter(|(i, out)| !present[*i] && !out.is_empty())
+        .map(|(_, out)| out.chunks_mut(group_bytes))
+        .collect();
+
+    let mut jobs = Vec::with_capacity(chunk_count.div_ceil(chunks_per_job));
+    let mut offset = 0usize;
+    while offset < driver.shard_size {
+        let end = offset.saturating_add(group_bytes).min(driver.shard_size);
+        let slices: Vec<&mut [u8]> = per_shard_groups
+            .iter_mut()
+            .map(|it| it.next().expect("group count matches shard length"))
+            .collect();
+        jobs.push((offset, end, slices));
+        offset = end;
+    }
+    drop(per_shard_groups);
+
+    jobs.par_iter_mut()
+        .try_for_each(|(start, group_end, group_out)| {
+            let start = *start;
+            let group_end = *group_end;
+            with_decode_buffers(driver, |buffers| {
+                let mut offset = start;
+                while offset < group_end {
+                    let end = (offset + driver.chunk_size).min(group_end);
+                    let size = end - offset;
+                    compute_reconstruct_chunk(
+                        buffers, offset, end, size, present, input_data, driver, tables, plan,
+                        needed,
+                    )?;
+                    for (k, &(_, work_idx, inv_err)) in missing.iter().enumerate() {
+                        mulgf8(
+                            &mut group_out[k][offset - start..end - start],
+                            &buffers.work.lane(work_idx)[..size],
+                            inv_err,
+                            tables,
+                        );
+                    }
+                    offset = end;
+                }
+                Ok(())
+            })
+        })
 }
 
 /// IFFT for the decode path using `FlatWork`.
@@ -833,38 +986,45 @@ mod decode_cache_tests {
         let mut present = vec![true; 14];
         present[0] = false;
         let small = build_leopard_gf8_decode_driver(10, 4, WORK_SIZE8).unwrap();
-        with_decode_resources(&present, &small, tables, |_, _| ());
-        DECODE_CACHE.with(|cache| {
-            let cache = cache.borrow();
-            assert!(cache.plan.as_ref().unwrap().retained_bytes() <= MAX_CACHED_DECODE_PLAN_BYTES);
+        with_decode_plan(&present, &small, tables, |_| {
+            with_decode_buffers(&small, |_| ());
+        });
+        DECODE_PLAN_CACHE.with(|cache| {
             assert!(
-                cache.buffers.as_ref().unwrap().retained_bytes() <= MAX_CACHED_DECODE_WORK_BYTES
+                cache.borrow().as_ref().unwrap().retained_bytes() <= MAX_CACHED_DECODE_PLAN_BYTES
+            );
+        });
+        DECODE_BUFFER_CACHE.with(|cache| {
+            assert!(
+                cache.borrow().as_ref().unwrap().retained_bytes() <= MAX_CACHED_DECODE_WORK_BYTES
             );
         });
 
         let mut large_present = vec![true; 256];
         large_present[0] = false;
         let large = build_leopard_gf8_decode_driver(252, 4, WORK_SIZE8).unwrap();
-        with_decode_resources(&large_present, &large, tables, |_, buffers| {
-            assert!(buffers.retained_bytes() > MAX_CACHED_DECODE_WORK_BYTES);
+        with_decode_plan(&large_present, &large, tables, |_| {
+            with_decode_buffers(&large, |buffers| {
+                assert!(buffers.retained_bytes() > MAX_CACHED_DECODE_WORK_BYTES);
+            });
         });
-        DECODE_CACHE.with(|cache| {
-            let cache = cache.borrow();
-            assert!(cache.plan.as_ref().unwrap().retained_bytes() <= MAX_CACHED_DECODE_PLAN_BYTES);
-            assert!(cache.buffers.as_ref().unwrap().matches(&small));
+        DECODE_PLAN_CACHE.with(|cache| {
+            assert!(
+                cache.borrow().as_ref().unwrap().retained_bytes() <= MAX_CACHED_DECODE_PLAN_BYTES
+            );
+        });
+        DECODE_BUFFER_CACHE.with(|cache| {
+            assert!(cache.borrow().as_ref().unwrap().matches(&small));
         });
     }
 
     #[test]
     fn reentrant_resource_use_falls_back_to_separate_initialized_storage() {
-        let tables = init_leopard_gf8_tables();
-        let mut present = vec![true; 14];
-        present[0] = false;
         let driver = build_leopard_gf8_decode_driver(10, 4, 64).unwrap();
-        with_decode_resources(&present, &driver, tables, |_, outer| {
+        with_decode_buffers(&driver, |outer| {
             outer.work.lane_mut(0).fill(0x7b);
             let outer_ptr = outer.work.lane(0).as_ptr();
-            with_decode_resources(&present, &driver, tables, |_, inner| {
+            with_decode_buffers(&driver, |inner| {
                 assert_ne!(inner.work.lane(0).as_ptr(), outer_ptr);
                 assert!(inner.work.lane(0).iter().all(|byte| *byte == 0));
             });

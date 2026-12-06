@@ -134,6 +134,14 @@ pub struct CodecOptions {
     /// Maximum number of parallel jobs for encode/decode operations.
     /// `0` means automatic (uses `available_parallelism()`). Default: `0`.
     pub max_parallel_jobs: usize,
+    /// Minimum shard size in bytes before parallel execution is considered.
+    /// `0` uses the default policy threshold (or `RS_PARALLEL_POLICY_MIN_PARALLEL_SHARD_BYTES`).
+    /// Mirrors `klauspost/reedsolomon`'s `WithMinSplitSize`. Default: `0`.
+    pub min_parallel_shard_bytes: usize,
+    /// Minimum bytes processed per parallel job when partitioning work.
+    /// `0` uses the default policy threshold (or `RS_PARALLEL_POLICY_MIN_BYTES_PER_JOB`).
+    /// Default: `0`.
+    pub min_bytes_per_job: usize,
 }
 
 impl Default for CodecOptions {
@@ -147,6 +155,8 @@ impl Default for CodecOptions {
             leopard_mode: LeopardMode::Disabled,
             matrix_mode: MatrixMode::Vandermonde,
             max_parallel_jobs: 0,
+            min_parallel_shard_bytes: 0,
+            min_bytes_per_job: 0,
         }
     }
 }
@@ -217,6 +227,36 @@ impl CodecOptionsBuilder {
     /// Set the maximum number of parallel jobs. `0` for automatic.
     pub fn max_parallel_jobs(mut self, jobs: usize) -> Self {
         self.options.max_parallel_jobs = jobs;
+        self
+    }
+
+    /// Set the minimum shard size in bytes required to enable parallel execution.
+    /// `0` uses the default policy threshold. Mirrors `klauspost/reedsolomon`'s
+    /// `WithMinSplitSize`.
+    pub fn min_parallel_shard_bytes(mut self, bytes: usize) -> Self {
+        self.options.min_parallel_shard_bytes = bytes;
+        self
+    }
+
+    /// Set the minimum bytes per parallel job. `0` uses the default policy threshold.
+    pub fn min_bytes_per_job(mut self, bytes: usize) -> Self {
+        self.options.min_bytes_per_job = bytes;
+        self
+    }
+
+    /// Automatically size `max_parallel_jobs` for an expected shard size in bytes.
+    ///
+    /// Mirrors `klauspost/reedsolomon`'s `WithAutoGoroutines(shardSize)`:
+    /// small shards (`< 64 KiB`) run serially (`max_parallel_jobs = 1`), while
+    /// larger shards scale at one job per `64 KiB` (clamped at runtime by
+    /// `available_parallelism()`).
+    pub fn auto_parallel_for_shard_size(mut self, shard_size: usize) -> Self {
+        let target_jobs = if shard_size < super::CODE_SLICE_DEFAULT_CHUNK_BYTES {
+            1
+        } else {
+            (shard_size / super::CODE_SLICE_DEFAULT_CHUNK_BYTES).max(1)
+        };
+        self.options.max_parallel_jobs = target_jobs;
         self
     }
 

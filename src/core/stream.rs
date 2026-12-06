@@ -1431,6 +1431,222 @@ impl super::ReedSolomon<crate::galois_8::Field> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// StreamCodec — ergonomic NewStream()-style facade with built-in workspace reuse
+// ---------------------------------------------------------------------------
+
+/// High-level streaming Reed-Solomon encoder/decoder mirroring
+/// `klauspost/reedsolomon`'s `NewStream()` / `StreamEncoder` / `StreamDecoder`.
+///
+/// Bundles a Classic GF(2^8) [`ReedSolomon`](crate::galois_8::ReedSolomon),
+/// [`StreamOptions`], and a reusable [`StreamWorkspace`] so repeated stream
+/// operations automatically reuse scratch buffers and decode plans without
+/// passing options and workspaces on every call.
+///
+/// Each concurrent streaming operation should own its own `StreamCodec`
+/// instance (or call the stateless `ReedSolomon::*_stream*` methods directly).
+///
+/// # Example
+///
+/// ```
+/// use rustfs_erasure_codec::stream::{StreamCodec, StreamOptions};
+/// use std::io::Cursor;
+///
+/// let mut stream = StreamCodec::new(4, 2)?;
+/// let payload = vec![42u8; 1000];
+/// let mut data_shards = vec![Vec::new(); 4];
+/// stream.split(&mut Cursor::new(&payload), &mut data_shards, payload.len() as u64)?;
+///
+/// let mut data_readers: Vec<&[u8]> = data_shards.iter().map(Vec::as_slice).collect();
+/// let mut parity_shards = vec![Vec::new(); 2];
+/// stream.encode(&mut data_readers, &mut parity_shards)?;
+///
+/// let mut all_readers: Vec<&[u8]> = data_shards
+///     .iter()
+///     .chain(parity_shards.iter())
+///     .map(Vec::as_slice)
+///     .collect();
+/// assert!(stream.verify(&mut all_readers)?);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+pub struct StreamCodec {
+    codec: crate::galois_8::ReedSolomon,
+    options: StreamOptions,
+    workspace: StreamWorkspace,
+}
+
+impl core::fmt::Debug for StreamCodec {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("StreamCodec")
+            .field("data_shards", &self.codec.data_shard_count())
+            .field("parity_shards", &self.codec.parity_shard_count())
+            .field("options", &self.options)
+            .finish()
+    }
+}
+
+impl StreamCodec {
+    /// Construct a new `StreamCodec` with default codec and stream options.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::Error`] if shard counts are invalid.
+    pub fn new(data_shards: usize, parity_shards: usize) -> Result<Self, crate::Error> {
+        Self::with_options(
+            data_shards,
+            parity_shards,
+            crate::CodecOptions::default(),
+            StreamOptions::default(),
+        )
+    }
+
+    /// Construct a new `StreamCodec` with explicit [`CodecOptions`](crate::CodecOptions)
+    /// and [`StreamOptions`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::Error::UnsupportedCodecFamily`] if the resolved codec
+    /// family is a Leopard family (streaming only supports Classic GF(2^8)).
+    pub fn with_options(
+        data_shards: usize,
+        parity_shards: usize,
+        codec_options: crate::CodecOptions,
+        stream_options: StreamOptions,
+    ) -> Result<Self, crate::Error> {
+        let codec =
+            crate::galois_8::ReedSolomon::with_options(data_shards, parity_shards, codec_options)?;
+        Self::from_codec(codec, stream_options)
+    }
+
+    /// Wrap an existing Classic GF(2^8) [`ReedSolomon`](crate::galois_8::ReedSolomon)
+    /// in a `StreamCodec`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::Error::UnsupportedCodecFamily`] for Leopard codecs.
+    pub fn from_codec(
+        codec: crate::galois_8::ReedSolomon,
+        options: StreamOptions,
+    ) -> Result<Self, crate::Error> {
+        if codec.is_leopard_family() {
+            return Err(crate::Error::UnsupportedCodecFamily);
+        }
+        Ok(Self {
+            codec,
+            options,
+            workspace: StreamWorkspace::new(),
+        })
+    }
+
+    /// Borrow the underlying [`ReedSolomon`](crate::galois_8::ReedSolomon) codec.
+    #[inline]
+    pub fn codec(&self) -> &crate::galois_8::ReedSolomon {
+        &self.codec
+    }
+
+    /// Borrow the active [`StreamOptions`].
+    #[inline]
+    pub fn options(&self) -> &StreamOptions {
+        &self.options
+    }
+
+    /// Mutably borrow the active [`StreamOptions`].
+    #[inline]
+    pub fn options_mut(&mut self) -> &mut StreamOptions {
+        &mut self.options
+    }
+
+    /// Release retained scratch buffers and cached recovery plans.
+    pub fn clear_workspace(&mut self) {
+        self.workspace.clear();
+    }
+
+    /// Returns the number of data shards.
+    #[inline]
+    pub fn data_shard_count(&self) -> usize {
+        self.codec.data_shard_count()
+    }
+
+    /// Returns the number of parity shards.
+    #[inline]
+    pub fn parity_shard_count(&self) -> usize {
+        self.codec.parity_shard_count()
+    }
+
+    /// Returns the total number of shards (data + parity).
+    #[inline]
+    pub fn total_shard_count(&self) -> usize {
+        self.codec.total_shard_count()
+    }
+
+    /// Encode data streams into parity streams using the internal workspace.
+    pub fn encode(
+        &mut self,
+        data: &mut [impl std::io::Read + Send],
+        parity: &mut [impl std::io::Write + Send],
+    ) -> Result<(), StreamError> {
+        self.codec
+            .encode_stream_with_workspace(data, parity, &self.options, &mut self.workspace)
+    }
+
+    /// Verify all shard streams using the internal workspace.
+    pub fn verify(
+        &mut self,
+        shards: &mut [impl std::io::Read + Send],
+    ) -> Result<bool, StreamError> {
+        self.codec
+            .verify_stream_with_workspace(shards, &self.options, &mut self.workspace)
+    }
+
+    /// Reconstruct all missing shards from independent readers into writers.
+    pub fn reconstruct<R: std::io::Read + Send, W: std::io::Write + Send>(
+        &mut self,
+        readers: &mut [Option<R>],
+        writers: &mut [Option<W>],
+    ) -> Result<(), StreamError> {
+        self.codec.reconstruct_stream_from_with_workspace(
+            readers,
+            writers,
+            &self.options,
+            &mut self.workspace,
+        )
+    }
+
+    /// Reconstruct only missing data shards from independent readers into writers.
+    pub fn reconstruct_data<R: std::io::Read + Send, W: std::io::Write + Send>(
+        &mut self,
+        readers: &mut [Option<R>],
+        writers: &mut [Option<W>],
+    ) -> Result<(), StreamError> {
+        self.codec.reconstruct_data_stream_from_with_workspace(
+            readers,
+            writers,
+            &self.options,
+            &mut self.workspace,
+        )
+    }
+
+    /// Stream-split `size` bytes from `data` into `data_shard_count()` writers.
+    pub fn split<R: std::io::Read, W: std::io::Write>(
+        &self,
+        data: &mut R,
+        dst: &mut [W],
+        size: u64,
+    ) -> Result<(), StreamError> {
+        self.codec.split_stream(data, dst, size, &self.options)
+    }
+
+    /// Stream-join `data_shard_count()` shard readers into `dst`, writing `out_size` bytes.
+    pub fn join<R: std::io::Read, W: std::io::Write>(
+        &self,
+        dst: &mut W,
+        shards: &mut [R],
+        out_size: u64,
+    ) -> Result<(), StreamError> {
+        self.codec.join_stream(dst, shards, out_size, &self.options)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

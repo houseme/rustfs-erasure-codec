@@ -267,6 +267,7 @@ assert!(slots[5].is_present());
 
 主要入口：
 
+- `stream::StreamCodec`：类似 Go `NewStream()` 的高层封装，内置 `StreamOptions` 与可复用 `StreamWorkspace`
 - `encode_stream(...)`
 - `verify_stream(...)`
 - `reconstruct_stream_from(...)`：独立 `Option<Read>` / `Option<Write>` 输入输出
@@ -320,6 +321,7 @@ assert!(slots[5].is_present());
 - `inversion_cache_capacity`
 - `inversion_cache_max_bytes`
 - `max_parallel_jobs`
+- `min_parallel_shard_bytes` / `min_bytes_per_job` / `CodecOptionsBuilder::auto_parallel_for_shard_size(...)`
 
 Classic 逆矩阵缓存同时受条目数和字节预算限制，每个 codec 默认预算为 8 MiB。
 `inversion_cache_max_bytes(0)` 选择默认预算，正数设置具体字节数。

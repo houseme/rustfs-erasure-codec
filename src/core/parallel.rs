@@ -374,6 +374,12 @@ impl<F: Field> ReedSolomon<F> {
         options: super::CodecOptions,
     ) -> RuntimeParallelPolicyCache {
         let mut data = ParallelPolicy::default().with_env_overrides();
+        if options.min_parallel_shard_bytes > 0 {
+            data.min_parallel_shard_bytes = options.min_parallel_shard_bytes;
+        }
+        if options.min_bytes_per_job > 0 {
+            data.min_bytes_per_job = options.min_bytes_per_job;
+        }
         if options.max_parallel_jobs > 0 {
             data.max_jobs = options.max_parallel_jobs;
         }

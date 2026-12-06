@@ -476,3 +476,182 @@ fn stream_workspace_alternates_all_and_data_only_and_parallel_blocks() {
         StreamErrorKind::Codec(Error::InvalidShardFlags)
     ));
 }
+
+#[test]
+fn codec_options_parallel_tuning_overrides_policy_without_env() {
+    let custom = galois_8::ReedSolomon::with_options(
+        10,
+        4,
+        CodecOptions::builder()
+            .min_parallel_shard_bytes(32 * 1024)
+            .min_bytes_per_job(16 * 1024)
+            .max_parallel_jobs(3)
+            .build(),
+    )
+    .unwrap();
+    let policy = custom.effective_parallel_policy();
+    assert_eq!(policy.min_parallel_shard_bytes, 32 * 1024);
+    assert_eq!(policy.min_bytes_per_job, 16 * 1024);
+    assert_eq!(policy.max_jobs, 3);
+
+    // Small expected shard size (< 64 KiB) forces serial execution.
+    let small_auto = galois_8::ReedSolomon::with_options(
+        10,
+        4,
+        CodecOptions::builder()
+            .auto_parallel_for_shard_size(16 * 1024)
+            .build(),
+    )
+    .unwrap();
+    assert_eq!(small_auto.effective_parallel_policy().max_jobs, 1);
+
+    // 256 KiB expected shard size selects 4 jobs.
+    let large_auto = galois_8::ReedSolomon::with_options(
+        10,
+        4,
+        CodecOptions::builder()
+            .auto_parallel_for_shard_size(256 * 1024)
+            .build(),
+    )
+    .unwrap();
+    assert_eq!(large_auto.effective_parallel_policy().max_jobs, 4);
+}
+
+#[test]
+fn leopard_gf8_parallel_multichunk_decode_matches_serial_and_pruning() {
+    // 320 KiB = 5 * 64 KiB chunks (>= PARALLEL_MIN_SHARD_BYTES) => exercises Leopard GF8 parallel chunk decode.
+    let shard_size = 320 * 1024;
+    let data_shards = 16;
+    let parity_shards = 8;
+    let total = data_shards + parity_shards;
+
+    let rs_par = galois_8::ReedSolomon::with_options(
+        data_shards,
+        parity_shards,
+        CodecOptions::builder()
+            .codec_family(CodecFamily::LeopardGF8)
+            .max_parallel_jobs(4)
+            .build(),
+    )
+    .unwrap();
+    let rs_ser = galois_8::ReedSolomon::with_options(
+        data_shards,
+        parity_shards,
+        CodecOptions::builder()
+            .codec_family(CodecFamily::LeopardGF8)
+            .max_parallel_jobs(1)
+            .build(),
+    )
+    .unwrap();
+
+    let mut shards: Vec<Vec<u8>> = (0..data_shards)
+        .map(|i| pattern_bytes(shard_size, i + 5))
+        .collect();
+    shards.extend((0..parity_shards).map(|_| vec![0u8; shard_size]));
+    rs_par.encode(&mut shards).unwrap();
+    let original = shards.clone();
+
+    let erasures = [0usize, 5, 15, 16, 23];
+    let mut damaged_par: Vec<Option<Vec<u8>>> = original.iter().cloned().map(Some).collect();
+    for &idx in &erasures {
+        damaged_par[idx] = None;
+    }
+    let mut damaged_ser = damaged_par.clone();
+
+    // Full parallel vs serial recovery.
+    rs_par.reconstruct_opt(&mut damaged_par).unwrap();
+    rs_ser.reconstruct_opt(&mut damaged_ser).unwrap();
+    assert_eq!(damaged_par, damaged_ser);
+    for (idx, shard) in damaged_par.iter().enumerate() {
+        assert_eq!(shard.as_deref(), Some(original[idx].as_slice()));
+    }
+
+    // Sparse single-target parallel recovery (exercises FFT pruning + Rayon).
+    let mut sparse: Vec<Option<Vec<u8>>> = original.iter().cloned().map(Some).collect();
+    for &idx in &erasures {
+        sparse[idx] = None;
+    }
+    let mut required = vec![false; total];
+    required[15] = true;
+    rs_par.reconstruct_some_opt(&mut sparse, &required).unwrap();
+    assert_eq!(sparse[15].as_deref(), Some(original[15].as_slice()));
+    assert!(sparse[0].is_none());
+    assert!(sparse[23].is_none());
+}
+
+#[test]
+fn stream_codec_facade_roundtrips_and_rejects_leopard() {
+    use rustfs_erasure_codec::stream::StreamCodec;
+
+    // Leopard codecs are rejected up front.
+    let err = StreamCodec::with_options(
+        4,
+        2,
+        CodecOptions::builder()
+            .codec_family(CodecFamily::LeopardGF8)
+            .build(),
+        StreamOptions::default(),
+    )
+    .unwrap_err();
+    assert_eq!(err, Error::UnsupportedCodecFamily);
+
+    let mut sc = StreamCodec::with_options(
+        4,
+        2,
+        CodecOptions::default(),
+        StreamOptions::new()
+            .with_block_size(2048)
+            .with_read_io_mode(StreamIoMode::Parallel)
+            .with_write_io_mode(StreamIoMode::Serial),
+    )
+    .unwrap();
+    assert_eq!(sc.data_shard_count(), 4);
+    assert_eq!(sc.parity_shard_count(), 2);
+    assert_eq!(sc.total_shard_count(), 6);
+
+    let payload = pattern_bytes(11_111, 9);
+    let mut data_shards = vec![Vec::new(); 4];
+    sc.split(
+        &mut Cursor::new(payload.as_slice()),
+        &mut data_shards,
+        payload.len() as u64,
+    )
+    .unwrap();
+
+    let mut data_readers: Vec<&[u8]> = data_shards.iter().map(Vec::as_slice).collect();
+    let mut parity_shards = vec![Vec::new(); 2];
+    sc.encode(&mut data_readers, &mut parity_shards).unwrap();
+
+    let mut all_readers: Vec<&[u8]> = data_shards
+        .iter()
+        .chain(parity_shards.iter())
+        .map(Vec::as_slice)
+        .collect();
+    assert!(sc.verify(&mut all_readers).unwrap());
+
+    // Data-only recovery.
+    let mut readers: Vec<Option<&[u8]>> = vec![
+        None,
+        Some(data_shards[1].as_slice()),
+        Some(data_shards[2].as_slice()),
+        Some(data_shards[3].as_slice()),
+        None,
+        Some(parity_shards[1].as_slice()),
+    ];
+    let mut writers: Vec<Option<Vec<u8>>> = vec![Some(Vec::new()), None, None, None];
+    sc.reconstruct_data(&mut readers, &mut writers).unwrap();
+    assert_eq!(writers[0].as_deref(), Some(data_shards[0].as_slice()));
+
+    // Join back and clear workspace.
+    let mut join_in: Vec<&[u8]> = vec![
+        writers[0].as_deref().unwrap(),
+        data_shards[1].as_slice(),
+        data_shards[2].as_slice(),
+        data_shards[3].as_slice(),
+    ];
+    let mut rebuilt = Vec::new();
+    sc.join(&mut rebuilt, &mut join_in, payload.len() as u64)
+        .unwrap();
+    assert_eq!(rebuilt, payload);
+    sc.clear_workspace();
+}
