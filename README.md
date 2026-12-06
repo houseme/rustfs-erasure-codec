@@ -428,9 +428,11 @@ independently. Oversized plans can be shared by the current callers, with their
 storage released when those callers finish using them.
 
 For more than 256 shards with at most eight erasures, a GF16 plan key stores
-only the erased data and parity indices. Other layouts use the presence mask.
+only the erased data and parity indices. Wider layouts with more erasures
+use a packed bitmap, and layouts of at most 256 shards use the presence mask.
 Warm lookups borrow the selected representation and hash it before taking the
-shared cache mutex. Misses reuse that hash for rechecks and insertion.
+shared cache mutex. Bitmap construction uses stack scratch. Misses reuse that
+hash for rechecks and insertion.
 
 Parallel-policy environment variables:
 

@@ -304,19 +304,28 @@ const INLINE_PRESENCE: usize = 256;
 
 #[cfg(feature = "std")]
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum DecodeErasures<Indices, Presence> {
+enum DecodeErasures<Indices, Presence, Bitmap> {
     Sparse(Indices, Indices),
     Dense(Presence),
+    Packed(Bitmap),
 }
 
 #[cfg(feature = "std")]
 type DecodePlanKey = (
     usize,
     usize,
-    DecodeErasures<SmallVec<[usize; INLINE_ERASURE_INDICES]>, SmallVec<[bool; INLINE_PRESENCE]>>,
+    DecodeErasures<
+        SmallVec<[usize; INLINE_ERASURE_INDICES]>,
+        SmallVec<[bool; INLINE_PRESENCE]>,
+        Box<[u64]>,
+    >,
 );
 #[cfg(feature = "std")]
-type BorrowedDecodePlanKey<'a> = (usize, usize, DecodeErasures<&'a [usize], &'a [bool]>);
+type BorrowedDecodePlanKey<'a> = (
+    usize,
+    usize,
+    DecodeErasures<&'a [usize], &'a [bool], &'a [u64]>,
+);
 
 #[cfg(feature = "std")]
 fn borrowed_decode_key(key: &DecodePlanKey) -> BorrowedDecodePlanKey<'_> {
@@ -325,6 +334,7 @@ fn borrowed_decode_key(key: &DecodePlanKey) -> BorrowedDecodePlanKey<'_> {
             DecodeErasures::Sparse(parity.as_slice(), data.as_slice())
         }
         DecodeErasures::Dense(present) => DecodeErasures::Dense(present.as_slice()),
+        DecodeErasures::Packed(words) => DecodeErasures::Packed(words.as_ref()),
     };
     (key.0, key.1, erasures)
 }
@@ -337,24 +347,20 @@ fn own_decode_key((data, parity, erasures): BorrowedDecodePlanKey<'_>) -> Decode
             SmallVec::from_slice(missing_data),
         ),
         DecodeErasures::Dense(present) => DecodeErasures::Dense(SmallVec::from_slice(present)),
+        DecodeErasures::Packed(words) => DecodeErasures::Packed(words.into()),
     };
     (data, parity, erasures)
 }
 
 #[cfg(feature = "std")]
-fn decode_key_erasures<'a>(
-    present: &'a [bool],
-    missing_parity: &'a [usize],
-    missing_data: &'a [usize],
-) -> DecodeErasures<&'a [usize], &'a [bool]> {
-    // Reuse the sorted lists already needed by the locator when they fit
-    // inline. Keep the bounded byte-per-shard key for denser patterns.
-    if present.len() > INLINE_PRESENCE
-        && missing_parity.len() + missing_data.len() <= INLINE_ERASURE_INDICES
-    {
-        DecodeErasures::Sparse(missing_parity, missing_data)
-    } else {
-        DecodeErasures::Dense(present)
+const BITMAP_WORD_BITS: usize = u64::BITS as usize;
+#[cfg(feature = "std")]
+const SMALL_BITMAP_WORDS: usize = 64;
+
+#[cfg(feature = "std")]
+fn pack_erasures(words: &mut [u64], missing_parity: &[usize], missing_data: &[usize]) {
+    for &index in missing_parity.iter().chain(missing_data) {
+        words[index / BITMAP_WORD_BITS] |= 1 << (index % BITMAP_WORD_BITS);
     }
 }
 
@@ -386,6 +392,7 @@ fn decode_key_bytes(key: &DecodePlanKey) -> usize {
     let bytes = match &key.2 {
         DecodeErasures::Sparse(parity, data) => heap_bytes(parity).saturating_add(heap_bytes(data)),
         DecodeErasures::Dense(present) => heap_bytes(present),
+        DecodeErasures::Packed(words) => core::mem::size_of_val(words.as_ref()),
     };
     core::mem::size_of::<DecodePlanKey>().saturating_add(bytes)
 }
@@ -741,6 +748,39 @@ fn build_decode_plan(
     }
 }
 
+#[cfg(feature = "std")]
+fn lookup_decode_plan(
+    shared: &SharedDecodePlanCache,
+    borrowed: BorrowedDecodePlanKey<'_>,
+    build: impl FnOnce() -> LeopardGf16DecodePlan,
+) -> alloc::sync::Arc<LeopardGf16DecodePlan> {
+    use core::hash::BuildHasher;
+
+    // Borrowed and owned keys hash their contents identically. Own the key
+    // only on a miss, after hashing outside the mutex.
+    let hash = shared.hash_builder.hash_one(borrowed);
+    if let Some(plan) = shared.get_hashed(hash, borrowed) {
+        return plan;
+    }
+    shared.get_or_build(hash, own_decode_key(borrowed), build)
+}
+
+#[cfg(feature = "std")]
+#[inline(never)]
+fn lookup_packed_decode_plan<const WORDS: usize>(
+    shared: &SharedDecodePlanCache,
+    data: usize,
+    parity: usize,
+    missing_parity: &[usize],
+    missing_data: &[usize],
+    build: impl FnOnce() -> LeopardGf16DecodePlan,
+) -> alloc::sync::Arc<LeopardGf16DecodePlan> {
+    let mut bitmap = [0; WORDS];
+    let words = &mut bitmap[..(data + parity).div_ceil(BITMAP_WORD_BITS)];
+    pack_erasures(words, missing_parity, missing_data);
+    lookup_decode_plan(shared, (data, parity, DecodeErasures::Packed(words)), build)
+}
+
 /// Memoise plans by shard counts and the complete erasure pattern.
 #[cfg(feature = "std")]
 fn decode_plan_for(
@@ -750,27 +790,48 @@ fn decode_plan_for(
     missing_data: &[usize],
     tables: &LeopardGf16Tables,
 ) -> alloc::sync::Arc<LeopardGf16DecodePlan> {
-    use core::hash::BuildHasher;
     use std::sync::OnceLock;
 
     const MAX_CACHED_PLAN_BYTES: usize = 8 * 1024 * 1024;
     static CACHE: OnceLock<SharedDecodePlanCache> = OnceLock::new();
-
     let shared = CACHE.get_or_init(|| SharedDecodePlanCache::new(MAX_CACHED_PLAN_BYTES));
-    // Own the key only on a miss. The borrowed tuple hashes like the owned
-    // key because SmallVec hashes its slice. Hashing runs outside the mutex.
-    let borrowed = (
-        driver.data_shards,
-        driver.parity_shards,
-        decode_key_erasures(present, missing_parity, missing_data),
-    );
-    let hash = shared.hash_builder.hash_one(borrowed);
-    if let Some(plan) = shared.get_hashed(hash, borrowed) {
-        return plan;
+    let (data, parity) = (driver.data_shards, driver.parity_shards);
+    let build = || build_decode_plan(driver, present, missing_parity, missing_data, tables);
+    if present.len() <= INLINE_PRESENCE {
+        lookup_decode_plan(
+            shared,
+            (data, parity, DecodeErasures::Dense(present)),
+            build,
+        )
+    } else if missing_parity.len() + missing_data.len() <= INLINE_ERASURE_INDICES {
+        lookup_decode_plan(
+            shared,
+            (
+                data,
+                parity,
+                DecodeErasures::Sparse(missing_parity, missing_data),
+            ),
+            build,
+        )
+    } else if present.len() <= SMALL_BITMAP_WORDS * BITMAP_WORD_BITS {
+        lookup_packed_decode_plan::<SMALL_BITMAP_WORDS>(
+            shared,
+            data,
+            parity,
+            missing_parity,
+            missing_data,
+            build,
+        )
+    } else {
+        lookup_packed_decode_plan::<{ ORDER16 / BITMAP_WORD_BITS }>(
+            shared,
+            data,
+            parity,
+            missing_parity,
+            missing_data,
+            build,
+        )
     }
-    shared.get_or_build(hash, own_decode_key(borrowed), || {
-        build_decode_plan(driver, present, missing_parity, missing_data, tables)
-    })
 }
 
 #[cfg(all(test, feature = "std"))]
@@ -1542,7 +1603,14 @@ mod decode_plan_budget_tests {
             &[missing],
             init_leopard_gf16_tables(),
         );
-        ((data, 4, DecodeErasures::Dense(present)), Arc::new(plan))
+        let erasures = if present.len() <= INLINE_PRESENCE {
+            DecodeErasures::Dense(present)
+        } else {
+            let mut words = vec![0; present.len().div_ceil(BITMAP_WORD_BITS)];
+            pack_erasures(&mut words, &[], &[missing]);
+            DecodeErasures::Packed(words.into_boxed_slice())
+        };
+        ((data, 4, erasures), Arc::new(plan))
     }
 
     fn insert(
@@ -1595,7 +1663,7 @@ mod decode_plan_budget_tests {
         let cache = SharedDecodePlanCache::new(small_bytes);
         insert(&cache, small_key.clone(), small.clone());
         let (large_key, large) = plan(300, 0);
-        assert!(matches!(&large_key.2, DecodeErasures::Dense(present) if present.spilled()));
+        assert!(matches!(&large_key.2, DecodeErasures::Packed(words) if words.len() == 5));
         assert!(large.retained_bytes() > small_bytes);
         assert!(Arc::ptr_eq(
             &insert(&cache, large_key.clone(), large.clone()),

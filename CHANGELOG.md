@@ -27,6 +27,8 @@ All notable changes to this project are documented in this file.
   positions still fit within the existing 4,096 lookup budget.
 - Key wide GF16 decode plans by their erasure indices when at most eight shards
   are missing. This avoids owning a full presence mask for those plans.
+- Pack wide GF16 keys with more erasures into a bitmap and build the lookup key
+  in stack scratch.
 - Use a layout-sized Walsh transform to build GF16 locators outside the sparse
   budget for transform widths up to 8,192 positions.
 - Add `ReedSolomon::shard_size_multiple()`, `join_to_writer()`, `with_par1_matrix()`,

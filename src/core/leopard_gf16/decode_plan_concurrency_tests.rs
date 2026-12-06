@@ -52,6 +52,12 @@ fn dense_key(data: usize, missing: usize) -> DecodePlanKey {
     (data, 4, DecodeErasures::Dense(present))
 }
 
+fn packed_key(data: usize, missing: usize) -> DecodePlanKey {
+    let mut words = vec![0; (data + 4).div_ceil(BITMAP_WORD_BITS)];
+    pack_erasures(&mut words, &[], &[missing]);
+    (data, 4, DecodeErasures::Packed(words.into_boxed_slice()))
+}
+
 fn key(data: usize, missing: usize) -> DecodePlanKey {
     if data + 4 > INLINE_PRESENCE {
         own_decode_key((data, 4, DecodeErasures::Sparse(&[], &[missing])))
@@ -64,6 +70,9 @@ fn build(key: &DecodePlanKey) -> LeopardGf16DecodePlan {
     let driver = build_leopard_gf16_decode_driver(key.0, key.1, 64).unwrap();
     let present = match &key.2 {
         DecodeErasures::Dense(present) => present.to_vec(),
+        DecodeErasures::Packed(words) => (0..key.0 + key.1)
+            .map(|index| words[index / BITMAP_WORD_BITS] & (1 << (index % BITMAP_WORD_BITS)) == 0)
+            .collect(),
         DecodeErasures::Sparse(parity, data) => {
             let mut present = vec![true; key.0 + key.1];
             for &index in parity.iter().chain(data) {
@@ -276,13 +285,14 @@ fn registration_key_bytes_are_bounded_and_reclaimed_after_owners_drop() {
     let mut cache =
         DecodePlanCache::with_hasher(8 * 1024 * 1024, hashlink::DefaultHashBuilder::default());
     let mut owners = Vec::new();
-    let slots = MAX_PENDING_DECODE_KEY_BYTES / decode_key_bytes(&dense_key(20000, 0).clone());
+    let slots =
+        MAX_PENDING_DECODE_KEY_BYTES / decode_key_bytes(&packed_key(ORDER16 - 4, 0).clone());
     assert!(slots > 0 && slots < MAX_PENDING_DECODE_PLANS);
     for pattern in 0..slots {
-        let key = dense_key(20000, pattern);
+        let key = packed_key(ORDER16 - 4, pattern);
         owners.push(cache.pending_for(&key).unwrap());
     }
-    let extra = dense_key(20000, slots);
+    let extra = packed_key(ORDER16 - 4, slots);
     assert!(cache.pending_for(&extra).is_none());
     let bytes: usize = cache
         .pending
@@ -294,7 +304,9 @@ fn registration_key_bytes_are_bounded_and_reclaimed_after_owners_drop() {
     let oversized = (
         MAX_PENDING_DECODE_KEY_BYTES,
         1,
-        DecodeErasures::Dense(SmallVec::from_elem(true, MAX_PENDING_DECODE_KEY_BYTES)),
+        DecodeErasures::Packed(
+            vec![0; MAX_PENDING_DECODE_KEY_BYTES / core::mem::size_of::<u64>()].into_boxed_slice(),
+        ),
     );
     assert!(cache.pending_for(&oversized).is_none());
     drop(owners);
@@ -319,7 +331,7 @@ fn completion_of_an_older_wave_preserves_a_new_registration_for_the_same_key() {
 }
 
 #[test]
-fn borrowed_hash_matches_owned_keys_in_both_representations() {
+fn borrowed_hash_matches_owned_keys_in_all_representations() {
     let hash_builder = hashlink::DefaultHashBuilder::default();
     for len in [14, 256, 257, 304, 512, 65536] {
         let data = len - 12;
@@ -331,23 +343,29 @@ fn borrowed_hash_matches_owned_keys_in_both_representations() {
             for &index in missing_parity.iter().chain(&missing_data) {
                 present[index] = false;
             }
-            let erasures = decode_key_erasures(&present, &missing_parity, &missing_data);
-            let sparse = len > INLINE_PRESENCE && missing <= INLINE_ERASURE_INDICES;
-            assert_eq!(matches!(erasures, DecodeErasures::Sparse(..)), sparse);
+            let mut words = vec![0; len.div_ceil(BITMAP_WORD_BITS)];
+            let erasures = if len <= INLINE_PRESENCE {
+                DecodeErasures::Dense(&present[..])
+            } else if missing <= INLINE_ERASURE_INDICES {
+                DecodeErasures::Sparse(&missing_parity[..], &missing_data[..])
+            } else {
+                pack_erasures(&mut words, &missing_parity, &missing_data);
+                DecodeErasures::Packed(&words[..])
+            };
             let borrowed = (data, 12, erasures);
             let owned = own_decode_key(borrowed);
             assert_eq!(
                 hash_builder.hash_one(&owned),
                 hash_builder.hash_one(borrowed)
             );
+            let heap = if matches!(erasures, DecodeErasures::Packed(_)) {
+                core::mem::size_of_val(&words[..])
+            } else {
+                0
+            };
             assert_eq!(
                 decode_key_bytes(&owned),
-                core::mem::size_of::<DecodePlanKey>()
-                    + if sparse || len <= INLINE_PRESENCE {
-                        0
-                    } else {
-                        len
-                    }
+                core::mem::size_of::<DecodePlanKey>() + heap
             );
         }
     }
@@ -357,7 +375,7 @@ fn borrowed_hash_matches_owned_keys_in_both_representations() {
 fn borrowed_lookup_checks_every_key_component_when_hashes_collide() {
     let hash_builder = hashlink::DefaultHashBuilder::default();
     let mut cache = DecodePlanCache::with_hasher(8 * 1024 * 1024, hash_builder.clone());
-    for owned in [key(300, 0), dense_key(300, 0)] {
+    for owned in [key(300, 0), dense_key(10, 0), packed_key(300, 0)] {
         let (data, parity, erasures) = borrowed_decode_key(&owned);
         let plan = Arc::new(build(&owned));
         let hash = hash_builder.hash_one(&owned);
@@ -387,6 +405,27 @@ fn borrowed_lookup_checks_every_key_component_when_hashes_collide() {
                 assert!(
                     cache
                         .get_hashed(hash, (data, parity, DecodeErasures::Sparse(p, &[1])))
+                        .is_none()
+                );
+            }
+            DecodeErasures::Packed(words) => {
+                let mut other = words.to_vec();
+                *other.last_mut().unwrap() ^= 1;
+                assert!(
+                    cache
+                        .get_hashed(hash, (data, parity, DecodeErasures::Packed(&other)))
+                        .is_none()
+                );
+                assert!(
+                    cache
+                        .get_hashed(
+                            hash,
+                            (
+                                data,
+                                parity,
+                                DecodeErasures::Packed(&words[..words.len() - 1])
+                            )
+                        )
                         .is_none()
                 );
             }
@@ -451,4 +490,19 @@ fn borrowed_hits_refresh_recency_before_byte_budget_eviction() {
     ));
     assert!(lookup(&mut cache, &third_key).is_some());
     assert_eq!(cache.retained_bytes, bytes * 2);
+}
+
+#[test]
+fn packed_key_records_word_boundaries_and_keeps_padding_zero() {
+    let mut words = vec![0; ORDER16 / BITMAP_WORD_BITS];
+    let data = [0, 63, 64, 127, 128];
+    let parity = [ORDER16 - 2, ORDER16 - 1];
+    pack_erasures(&mut words, &parity, &data);
+    let actual: Vec<_> = (0..ORDER16)
+        .filter(|&index| words[index / BITMAP_WORD_BITS] & (1 << (index % BITMAP_WORD_BITS)) != 0)
+        .collect();
+    assert_eq!(actual, [0, 63, 64, 127, 128, ORDER16 - 2, ORDER16 - 1]);
+    let mut tail = [0; 5];
+    pack_erasures(&mut tail, &[256], &[0, 255]);
+    assert_eq!(tail[4], 1);
 }
