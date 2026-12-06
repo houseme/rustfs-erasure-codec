@@ -938,7 +938,7 @@ fn leopard_gf16_transforms_recover_dense_and_wide_mixed_erasures() {
 #[test]
 fn leopard_gf16_sparse_outputs_recover_distant_lanes_in_wide_layouts() {
     // 4089+8 ends its active FFT range on the first lane of a radix-2 pair.
-    for (data, parity) in [(1016, 8), (4089, 8), (4090, 8), (16_382, 4)] {
+    for (data, parity) in [(1016, 8), (4089, 8), (4090, 8), (16_382, 4), (16_378, 8)] {
         let codec = galois_8::ReedSolomon::with_options(
             data,
             parity,

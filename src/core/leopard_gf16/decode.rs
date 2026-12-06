@@ -1298,6 +1298,55 @@ fn fft_targets_match_subtree_ranges() {
     }
 }
 
+fn for_each_marked_fft_node(
+    words: &[u64],
+    range: core::ops::Range<usize>,
+    mut visit: impl FnMut(usize),
+) {
+    if range.is_empty() {
+        return;
+    }
+    let width = FftTargets::WORD_BITS;
+    let first_word = range.start / width;
+    let last_word = (range.end - 1) / width;
+    let mut offset = first_word * width;
+    for &word in &words[first_word..=last_word] {
+        // The first and last words may also contain nodes from other stages.
+        let low = range.start.saturating_sub(offset);
+        let high = (range.end - offset).min(width);
+        let mut bits = word & (u64::MAX << low) & (u64::MAX >> (width - high));
+        while bits != 0 {
+            visit(offset + bits.trailing_zeros() as usize);
+            bits &= bits - 1;
+        }
+        offset += width;
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn fft_marked_node_ranges_clip_word_boundaries() {
+    let words = [0x8000_0000_0000_0003, u64::MAX, 0x8000_0000_0000_0081];
+    for range in [
+        0..0,
+        1..2,
+        4..137,
+        63..129,
+        64..128,
+        127..130,
+        128..192,
+        0..192,
+    ] {
+        let expected: Vec<_> = range
+            .clone()
+            .filter(|&node| words[node / 64] & (1 << (node % 64)) != 0)
+            .collect();
+        let mut actual = Vec::new();
+        for_each_marked_fft_node(&words, range, |node| actual.push(node));
+        assert_eq!(actual, expected);
+    }
+}
+
 fn fft_dit_decode16_with_plan(
     work: &mut FlatWork16,
     size: usize,
@@ -1307,26 +1356,44 @@ fn fft_dit_decode16_with_plan(
     needed: Option<&FftTargets>,
 ) {
     let n = driver.n;
-    if let (true, Some(FftTargets::Single(lane))) = (cfg!(feature = "std") && n >= 64, needed) {
-        let mut shift = n.trailing_zeros();
-        let mut first = 0;
-        let last_lane = driver.work_size - 1;
-        while shift >= 2 {
-            // Each stage stores its blocks consecutively in lane order.
-            // The target belongs to one block at each power-of-two span.
-            let block = &plan.stage4_blocks[first + (lane >> shift)];
-            dit4_decode_at_16::<true>(work, size, block, tables);
-            first += (last_lane >> shift) + 1;
-            shift -= 2;
-        }
-    } else {
-        for block in &plan.stage4_blocks {
-            // A radix-4 block feeds exactly the leaves in this contiguous subtree.
-            let width = 4 * block.dist();
-            if needed.is_some_and(|needed| !needed.needs(n, block.r(), width)) {
-                continue;
+    match (cfg!(feature = "std") && n >= 64, needed) {
+        (true, Some(FftTargets::Single(lane))) => {
+            let mut shift = n.trailing_zeros();
+            let mut first = 0;
+            let last_lane = driver.work_size - 1;
+            while shift >= 2 {
+                // Each stage stores its blocks consecutively in lane order.
+                // The target belongs to one block at each power-of-two span.
+                let block = &plan.stage4_blocks[first + (lane >> shift)];
+                dit4_decode_at_16::<true>(work, size, block, tables);
+                first += (last_lane >> shift) + 1;
+                shift -= 2;
             }
-            dit4_decode_at_16::<true>(work, size, block, tables);
+        }
+        (true, Some(FftTargets::Packed(words))) => {
+            let mut shift = n.trailing_zeros();
+            let mut first = 0;
+            let last_lane = driver.work_size - 1;
+            while shift >= 2 {
+                let first_node = n >> shift;
+                let blocks = (last_lane >> shift) + 1;
+                for_each_marked_fft_node(words, first_node..first_node + blocks, |node| {
+                    let block = &plan.stage4_blocks[first + (node - first_node)];
+                    dit4_decode_at_16::<true>(work, size, block, tables);
+                });
+                first += blocks;
+                shift -= 2;
+            }
+        }
+        _ => {
+            for block in &plan.stage4_blocks {
+                // A radix-4 block feeds exactly the leaves in this contiguous subtree.
+                let width = 4 * block.dist();
+                if needed.is_some_and(|needed| !needed.needs(n, block.r(), width)) {
+                    continue;
+                }
+                dit4_decode_at_16::<true>(work, size, block, tables);
+            }
         }
     }
 

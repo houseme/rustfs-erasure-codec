@@ -203,3 +203,36 @@ bytes. The cold wide case rotated 64 erasure masks. The wide cases use
 | 16,382+4 warm recovery, first data shard | 4374.954 | 4372.044 | −0.07% | −0.06% |
 | 16,382+4 warm recovery, last data shard | 4609.070 | 4607.013 | −0.04% | −0.04% |
 | 16,382+4 cold recovery, rotating masks | 4607.950 | 4598.599 | −0.20% | −0.20% |
+
+## Bitmap traversal for multiple radix-4 targets
+
+With `std`, GF16 recovery uses the existing packed FFT target bitmap to
+traverse wide radix-4 stages when pruning selects multiple outputs. Each
+stage reads the bitmap words covering its active node range. Boundary masks
+exclude nodes from adjacent stages. Set bits are visited in lane order and
+mapped to the corresponding records in the existing transform plan.
+
+For 16,378 data shards and eight parity shards, the 32,768-lane transform
+has 2,737 radix-4 records. The new traversal reads 49 bitmap words and
+visits seven records for adjacent outputs or 13 for the first and last
+data outputs. Both implementations execute the same butterflies.
+
+The ARM64 benchmark used baseline `a1724578`, Rust 1.100.1 release builds,
+`std`, and `simd-accel`. Both revisions ran in one process and alternated
+ABBA and BAAB batches. Isolated FFT runs used initialized workspaces and
+prebuilt plans. Full recovery used retained shard buffers and verified the
+recovered bytes. The cold run rotated 64 masks. The wide and 1,016+8 cases
+used 64 B shards. Every reported row passed the 5% drift gate.
+
+| Workload | Baseline µs | Candidate µs | Elapsed change | Thread CPU change |
+| --- | ---: | ---: | ---: | ---: |
+| Forward FFT, 1,016+8, two distant targets | 28.218 | 28.173 | −0.16% | −0.11% |
+| Forward FFT, 16,378+8, adjacent targets | 351.584 | 351.817 | +0.07% | +0.14% |
+| Forward FFT, 16,378+8, distant targets | 651.407 | 653.157 | +0.27% | +0.27% |
+| 16+8 recovery, 64 B control | 3.174 | 3.157 | −0.52% | −0.52% |
+| 16+8 recovery, 1 MiB control | 7155.809 | 7155.062 | −0.01% | −0.04% |
+| 1,016+8 warm recovery, two targets | 167.691 | 167.541 | −0.09% | −0.10% |
+| 16,382+4 warm recovery, one target | 4333.280 | 4321.855 | −0.26% | −0.27% |
+| 16,378+8 warm recovery, adjacent targets | 4363.462 | 4348.503 | −0.34% | −0.35% |
+| 16,378+8 warm recovery, distant targets | 4658.927 | 4644.090 | −0.32% | −0.32% |
+| 16,378+8 cold recovery, two targets | 4889.948 | 4864.731 | −0.52% | −0.49% |
