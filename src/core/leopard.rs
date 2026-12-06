@@ -426,28 +426,75 @@ impl DecodeParallelism {
 
 pub(super) type EncodeShards = fn(usize, usize, &[&[u8]], &mut [&mut [u8]]) -> Result<(), Error>;
 
-// The decoder has already validated every present input and output length.
-// Treat present parity as read-only even when the caller supplied a view.
-pub(super) fn regenerate_parity(
-    present: &[bool],
-    outputs: &mut [&mut [u8]],
-    input_data: &[Option<&[u8]>],
-    data_shards: usize,
-    encode: EncodeShards,
-) -> Result<(), Error> {
-    use smallvec::SmallVec;
+impl DecodeParallelism {
+    // The decoder has validated the input data and output lengths. Present
+    // parity is read-only even if the caller supplied a destination view.
+    pub(super) fn regenerate_parity(
+        self,
+        input_data: &[Option<&[u8]>],
+        present: &[bool],
+        outputs: &mut [&mut [u8]],
+        chunk_bytes: usize,
+        min_shard_bytes: usize,
+        encode: EncodeShards,
+    ) -> Result<(), Error> {
+        use smallvec::SmallVec;
 
-    let data: SmallVec<[&[u8]; 64]> = input_data[..data_shards]
-        .iter()
-        .copied()
-        .collect::<Option<_>>()
-        .ok_or(Error::TooFewShardsPresent)?;
-    let mut parity: SmallVec<[&mut [u8]; 32]> = outputs[data_shards..]
-        .iter_mut()
-        .zip(&present[data_shards..])
-        .map(|(output, &present)| if present { &mut [][..] } else { &mut **output })
-        .collect();
-    encode(data_shards, parity.len(), &data, &mut parity)
+        let data: SmallVec<[&[u8]; 64]> = input_data
+            .iter()
+            .copied()
+            .collect::<Option<_>>()
+            .ok_or(Error::TooFewShardsPresent)?;
+        #[cfg(not(feature = "std"))]
+        let _ = (self, chunk_bytes, min_shard_bytes);
+        #[cfg(feature = "std")]
+        if data[0].len() > chunk_bytes && self.max_jobs != 1 {
+            let requested: SmallVec<[bool; 32]> = present
+                .iter()
+                .zip(outputs.iter())
+                .map(|(&present, output)| !present && !output.is_empty())
+                .collect();
+            if let Some(result) = self.reconstruct_in_parallel(
+                data[0].len(),
+                chunk_bytes,
+                min_shard_bytes,
+                present,
+                outputs,
+                |start, end, group| {
+                    let chunk_data: SmallVec<[&[u8]; 64]> =
+                        data.iter().map(|input| &input[start..end]).collect();
+                    let mut group = group.iter_mut();
+                    // Every job owns the same selected rows at disjoint offsets.
+                    let mut chunk_parity: SmallVec<[&mut [u8]; 32]> = requested
+                        .iter()
+                        .map(|&selected| {
+                            if selected {
+                                &mut **group
+                                    .next()
+                                    .expect("selected parity has a view in every job")
+                            } else {
+                                &mut [][..]
+                            }
+                        })
+                        .collect();
+                    encode(
+                        chunk_data.len(),
+                        chunk_parity.len(),
+                        &chunk_data,
+                        &mut chunk_parity,
+                    )
+                },
+            ) {
+                return result;
+            }
+        }
+        let mut parity: SmallVec<[&mut [u8]; 32]> = outputs
+            .iter_mut()
+            .zip(present)
+            .map(|(output, &present)| if present { &mut [][..] } else { &mut **output })
+            .collect();
+        encode(data.len(), parity.len(), &data, &mut parity)
+    }
 }
 
 /// Dispatch reconstruct to the Leopard GF16 Forney decoder.

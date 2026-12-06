@@ -797,3 +797,55 @@ fn leopard_parity_only_recovery_preserves_present_and_unrequested_shards() {
         }
     }
 }
+
+#[cfg(feature = "std")]
+#[test]
+fn leopard_multichunk_parity_recovery_respects_selected_indices_and_short_tail() {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap();
+    for family in [CodecFamily::LeopardGF8, CodecFamily::LeopardGF16] {
+        let (data, parity, len) = (16, 7, 5 * 64 * 1024 + 64);
+        let codec = galois_8::ReedSolomon::with_options(
+            data,
+            parity,
+            CodecOptions::builder()
+                .codec_family(family)
+                .max_parallel_jobs(4)
+                .min_parallel_shard_bytes(1)
+                .min_bytes_per_job(128 * 1024)
+                .build(),
+        )
+        .unwrap();
+        let mut shards: Vec<_> = (0..data + parity)
+            .map(|index| pattern_bytes(len, index))
+            .collect();
+        codec.encode(&mut shards).unwrap();
+        let mut actual: Vec<_> = shards.iter().cloned().map(Some).collect();
+        let selected = [data, data + parity - 1];
+        let skipped = data + 2;
+        let mut required = vec![false; data + parity];
+        for index in selected {
+            actual[index] = None;
+            required[index] = true;
+        }
+        actual[skipped] = None;
+        pool.install(|| codec.reconstruct_some_opt(&mut actual, &required))
+            .unwrap();
+        for (index, shard) in actual.iter().enumerate() {
+            if index == skipped {
+                assert!(shard.is_none());
+            } else {
+                assert_eq!(shard.as_ref(), Some(&shards[index]));
+            }
+        }
+        pool.install(|| codec.reconstruct_opt(&mut actual)).unwrap();
+        assert!(
+            actual
+                .iter()
+                .zip(shards.iter())
+                .all(|(actual, expected)| actual.as_ref() == Some(expected))
+        );
+    }
+}

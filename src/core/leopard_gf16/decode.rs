@@ -686,8 +686,6 @@ pub(crate) fn reconstruct_with_tables16_with_options(
     tables: &LeopardGf16Tables,
     parallelism: DecodeParallelism,
 ) -> Result<(), Error> {
-    #[cfg(not(feature = "std"))]
-    let _ = parallelism;
     let shard_size = super::super::reconstruct::validate_leopard_decode_buffers(
         present,
         outputs,
@@ -703,16 +701,14 @@ pub(crate) fn reconstruct_with_tables16_with_options(
     }
 
     // With all data present, a smaller parity transform replaces erasure
-    // planning and decoding. Keep multi-chunk workloads on the decode path.
-    if shard_size <= 2 * WORK_SIZE16
-        && data_shards / 2 >= parity_shards
-        && present[..data_shards].iter().all(|&present| present)
-    {
-        return super::super::leopard::regenerate_parity(
-            present,
-            outputs,
-            input_data,
-            data_shards,
+    // planning and decoding.
+    if data_shards / 2 >= parity_shards && present[..data_shards].iter().all(|&present| present) {
+        return parallelism.regenerate_parity(
+            &input_data[..data_shards],
+            &present[data_shards..],
+            &mut outputs[data_shards..],
+            2 * WORK_SIZE16,
+            0,
             super::super::leopard::leopard_gf16_encode,
         );
     }

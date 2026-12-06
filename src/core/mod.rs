@@ -59,7 +59,6 @@ pub(crate) const CODE_SLICE_MIN_CHUNK_BYTES: usize = 16 * 1024;
 pub(crate) const CODE_SLICE_DEFAULT_CHUNK_BYTES: usize = 64 * 1024;
 pub(crate) const CODE_SLICE_LARGE_CHUNK_BYTES: usize = 256 * 1024;
 pub(crate) const VERIFY_INLINE_SCRATCH_ELEMS: usize = 4 * 1024;
-#[cfg(feature = "std")]
 pub(crate) const PARALLEL_MIN_SHARD_BYTES: usize = 256 * 1024;
 
 // Construction-only options live in EncodingFormat or are consumed during
