@@ -14,7 +14,7 @@ use std::{
 
 /// [`SharedDecodePlanCache::get_hashed`] for callers that own the whole key.
 fn get(cache: &SharedDecodePlanCache, key: &DecodePlanKey) -> Option<Arc<LeopardGf16DecodePlan>> {
-    cache.get_hashed(cache.hash_builder.hash_one(key), key.0, key.1, &key.2)
+    cache.get_hashed(cache.hash_builder.hash_one(key), borrowed_decode_key(key))
 }
 
 /// [`SharedDecodePlanCache::get_or_build`] for callers that own the whole key.
@@ -46,19 +46,37 @@ impl BuildGate {
     }
 }
 
-fn key(data: usize, missing: usize) -> DecodePlanKey {
+fn dense_key(data: usize, missing: usize) -> DecodePlanKey {
     let mut present = SmallVec::from_elem(true, data + 4);
     present[missing] = false;
-    (data, 4, present)
+    (data, 4, DecodeErasures::Dense(present))
+}
+
+fn key(data: usize, missing: usize) -> DecodePlanKey {
+    if data + 4 > INLINE_PRESENCE {
+        own_decode_key((data, 4, DecodeErasures::Sparse(&[], &[missing])))
+    } else {
+        dense_key(data, missing)
+    }
 }
 
 fn build(key: &DecodePlanKey) -> LeopardGf16DecodePlan {
     let driver = build_leopard_gf16_decode_driver(key.0, key.1, 64).unwrap();
-    let missing_data: Vec<_> = (0..key.0).filter(|&i| !key.2[i]).collect();
-    let missing_parity: Vec<_> = (key.0..key.0 + key.1).filter(|&i| !key.2[i]).collect();
+    let present = match &key.2 {
+        DecodeErasures::Dense(present) => present.to_vec(),
+        DecodeErasures::Sparse(parity, data) => {
+            let mut present = vec![true; key.0 + key.1];
+            for &index in parity.iter().chain(data) {
+                present[index] = false;
+            }
+            present
+        }
+    };
+    let missing_data: Vec<_> = (0..key.0).filter(|&i| !present[i]).collect();
+    let missing_parity: Vec<_> = (key.0..key.0 + key.1).filter(|&i| !present[i]).collect();
     build_decode_plan(
         &driver,
-        &key.2,
+        &present,
         &missing_parity,
         &missing_data,
         init_leopard_gf16_tables(),
@@ -258,13 +276,13 @@ fn registration_key_bytes_are_bounded_and_reclaimed_after_owners_drop() {
     let mut cache =
         DecodePlanCache::with_hasher(8 * 1024 * 1024, hashlink::DefaultHashBuilder::default());
     let mut owners = Vec::new();
-    let slots = MAX_PENDING_DECODE_KEY_BYTES / decode_key_bytes(&key(20000, 0).clone());
+    let slots = MAX_PENDING_DECODE_KEY_BYTES / decode_key_bytes(&dense_key(20000, 0).clone());
     assert!(slots > 0 && slots < MAX_PENDING_DECODE_PLANS);
     for pattern in 0..slots {
-        let key = key(20000, pattern);
+        let key = dense_key(20000, pattern);
         owners.push(cache.pending_for(&key).unwrap());
     }
-    let extra = key(20000, slots);
+    let extra = dense_key(20000, slots);
     assert!(cache.pending_for(&extra).is_none());
     let bytes: usize = cache
         .pending
@@ -276,7 +294,7 @@ fn registration_key_bytes_are_bounded_and_reclaimed_after_owners_drop() {
     let oversized = (
         MAX_PENDING_DECODE_KEY_BYTES,
         1,
-        SmallVec::from_elem(true, MAX_PENDING_DECODE_KEY_BYTES),
+        DecodeErasures::Dense(SmallVec::from_elem(true, MAX_PENDING_DECODE_KEY_BYTES)),
     );
     assert!(cache.pending_for(&oversized).is_none());
     drop(owners);
@@ -301,18 +319,37 @@ fn completion_of_an_older_wave_preserves_a_new_registration_for_the_same_key() {
 }
 
 #[test]
-fn borrowed_presence_hash_matches_owned_keys_across_inline_and_heap_boundaries() {
+fn borrowed_hash_matches_owned_keys_in_both_representations() {
     let hash_builder = hashlink::DefaultHashBuilder::default();
     for len in [14, 256, 257, 304, 512, 65536] {
-        let mut present = SmallVec::from_elem(true, len);
-        present[0] = false;
-        present[len - 1] = false;
-        let owned: DecodePlanKey = (len - 4, 4, present);
-        assert_eq!(
-            hash_builder.hash_one(&owned),
-            hash_builder.hash_one((owned.0, owned.1, owned.2.as_slice())),
-            "{len} shards"
-        );
+        let data = len - 12;
+        let mut present = vec![true; len];
+        for missing in [2, 8, 9] {
+            present.fill(true);
+            let missing_data = [0];
+            let missing_parity: Vec<_> = (data..data + missing - 1).collect();
+            for &index in missing_parity.iter().chain(&missing_data) {
+                present[index] = false;
+            }
+            let erasures = decode_key_erasures(&present, &missing_parity, &missing_data);
+            let sparse = len > INLINE_PRESENCE && missing <= INLINE_ERASURE_INDICES;
+            assert_eq!(matches!(erasures, DecodeErasures::Sparse(..)), sparse);
+            let borrowed = (data, 12, erasures);
+            let owned = own_decode_key(borrowed);
+            assert_eq!(
+                hash_builder.hash_one(&owned),
+                hash_builder.hash_one(borrowed)
+            );
+            assert_eq!(
+                decode_key_bytes(&owned),
+                core::mem::size_of::<DecodePlanKey>()
+                    + if sparse || len <= INLINE_PRESENCE {
+                        0
+                    } else {
+                        len
+                    }
+            );
+        }
     }
 }
 
@@ -320,26 +357,63 @@ fn borrowed_presence_hash_matches_owned_keys_across_inline_and_heap_boundaries()
 fn borrowed_lookup_checks_every_key_component_when_hashes_collide() {
     let hash_builder = hashlink::DefaultHashBuilder::default();
     let mut cache = DecodePlanCache::with_hasher(8 * 1024 * 1024, hash_builder.clone());
-    let key = key(300, 0);
-    let plan = Arc::new(build(&key));
-    let hash = hash_builder.hash_one(&key);
-    cache.insert_hashed(hash, key.clone(), plan.clone());
-    let bytes = cache.retained_bytes;
-    assert!(Arc::ptr_eq(
-        &cache.get_hashed(hash, key.0, key.1, &key.2).unwrap(),
-        &plan
-    ));
-    assert!(cache.get_hashed(hash, key.0 + 1, key.1, &key.2).is_none());
-    assert!(cache.get_hashed(hash, key.0, key.1 + 1, &key.2).is_none());
-    assert!(
-        cache
-            .get_hashed(hash, key.0, key.1, &key.2[..key.2.len() - 1])
-            .is_none()
-    );
-    let mut other = key.2.clone();
-    *other.last_mut().unwrap() = false;
-    assert!(cache.get_hashed(hash, key.0, key.1, &other).is_none());
-    assert_eq!(cache.retained_bytes, bytes);
+    for owned in [key(300, 0), dense_key(300, 0)] {
+        let (data, parity, erasures) = borrowed_decode_key(&owned);
+        let plan = Arc::new(build(&owned));
+        let hash = hash_builder.hash_one(&owned);
+        cache.insert_hashed(hash, owned.clone(), plan.clone());
+        let bytes = cache.retained_bytes;
+        assert!(Arc::ptr_eq(
+            &cache.get_hashed(hash, (data, parity, erasures)).unwrap(),
+            &plan
+        ));
+        assert!(
+            cache
+                .get_hashed(hash, (data + 1, parity, erasures))
+                .is_none()
+        );
+        assert!(
+            cache
+                .get_hashed(hash, (data, parity + 1, erasures))
+                .is_none()
+        );
+        match erasures {
+            DecodeErasures::Sparse(p, d) => {
+                assert!(
+                    cache
+                        .get_hashed(hash, (data, parity, DecodeErasures::Sparse(&[301], d)))
+                        .is_none()
+                );
+                assert!(
+                    cache
+                        .get_hashed(hash, (data, parity, DecodeErasures::Sparse(p, &[1])))
+                        .is_none()
+                );
+            }
+            DecodeErasures::Dense(present) => {
+                let mut other = present.to_vec();
+                *other.last_mut().unwrap() = false;
+                assert!(
+                    cache
+                        .get_hashed(hash, (data, parity, DecodeErasures::Dense(&other)))
+                        .is_none()
+                );
+                assert!(
+                    cache
+                        .get_hashed(
+                            hash,
+                            (
+                                data,
+                                parity,
+                                DecodeErasures::Dense(&present[..present.len() - 1])
+                            )
+                        )
+                        .is_none()
+                );
+            }
+        }
+        assert_eq!(cache.retained_bytes, bytes);
+    }
 }
 
 #[test]
@@ -362,13 +436,13 @@ fn borrowed_hits_refresh_recency_before_byte_budget_eviction() {
     let hash = hash_builder.hash_one(&first_key);
     assert!(Arc::ptr_eq(
         &cache
-            .get_hashed(hash, first_key.0, first_key.1, &first_key.2)
+            .get_hashed(hash, borrowed_decode_key(&first_key))
             .unwrap(),
         &first
     ));
     store(&mut cache, &third_key, third);
     let lookup = |cache: &mut DecodePlanCache, key: &DecodePlanKey| {
-        cache.get_hashed(hash_builder.hash_one(key), key.0, key.1, &key.2)
+        cache.get_hashed(hash_builder.hash_one(key), borrowed_decode_key(key))
     };
     assert!(lookup(&mut cache, &second_key).is_none());
     assert!(Arc::ptr_eq(

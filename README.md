@@ -427,9 +427,10 @@ mask share one in-flight build. Weak registrations are limited to 16 keys and
 independently. Oversized plans can be shared by the current callers, with their
 storage released when those callers finish using them.
 
-Warm GF16 plan lookups borrow the caller's presence mask and compute its hash
-before taking the shared cache mutex. Misses reuse that hash for rechecks and
-insertion. Owned masks are allocated when a plan is missing.
+For more than 256 shards with at most eight erasures, a GF16 plan key stores
+only the erased data and parity indices. Other layouts use the presence mask.
+Warm lookups borrow the selected representation and hash it before taking the
+shared cache mutex. Misses reuse that hash for rechecks and insertion.
 
 Parallel-policy environment variables:
 

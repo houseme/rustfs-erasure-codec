@@ -298,7 +298,65 @@ impl LeopardGf16DecodePlan {
 }
 
 #[cfg(feature = "std")]
-type DecodePlanKey = (usize, usize, SmallVec<[bool; 256]>);
+const INLINE_ERASURE_INDICES: usize = 8;
+#[cfg(feature = "std")]
+const INLINE_PRESENCE: usize = 256;
+
+#[cfg(feature = "std")]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum DecodeErasures<Indices, Presence> {
+    Sparse(Indices, Indices),
+    Dense(Presence),
+}
+
+#[cfg(feature = "std")]
+type DecodePlanKey = (
+    usize,
+    usize,
+    DecodeErasures<SmallVec<[usize; INLINE_ERASURE_INDICES]>, SmallVec<[bool; INLINE_PRESENCE]>>,
+);
+#[cfg(feature = "std")]
+type BorrowedDecodePlanKey<'a> = (usize, usize, DecodeErasures<&'a [usize], &'a [bool]>);
+
+#[cfg(feature = "std")]
+fn borrowed_decode_key(key: &DecodePlanKey) -> BorrowedDecodePlanKey<'_> {
+    let erasures = match &key.2 {
+        DecodeErasures::Sparse(parity, data) => {
+            DecodeErasures::Sparse(parity.as_slice(), data.as_slice())
+        }
+        DecodeErasures::Dense(present) => DecodeErasures::Dense(present.as_slice()),
+    };
+    (key.0, key.1, erasures)
+}
+
+#[cfg(feature = "std")]
+fn own_decode_key((data, parity, erasures): BorrowedDecodePlanKey<'_>) -> DecodePlanKey {
+    let erasures = match erasures {
+        DecodeErasures::Sparse(missing_parity, missing_data) => DecodeErasures::Sparse(
+            SmallVec::from_slice(missing_parity),
+            SmallVec::from_slice(missing_data),
+        ),
+        DecodeErasures::Dense(present) => DecodeErasures::Dense(SmallVec::from_slice(present)),
+    };
+    (data, parity, erasures)
+}
+
+#[cfg(feature = "std")]
+fn decode_key_erasures<'a>(
+    present: &'a [bool],
+    missing_parity: &'a [usize],
+    missing_data: &'a [usize],
+) -> DecodeErasures<&'a [usize], &'a [bool]> {
+    // Reuse the sorted lists already needed by the locator when they fit
+    // inline. Keep the bounded byte-per-shard key for denser patterns.
+    if present.len() > INLINE_PRESENCE
+        && missing_parity.len() + missing_data.len() <= INLINE_ERASURE_INDICES
+    {
+        DecodeErasures::Sparse(missing_parity, missing_data)
+    } else {
+        DecodeErasures::Dense(present)
+    }
+}
 
 #[cfg(feature = "std")]
 type PendingDecodePlan = std::sync::OnceLock<alloc::sync::Arc<LeopardGf16DecodePlan>>;
@@ -316,11 +374,20 @@ struct PendingPlan {
 
 #[cfg(feature = "std")]
 fn decode_key_bytes(key: &DecodePlanKey) -> usize {
-    core::mem::size_of::<DecodePlanKey>().saturating_add(if key.2.spilled() {
-        key.2.capacity()
-    } else {
-        0
-    })
+    fn heap_bytes<A: smallvec::Array>(values: &SmallVec<A>) -> usize {
+        if values.spilled() {
+            values
+                .capacity()
+                .saturating_mul(core::mem::size_of::<A::Item>())
+        } else {
+            0
+        }
+    }
+    let bytes = match &key.2 {
+        DecodeErasures::Sparse(parity, data) => heap_bytes(parity).saturating_add(heap_bytes(data)),
+        DecodeErasures::Dense(present) => heap_bytes(present),
+    };
+    core::mem::size_of::<DecodePlanKey>().saturating_add(bytes)
 }
 
 /// Charge keys and plan-owned storage while keeping independent callers' Arc
@@ -354,15 +421,15 @@ impl DecodePlanCache {
     fn get_hashed(
         &mut self,
         hash: u64,
-        data: usize,
-        parity: usize,
-        present: &[bool],
+        requested: BorrowedDecodePlanKey<'_>,
     ) -> Option<alloc::sync::Arc<LeopardGf16DecodePlan>> {
         use hashlink::linked_hash_map::RawEntryMut;
 
-        match self.entries.raw_entry_mut().from_hash(hash, |key| {
-            key.0 == data && key.1 == parity && key.2.as_slice() == present
-        }) {
+        match self
+            .entries
+            .raw_entry_mut()
+            .from_hash(hash, |key| borrowed_decode_key(key) == requested)
+        {
             RawEntryMut::Occupied(mut entry) => {
                 entry.to_back();
                 Some(entry.get().0.clone())
@@ -424,7 +491,7 @@ impl DecodePlanCache {
 
         // Another caller may have completed the same plan while this one built
         // outside the lock. Reuse its entry and account for it only once.
-        if let Some(existing) = self.get_hashed(hash, key.0, key.1, &key.2) {
+        if let Some(existing) = self.get_hashed(hash, borrowed_decode_key(&key)) {
             return existing;
         }
         let key_bytes = decode_key_bytes(&key);
@@ -477,11 +544,9 @@ impl SharedDecodePlanCache {
     fn get_hashed(
         &self,
         hash: u64,
-        data: usize,
-        parity: usize,
-        present: &[bool],
+        requested: BorrowedDecodePlanKey<'_>,
     ) -> Option<alloc::sync::Arc<LeopardGf16DecodePlan>> {
-        self.cache.lock().get_hashed(hash, data, parity, present)
+        self.cache.lock().get_hashed(hash, requested)
     }
 
     /// Share a cold build with callers of the same internal, non-recursive builder.
@@ -495,7 +560,7 @@ impl SharedDecodePlanCache {
 
         let pending = {
             let mut cache = self.cache.lock();
-            if let Some(plan) = cache.get_hashed(hash, key.0, key.1, &key.2) {
+            if let Some(plan) = cache.get_hashed(hash, borrowed_decode_key(&key)) {
                 return plan;
             }
             cache.pending_for(&key)
@@ -676,7 +741,7 @@ fn build_decode_plan(
     }
 }
 
-/// Memoise plans by `(data_shards, parity_shards, present)` and coalesce misses.
+/// Memoise plans by shard counts and the complete erasure pattern.
 #[cfg(feature = "std")]
 fn decode_plan_for(
     driver: &LeopardGf16DecodeDriver,
@@ -692,22 +757,18 @@ fn decode_plan_for(
     static CACHE: OnceLock<SharedDecodePlanCache> = OnceLock::new();
 
     let shared = CACHE.get_or_init(|| SharedDecodePlanCache::new(MAX_CACHED_PLAN_BYTES));
-    // SmallVec hashes its slice, so the borrowed tuple has the same hash as an
-    // owned key. Lookup hashing runs outside the mutex and warm hits borrow the
-    // caller's presence mask directly.
-    let hash = shared
-        .hash_builder
-        .hash_one((driver.data_shards, driver.parity_shards, present));
-    if let Some(plan) = shared.get_hashed(hash, driver.data_shards, driver.parity_shards, present) {
-        return plan;
-    }
-
-    let key = (
+    // Own the key only on a miss. The borrowed tuple hashes like the owned
+    // key because SmallVec hashes its slice. Hashing runs outside the mutex.
+    let borrowed = (
         driver.data_shards,
         driver.parity_shards,
-        present.iter().copied().collect::<SmallVec<[bool; 256]>>(),
+        decode_key_erasures(present, missing_parity, missing_data),
     );
-    shared.get_or_build(hash, key, || {
+    let hash = shared.hash_builder.hash_one(borrowed);
+    if let Some(plan) = shared.get_hashed(hash, borrowed) {
+        return plan;
+    }
+    shared.get_or_build(hash, own_decode_key(borrowed), || {
         build_decode_plan(driver, present, missing_parity, missing_data, tables)
     })
 }
@@ -1481,7 +1542,7 @@ mod decode_plan_budget_tests {
             &[missing],
             init_leopard_gf16_tables(),
         );
-        ((data, 4, present), Arc::new(plan))
+        ((data, 4, DecodeErasures::Dense(present)), Arc::new(plan))
     }
 
     fn insert(
@@ -1497,7 +1558,7 @@ mod decode_plan_budget_tests {
         cache: &SharedDecodePlanCache,
         key: &DecodePlanKey,
     ) -> Option<Arc<LeopardGf16DecodePlan>> {
-        cache.get_hashed(cache.hash_builder.hash_one(key), key.0, key.1, &key.2)
+        cache.get_hashed(cache.hash_builder.hash_one(key), borrowed_decode_key(key))
     }
 
     #[test]
@@ -1534,7 +1595,7 @@ mod decode_plan_budget_tests {
         let cache = SharedDecodePlanCache::new(small_bytes);
         insert(&cache, small_key.clone(), small.clone());
         let (large_key, large) = plan(300, 0);
-        assert!(large_key.2.spilled());
+        assert!(matches!(&large_key.2, DecodeErasures::Dense(present) if present.spilled()));
         assert!(large.retained_bytes() > small_bytes);
         assert!(Arc::ptr_eq(
             &insert(&cache, large_key.clone(), large.clone()),
@@ -1545,8 +1606,7 @@ mod decode_plan_budget_tests {
         assert_eq!(cache.cache.lock().retained_bytes, small_bytes);
 
         let exact_key = large_key.clone();
-        let large_bytes =
-            large.retained_bytes() + core::mem::size_of::<DecodePlanKey>() + exact_key.2.capacity();
+        let large_bytes = large.retained_bytes() + decode_key_bytes(&exact_key);
         let exact = SharedDecodePlanCache::new(large_bytes);
         insert(&exact, exact_key, large.clone());
         assert_eq!(exact.cache.lock().retained_bytes, large_bytes);
