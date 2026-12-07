@@ -236,7 +236,7 @@ fn xor_shard_chunks<'a>(
             chunk.copy_from_slice(initial);
             sources = inputs.clone();
         }
-        // Accumulate three inputs with one pass over the destination.
+        // Accumulate up to four inputs per pass on x86_64 and three elsewhere.
         while let Some(first) = sources.next() {
             let first = &first[range.clone()];
             let Some(second) = sources.next() else {
@@ -250,13 +250,26 @@ fn xor_shard_chunks<'a>(
                 }
                 break;
             };
-            for (((dst, a), b), c) in chunk
-                .iter_mut()
-                .zip(first)
-                .zip(second)
-                .zip(&third[range.clone()])
+            let third = &third[range.clone()];
+            if cfg!(target_arch = "x86_64")
+                && let Some(fourth) = sources.next()
             {
+                for ((((dst, a), b), c), d) in chunk
+                    .iter_mut()
+                    .zip(first)
+                    .zip(second)
+                    .zip(third)
+                    .zip(&fourth[range.clone()])
+                {
+                    *dst ^= *a ^ *b ^ *c ^ *d;
+                }
+                continue;
+            }
+            for (((dst, a), b), c) in chunk.iter_mut().zip(first).zip(second).zip(third) {
                 *dst ^= *a ^ *b ^ *c;
+            }
+            if cfg!(target_arch = "x86_64") {
+                break;
             }
         }
     }

@@ -1075,7 +1075,7 @@ fn single_parity_recovery_validates_before_writing() {
 
 #[test]
 fn xor_shards_uses_the_requested_range() {
-    let inputs: Vec<Vec<u8>> = (0..17)
+    let inputs: Vec<Vec<u8>> = (0..19)
         .map(|shard| {
             (0..65_664)
                 .map(|byte| (shard * 37 + byte * 19 + shard * byte / 13) as u8)
@@ -1083,7 +1083,7 @@ fn xor_shards_uses_the_requested_range() {
         })
         .collect();
     for len in [64, 128, 4095, 4096, 4097, 65_600] {
-        for count in [1, 2, 3, 4, 5, 6, 7, 16, 17] {
+        for count in [1, 2, 3, 4, 5, 6, 7, 8, 16, 17, 18, 19] {
             let mut output = vec![0xa5; len + 2];
             super::ops::xor_shards(
                 inputs[..count].iter().map(Vec::as_slice),

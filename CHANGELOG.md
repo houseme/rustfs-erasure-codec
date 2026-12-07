@@ -54,7 +54,8 @@ All notable changes to this project are documented in this file.
 - Accumulate 64-byte GF16 single-parity outputs in a fixed array and
   write each completed block once.
 - Initialize larger GF16 single-parity chunks from the first four inputs
-  when available, then accumulate up to three inputs per pass.
+  when available. Later passes accumulate up to four inputs on x86_64 and
+  up to three on other targets.
 - Dispatch GF16 single-parity XOR to AVX2 for destinations of at least
   4 KiB on supported x86_64 CPUs in `std` builds.
 - Use 32-bit lane indexes in GF16 radix-4 plans.

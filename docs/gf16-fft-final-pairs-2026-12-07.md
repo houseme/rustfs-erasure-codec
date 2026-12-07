@@ -641,3 +641,43 @@ just below, at, and just above 4 KiB, as well as an unaligned short
 tail. macOS passed the workspace and no-std regression suites.
 Both platforms passed the published 9.0.0 parity and bidirectional
 cross-decoding probe.
+
+## Four-input XOR on x86_64
+
+For a large single-parity output, x86_64 accumulates four input
+shards per pass after initializing the chunk. The final partial
+batch consumes one, two, or three inputs. ARM64 uses three inputs
+per pass. The four-input update applies to both the portable x86_64
+build and the runtime-selected AVX2 path.
+
+The probes compared baseline `bb15abb0` and the candidate with one
+worker and release builds using `simd-accel`. Linux x86_64 used
+Rust 1.100.0 and pinned the benchmark process to one logical CPU.
+macOS ARM64 used Rust 1.100.1. Both platforms verified encoded parity
+and recovered bytes. The identical-source controls passed the 5%
+same-side drift gate on both platforms. Candidate runs alternated
+ABBA and BAAB and repeated the comparison in a separate process.
+The ranges below include both runs, which passed the elapsed and
+thread-CPU drift checks for these workloads.
+
+| Linux x86_64 workload | Build | Elapsed reduction across two runs |
+| --- | --- | ---: |
+| 16+1 encoding, 4 KiB | `std` | 12.09%–14.42% |
+| 16+1 encoding, 64 KiB + 64 B | `std` | 6.34%–9.17% |
+| 16+1 encoding, 1 MiB | `std` | 4.21%–4.50% |
+| 32+1 encoding, 1 MiB | `std` | 5.31%–5.38% |
+| 16+1 data recovery, 1 MiB | `std` | 0.98%–2.87% |
+| 16+1 encoding, 1 MiB | `no_std` | 5.32%–5.47% |
+| 32+1 encoding, 1 MiB | `no_std` | 5.48%–6.27% |
+| 16+1 data recovery, 64 KiB + 64 B | `no_std` | 5.96%–6.36% |
+
+On macOS ARM64, the 16+1, 1 MiB encoding control changed by −0.68%
+to −0.21% with `std` and −0.47% to +0.70% with `no_std`. The
+32+1, 1 MiB `std` control changed by −0.05% to +4.15%. On Linux,
+the 16+1, 64 B `std` recovery control increased by 6.29%–6.75%,
+from about 87 ns to 93 ns.
+
+Linux passed the native library, destination-compatibility and
+klauspost-alignment tests in both build modes. macOS passed the full
+workspace suite and the no-std regressions. Both platforms passed
+the published 9.0.0 parity and bidirectional cross-decoding probe.
