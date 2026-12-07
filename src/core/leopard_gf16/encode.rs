@@ -13,8 +13,8 @@ use super::work::FlatWork16;
 
 use super::{
     FftDit16Plan, IfftDit16Plan, LeopardGf16EncodeDriver, LeopardGf16Tables, Stage4Block,
-    build_fft_dit16_plan, build_ifft_dit16_plan, build_leopard_gf16_encode_driver,
-    init_leopard_gf16_tables,
+    append_ifft_dit16_plan, build_fft_dit16_plan, build_leopard_gf16_encode_driver,
+    ifft_stage4_counts, init_leopard_gf16_tables,
 };
 
 #[cfg(feature = "std")]
@@ -28,11 +28,14 @@ thread_local! {
 #[cfg(feature = "std")]
 const MAX_CACHED_PLAN_BYTES: usize = 1024 * 1024;
 
+type EncodeIfftPlan = IfftDit16Plan<core::ops::Range<usize>>;
+
 struct EncodePlans {
-    first_ifft_plan: IfftDit16Plan,
+    ifft_blocks: Vec<Stage4Block>,
+    first_ifft_plan: EncodeIfftPlan,
     fft_plan: FftDit16Plan,
-    later_ifft_plans: Vec<IfftDit16Plan>,
-    remainder_ifft_plan: Option<IfftDit16Plan>,
+    later_ifft_plans: Vec<EncodeIfftPlan>,
+    remainder_ifft_plan: Option<EncodeIfftPlan>,
 }
 
 impl EncodePlans {
@@ -43,31 +46,38 @@ impl EncodePlans {
         tables: &LeopardGf16Tables,
     ) -> Self {
         let skew = &tables.fft_skew[driver.skew_offset..];
-        let first_ifft_plan = build_ifft_dit16_plan::<false>(driver.mtrunc, driver.m, skew);
+        let remaining = data_shards - driver.mtrunc;
+        let full_groups = remaining / driver.m;
+        let tail = remaining % driver.m;
+        let block_count = |active| {
+            let (initial, later) = ifft_stage4_counts(active, driver.m);
+            initial + later
+        };
+        let mut ifft_blocks = Vec::with_capacity(
+            block_count(driver.mtrunc) + full_groups * block_count(driver.m) + block_count(tail),
+        );
+        let first_ifft_plan =
+            append_ifft_dit16_plan::<false>(driver.mtrunc, driver.m, skew, &mut ifft_blocks);
         let fft_plan = build_fft_dit16_plan::<false>(parity_shards, driver.m, &tables.fft_skew);
-        let mut later_ifft_plans = Vec::new();
-        let mut remainder_ifft_plan = None;
-        if driver.m < data_shards {
-            let mut group_offset = driver.m;
-            let mut skew_offset = driver.m;
-            while group_offset + driver.m <= data_shards {
-                later_ifft_plans.push(build_ifft_dit16_plan::<false>(
-                    driver.m,
-                    driver.m,
-                    &skew[skew_offset..],
-                ));
-                group_offset += driver.m;
-                skew_offset += driver.m;
-            }
-            if driver.last_count != 0 {
-                remainder_ifft_plan = Some(build_ifft_dit16_plan::<false>(
-                    driver.last_count,
-                    driver.m,
-                    &skew[skew_offset..],
-                ));
-            }
+        let mut later_ifft_plans = Vec::with_capacity(full_groups);
+        for group in 1..=full_groups {
+            later_ifft_plans.push(append_ifft_dit16_plan::<false>(
+                driver.m,
+                driver.m,
+                &skew[group * driver.m..],
+                &mut ifft_blocks,
+            ));
         }
+        let remainder_ifft_plan = (tail != 0).then(|| {
+            append_ifft_dit16_plan::<false>(
+                tail,
+                driver.m,
+                &skew[(full_groups + 1) * driver.m..],
+                &mut ifft_blocks,
+            )
+        });
         Self {
+            ifft_blocks,
             first_ifft_plan,
             fft_plan,
             later_ifft_plans,
@@ -77,14 +87,9 @@ impl EncodePlans {
 
     #[cfg(feature = "std")]
     fn retained_bytes(&self) -> usize {
-        fn ifft_bytes(plan: &IfftDit16Plan) -> usize {
-            plan.stage4_blocks.capacity() * core::mem::size_of::<super::Stage4Block>()
-        }
-        self.fft_plan.stage4_blocks.capacity() * core::mem::size_of::<super::Stage4Block>()
-            + ifft_bytes(&self.first_ifft_plan)
-            + self.later_ifft_plans.capacity() * core::mem::size_of::<IfftDit16Plan>()
-            + self.later_ifft_plans.iter().map(ifft_bytes).sum::<usize>()
-            + self.remainder_ifft_plan.as_ref().map_or(0, ifft_bytes)
+        (self.fft_plan.stage4_blocks.capacity() + self.ifft_blocks.capacity())
+            * core::mem::size_of::<Stage4Block>()
+            + self.later_ifft_plans.capacity() * core::mem::size_of::<EncodeIfftPlan>()
     }
 }
 
@@ -179,10 +184,10 @@ pub(crate) fn encode_with_tables16<T: AsRef<[u8]>, U: AsRef<[u8]> + AsMut<[u8]>>
             ifft_dit_encoder16_with_plan(
                 data,
                 &plans.first_ifft_plan,
+                &plans.ifft_blocks,
                 &mut work_views[..driver.m],
                 None,
-                offset,
-                end,
+                offset..end,
                 tables,
             );
 
@@ -192,10 +197,10 @@ pub(crate) fn encode_with_tables16<T: AsRef<[u8]>, U: AsRef<[u8]> + AsMut<[u8]>>
                 ifft_dit_encoder16_with_plan(
                     &data[group_offset..],
                     plan,
+                    &plans.ifft_blocks,
                     temp_work,
                     Some(xor_dst),
-                    offset,
-                    end,
+                    offset..end,
                     tables,
                 );
                 group_offset += driver.m;
@@ -206,10 +211,10 @@ pub(crate) fn encode_with_tables16<T: AsRef<[u8]>, U: AsRef<[u8]> + AsMut<[u8]>>
                 ifft_dit_encoder16_with_plan(
                     &data[group_offset..],
                     plan,
+                    &plans.ifft_blocks,
                     temp_work,
                     Some(xor_dst),
-                    offset,
-                    end,
+                    offset..end,
                     tables,
                 );
             }
@@ -272,20 +277,21 @@ fn fft_dit16_with_plan(work: &mut [&mut [u16]], plan: &FftDit16Plan, tables: &Le
 
 fn ifft_dit_encoder16_with_plan<T: AsRef<[u8]>>(
     data: &[T],
-    plan: &IfftDit16Plan,
+    plan: &EncodeIfftPlan,
+    ifft_blocks: &[Stage4Block],
     work: &mut [&mut [u16]],
     mut xor_dst: Option<&mut [&mut [u16]]>,
-    start: usize,
-    end: usize,
+    chunk: core::ops::Range<usize>,
     tables: &LeopardGf16Tables,
 ) {
-    let size = end - start;
+    let size = chunk.len();
+    let bytes = 2 * chunk.start..2 * chunk.end;
 
-    let (initial_blocks, later_blocks) = plan.stage4_slices();
+    let (initial_blocks, later_blocks) = plan.stage4_slices(ifft_blocks);
     if initial_blocks.is_empty() {
         for (idx, slot) in work.iter_mut().take(plan.mtrunc).enumerate() {
             super::ops::user_bytes_to_work_u16_into(
-                &data[idx].as_ref()[start * 2..end * 2],
+                &data[idx].as_ref()[bytes.clone()],
                 &mut slot[..size],
             );
         }
@@ -295,7 +301,7 @@ fn ifft_dit_encoder16_with_plan<T: AsRef<[u8]>>(
             let available = core::cmp::min(plan.mtrunc.saturating_sub(block.r()), 4);
             for i in 0..available {
                 super::ops::user_bytes_to_work_u16_into(
-                    &data[block.r() + i].as_ref()[start * 2..end * 2],
+                    &data[block.r() + i].as_ref()[bytes.clone()],
                     &mut work[block.r() + i][..size],
                 );
             }
@@ -399,7 +405,7 @@ mod encode_cache_budget_tests {
         let plan = ENCODE_PLAN_CACHE.with(|cache| {
             let cache = cache.borrow();
             let plan = cache.get(&(10, 4)).unwrap();
-            plan.first_ifft_plan.stage4_slices().0.as_ptr().cast::<u8>()
+            plan.ifft_blocks.as_ptr().cast::<u8>()
         });
         (work, plan)
     }
@@ -506,5 +512,38 @@ mod encode_cache_budget_tests {
         assert!(oversized.allocated_bytes() > LEOPARD_MAX_CACHED_WORK_BYTES);
         cache_encode_work(oversized, 32 * 1024 + 32);
         FLAT_WORK16_CACHE.with(|cache| assert_eq!(cache.borrow().retained_bytes(), 0));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn encode_inverse_plans_address_their_own_blocks() {
+    let tables = init_leopard_gf16_tables();
+    for (data_shards, parity_shards) in [(3, 8), (17, 8), (32, 16), (1024, 1), (1024, 32)] {
+        let driver = build_leopard_gf16_encode_driver(data_shards, parity_shards, 64).unwrap();
+        let plans = EncodePlans::new(data_shards, parity_shards, &driver, tables);
+        let groups = core::iter::once(&plans.first_ifft_plan)
+            .chain(&plans.later_ifft_plans)
+            .chain(&plans.remainder_ifft_plan);
+        let mut next_block = 0;
+        let mut group_count = 0;
+        for (group, plan) in groups.enumerate() {
+            group_count += 1;
+            assert_eq!(plan.stage4_blocks.start, next_block);
+            next_block = plan.stage4_blocks.end;
+            let (initial, later) = plan.stage4_slices(&plans.ifft_blocks);
+            let skew = &tables.fft_skew[driver.skew_offset + group * driver.m..];
+            for block in initial.iter().chain(later) {
+                let first = block.r() + block.dist();
+                assert_eq!(block.log_m01, skew[first]);
+                assert_eq!(block.log_m02, skew[first + block.dist()]);
+                assert_eq!(block.log_m23, skew[first + 2 * block.dist()]);
+            }
+            if let Some(stage) = plan.final_stage {
+                assert_eq!(stage.log_m, skew[stage.dist]);
+            }
+        }
+        assert_eq!(next_block, plans.ifft_blocks.len());
+        assert_eq!(group_count, data_shards.div_ceil(driver.m));
     }
 }

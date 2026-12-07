@@ -903,7 +903,7 @@ fn compact_radix4_blocks_cover_the_full_field() {
 fn decode_fft_reservations_match_scheduled_blocks() {
     use super::{
         build_fft_dit16_plan, build_ifft_decode_dit16_plan, fft_decode_stage4_count,
-        ifft_decode_stage4_counts,
+        ifft_stage4_counts,
     };
 
     let tables = super::init_leopard_gf16_tables();
@@ -927,7 +927,7 @@ fn decode_fft_reservations_match_scheduled_blocks() {
             let (initial, later) = plan.stage4_slices();
             assert_eq!(
                 (initial.len(), later.len()),
-                ifft_decode_stage4_counts(active, width),
+                ifft_stage4_counts(active, width),
                 "{width} lanes, {active} active",
             );
             assert!(initial.iter().all(|block| block.dist() == 1));

@@ -50,9 +50,9 @@ All notable changes to this project are documented in this file.
   forward FFT’s final stage as a pair count and visit the required pair
   directly for single-shard recovery.
 - Use 32-bit lane indexes in GF16 radix-4 plans.
-- Store each GF16 inverse radix-4 schedule in one pre-sized buffer for
-  encoding and recovery. Reserve the decoder's forward schedule at widths
-  of 64 lanes and above.
+- Store inverse radix-4 blocks for all GF16 encoder groups in one pre-sized
+  buffer and reserve the group-plan list. Reserve the decoder's inverse
+  schedule and its forward schedule at widths of 64 lanes and above.
 - At FFT widths of 64 lanes and above, directly locate radix-4 blocks for
   single-output pruning and visit marked bitmap nodes for multiple outputs.
 - Visit marked pairs directly in the GF16 decoder’s final radix-2 stage on

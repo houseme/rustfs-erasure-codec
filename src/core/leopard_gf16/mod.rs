@@ -100,10 +100,10 @@ pub(crate) struct FftDit16Plan {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct IfftDit16Plan {
+struct IfftDit16Plan<Blocks = Vec<Stage4Block>> {
     mtrunc: usize,
     m: usize,
-    stage4_blocks: Vec<Stage4Block>,
+    stage4_blocks: Blocks,
     initial_count: usize,
     clear_start: usize,
     final_stage: Option<Stage2Block>,
@@ -112,6 +112,15 @@ pub(crate) struct IfftDit16Plan {
 impl IfftDit16Plan {
     fn stage4_slices(&self) -> (&[Stage4Block], &[Stage4Block]) {
         self.stage4_blocks.split_at(self.initial_count)
+    }
+}
+
+impl IfftDit16Plan<core::ops::Range<usize>> {
+    fn stage4_slices<'a>(
+        &self,
+        blocks: &'a [Stage4Block],
+    ) -> (&'a [Stage4Block], &'a [Stage4Block]) {
+        blocks[self.stage4_blocks.clone()].split_at(self.initial_count)
     }
 }
 
@@ -219,13 +228,14 @@ pub(crate) fn build_fft_decode_dit16_plan(
     }
 }
 
-fn build_ifft_dit16_plan<const DECODE: bool>(
+fn append_ifft_dit16_plan<const DECODE: bool>(
     mtrunc: usize,
     m: usize,
     skew_lut: &[u16],
-) -> IfftDit16Plan {
-    let (initial_count, later_count) = ifft_decode_stage4_counts(mtrunc, m);
-    let mut stage4_blocks = Vec::with_capacity(initial_count + later_count);
+    stage4_blocks: &mut Vec<Stage4Block>,
+) -> IfftDit16Plan<core::ops::Range<usize>> {
+    let first = stage4_blocks.len();
+    let initial_count = if m >= 4 { mtrunc.div_ceil(4) } else { 0 };
     // The decoder indexes the full skew table using the preceding entry.
     let skew_adjust = usize::from(DECODE);
     let mut dist = 1;
@@ -252,7 +262,7 @@ fn build_ifft_dit16_plan<const DECODE: bool>(
     IfftDit16Plan {
         mtrunc,
         m,
-        stage4_blocks,
+        stage4_blocks: first..stage4_blocks.len(),
         initial_count,
         clear_start: mtrunc.next_multiple_of(4),
         final_stage,
@@ -275,7 +285,7 @@ fn fft_decode_stage4_count(active: usize, lanes: usize) -> usize {
     radix4_block_count(active, smallest_span, lanes)
 }
 
-fn ifft_decode_stage4_counts(active: usize, lanes: usize) -> (usize, usize) {
+fn ifft_stage4_counts(active: usize, lanes: usize) -> (usize, usize) {
     let initial = if lanes >= 4 { active.div_ceil(4) } else { 0 };
     (initial, radix4_block_count(active, 16, lanes))
 }
@@ -285,7 +295,24 @@ fn build_ifft_decode_dit16_plan(
     m: usize,
     skew_lut: &[u16; MODULUS16],
 ) -> IfftDit16Plan {
-    build_ifft_dit16_plan::<true>(mtrunc, m, skew_lut)
+    let (initial, later) = ifft_stage4_counts(mtrunc, m);
+    let mut stage4_blocks = Vec::with_capacity(initial + later);
+    let IfftDit16Plan {
+        mtrunc,
+        m,
+        initial_count,
+        clear_start,
+        final_stage,
+        ..
+    } = append_ifft_dit16_plan::<true>(mtrunc, m, skew_lut, &mut stage4_blocks);
+    IfftDit16Plan {
+        mtrunc,
+        m,
+        stage4_blocks,
+        initial_count,
+        clear_start,
+        final_stage,
+    }
 }
 
 fn ceil_pow2(n: usize) -> usize {

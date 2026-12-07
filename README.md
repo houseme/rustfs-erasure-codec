@@ -247,10 +247,10 @@ before processing its active lane prefixes.
 The final radix-2 FFT stage reads coefficients from the shared table in both
 `std` and `no_std` builds. When FFT pruning selects one output lane, this
 stage visits its pair directly.
-The radix-4 plan entries use 32-bit lane indexes. The encoder and decoder
-store their inverse radix-4 blocks in one pre-sized buffer per plan. The
-decoder reserves the forward schedule at FFT widths of 64 lanes and above.
-For those widths, single-output pruning
+The radix-4 plan entries use 32-bit lane indexes. The encoder stores its
+inverse radix-4 blocks for all data groups in one pre-sized buffer. The
+decoder pre-sizes its inverse schedule and reserves the forward schedule
+at FFT widths of 64 lanes and above. For those widths, single-output pruning
 locates the radix-4 block at each stage directly. When pruning selects multiple
 outputs, the decoder follows marked radix-4 blocks and the corresponding
 pairs in the final radix-2 stage.

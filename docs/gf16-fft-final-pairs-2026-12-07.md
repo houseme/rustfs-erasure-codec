@@ -350,3 +350,45 @@ Times are mean microseconds per operation.
 In the paired ABBA/BAAB controls, 16+8 encoding at 1 MiB changed by
 −0.16% with `std` and +0.35% with `no_std`. The 16+8 recovery
 controls at 1 MiB changed by −0.66% and −0.45% respectively.
+
+## Shared encoder IFFT storage across data groups
+
+An encoder reserves one radix-4 block buffer for every data group in
+a layout, including the final partial group. Each group records its
+range in that buffer. The encoder reserves the complete group-plan list
+up front. Cache accounting charges the capacity of the shared storage
+and the group-plan list.
+
+The macOS ARM64 probes compared baseline `2f77bf34` and the candidate using
+Rust 1.100.1 release builds with `simd-accel` and one worker. The allocator
+probe initialized field tables and buffers before measuring one encode
+and compared parity bytes between versions. Requests count allocations
+and reallocations. Bytes measure cumulative requests.
+
+| 64 B encode, both build modes | Baseline requests | Candidate requests | Baseline bytes | Candidate bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 16+8 | 5 | 4 | 1,472 | 1,224 |
+| 32+16 | 6 | 5 | 2,720 | 2,472 |
+| 1,024+32 | 40 | 6 | 30,592 | 28,024 |
+| 1,024+1 | 11 | 3 | 180,032 | 90,168 |
+
+The 1,024+1 plan has no radix-4 blocks. Pre-sizing the group-plan list
+avoids its reallocations, and the list entries take less space.
+
+The separate executables used the same source and target paths.
+The first 1,024+1 trial exceeded the 5% same-side drift gate.
+Two ABBA repeats passed. The 16+8 and 1,024+32 trials used ABBA
+order and passed the same gate. Times are mean microseconds per
+operation.
+
+| `no_std` encoding, 64 B | Baseline µs | Candidate µs | Elapsed change |
+| --- | ---: | ---: | ---: |
+| 16+8 | 0.441 | 0.427 | −3.12% |
+| 1,024+1, repeat 1 | 12.345 | 11.157 | −9.63% |
+| 1,024+1, repeat 2 | 12.223 | 10.926 | −10.61% |
+| 1,024+32 | 22.242 | 22.022 | −0.99% |
+
+The paired 16+8 encoding controls at 1 MiB changed by +0.06% with
+`std` and −0.55% with `no_std`. The corresponding recovery controls
+changed by −0.59% and −1.11%.
+The paired `std` 32+16 encoding control at 64 B changed by +1.35%.
