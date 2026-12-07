@@ -310,9 +310,7 @@ impl LeopardGf16DecodePlan {
         };
         core::mem::size_of::<Self>()
             + locator_bytes
-            + (self.ifft_plan.initial_blocks.capacity()
-                + self.ifft_plan.later_blocks.capacity()
-                + self.fft_plan.stage4_blocks.capacity())
+            + (self.ifft_plan.stage4_blocks.capacity() + self.fft_plan.stage4_blocks.capacity())
                 * core::mem::size_of::<super::Stage4Block>()
     }
 }
@@ -1164,13 +1162,14 @@ pub(super) fn ifft_dit_decode16_with_plan(
     // it before the first butterfly reads the possibly partial radix-4 group.
     #[cfg(all(feature = "std", target_arch = "aarch64"))]
     work.clear_lanes(plan.mtrunc..plan.m, size);
-    if plan.initial_blocks.is_empty() {
+    let (initial_blocks, later_blocks) = plan.stage4_slices();
+    if initial_blocks.is_empty() {
         #[cfg(not(all(feature = "std", target_arch = "aarch64")))]
         for idx in plan.mtrunc..plan.m {
             work.lane_mut(idx)[..size].fill(0);
         }
     } else {
-        for block in &plan.initial_blocks {
+        for block in initial_blocks {
             #[cfg(not(all(feature = "std", target_arch = "aarch64")))]
             {
                 let available = core::cmp::min(plan.mtrunc.saturating_sub(block.r()), 4);
@@ -1191,7 +1190,7 @@ pub(super) fn ifft_dit_decode16_with_plan(
                 }
             }
         }
-        for block in &plan.later_blocks {
+        for block in later_blocks {
             dit4_decode_at_16::<false>(work, size, block, tables);
         }
     }

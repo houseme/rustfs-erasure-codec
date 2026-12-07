@@ -103,10 +103,16 @@ pub(crate) struct FftDit16Plan {
 pub(crate) struct IfftDit16Plan {
     mtrunc: usize,
     m: usize,
-    initial_blocks: Vec<Stage4Block>,
-    later_blocks: Vec<Stage4Block>,
+    stage4_blocks: Vec<Stage4Block>,
+    initial_count: usize,
     clear_start: usize,
     final_stage: Option<Stage2Block>,
+}
+
+impl IfftDit16Plan {
+    fn stage4_slices(&self) -> (&[Stage4Block], &[Stage4Block]) {
+        self.stage4_blocks.split_at(self.initial_count)
+    }
 }
 
 static TABLES16: Once<LeopardGf16Tables> = Once::new();
@@ -213,74 +219,42 @@ pub(crate) fn build_fft_decode_dit16_plan(
     }
 }
 
-fn build_ifft_dit16_plan(mtrunc: usize, m: usize, skew_lut: &[u16]) -> IfftDit16Plan {
-    let mut initial_blocks = Vec::new();
-    let mut later_blocks = Vec::new();
-    let mut dist = 1usize;
-    let mut dist4 = 4usize;
-
-    if dist4 <= m {
-        let full_groups = mtrunc & !3usize;
-        let mut r = 0usize;
-        while r < full_groups {
-            let i_end = r + dist;
-            initial_blocks.push(Stage4Block::new(
+fn build_ifft_dit16_plan<const DECODE: bool>(
+    mtrunc: usize,
+    m: usize,
+    skew_lut: &[u16],
+) -> IfftDit16Plan {
+    let (initial_count, later_count) = ifft_decode_stage4_counts(mtrunc, m);
+    let mut stage4_blocks = Vec::with_capacity(initial_count + later_count);
+    // The decoder indexes the full skew table using the preceding entry.
+    let skew_adjust = usize::from(DECODE);
+    let mut dist = 1;
+    let mut span = 4;
+    while span <= m {
+        for r in (0..mtrunc).step_by(span) {
+            let i_end = r + dist - skew_adjust;
+            stage4_blocks.push(Stage4Block::new(
                 r,
                 dist,
                 skew_lut[i_end],
                 skew_lut[i_end + dist],
-                skew_lut[i_end + dist * 2],
-            ));
-            r += dist4;
-        }
-
-        if full_groups < mtrunc {
-            let r = full_groups;
-            let i_end = r + dist;
-            initial_blocks.push(Stage4Block::new(
-                r,
-                dist,
-                skew_lut[i_end],
-                skew_lut[i_end + dist],
-                skew_lut[i_end + dist * 2],
+                skew_lut[i_end + 2 * dist],
             ));
         }
-
-        dist = dist4;
-        dist4 <<= 2;
-        while dist4 <= m {
-            let mut r = 0usize;
-            while r < mtrunc {
-                let i_end = r + dist;
-                later_blocks.push(Stage4Block::new(
-                    r,
-                    dist,
-                    skew_lut[i_end],
-                    skew_lut[i_end + dist],
-                    skew_lut[i_end + dist * 2],
-                ));
-                r += dist4;
-            }
-            dist = dist4;
-            dist4 <<= 2;
-        }
+        dist = span;
+        span *= 4;
     }
 
-    let final_stage = if dist < m {
-        Some(Stage2Block {
-            dist,
-            log_m: skew_lut[dist],
-        })
-    } else {
-        None
-    };
-
+    let final_stage = (dist < m).then(|| Stage2Block {
+        dist,
+        log_m: skew_lut[dist - skew_adjust],
+    });
     IfftDit16Plan {
         mtrunc,
         m,
-        initial_blocks,
-        later_blocks,
-        clear_start: (mtrunc + 3) & !3usize,
+        stage4_blocks,
+        initial_count,
+        clear_start: mtrunc.next_multiple_of(4),
         final_stage,
     }
 }
@@ -311,81 +285,7 @@ fn build_ifft_decode_dit16_plan(
     m: usize,
     skew_lut: &[u16; MODULUS16],
 ) -> IfftDit16Plan {
-    // Go: ifftDITDecoder(mtrunc, work, n, fftSkew[:], &r.o)
-    // skewLUT = fftSkew[:] (full table, no base offset)
-    // skewLUT[iend-1] = fftSkew[iend-1]
-    // Final stage: skewLUT[dist-1] = fftSkew[dist-1]
-    let (mut initial_blocks, mut later_blocks) = {
-        let (initial, later) = ifft_decode_stage4_counts(mtrunc, m);
-        (Vec::with_capacity(initial), Vec::with_capacity(later))
-    };
-    let mut dist = 1usize;
-    let mut dist4 = 4usize;
-
-    if dist4 <= m {
-        let full_groups = mtrunc & !3usize;
-        let mut r = 0usize;
-        while r < full_groups {
-            let i_end = r + dist;
-            initial_blocks.push(Stage4Block::new(
-                r,
-                dist,
-                skew_lut[i_end - 1],
-                skew_lut[i_end + dist - 1],
-                skew_lut[i_end + dist * 2 - 1],
-            ));
-            r += dist4;
-        }
-
-        if full_groups < mtrunc {
-            let r = full_groups;
-            let i_end = r + dist;
-            initial_blocks.push(Stage4Block::new(
-                r,
-                dist,
-                skew_lut[i_end - 1],
-                skew_lut[i_end + dist - 1],
-                skew_lut[i_end + dist * 2 - 1],
-            ));
-        }
-
-        dist = dist4;
-        dist4 <<= 2;
-        while dist4 <= m {
-            let mut r = 0usize;
-            while r < mtrunc {
-                let i_end = r + dist;
-                later_blocks.push(Stage4Block::new(
-                    r,
-                    dist,
-                    skew_lut[i_end - 1],
-                    skew_lut[i_end + dist - 1],
-                    skew_lut[i_end + dist * 2 - 1],
-                ));
-                r += dist4;
-            }
-            dist = dist4;
-            dist4 <<= 2;
-        }
-    }
-
-    let final_stage = if dist < m {
-        Some(Stage2Block {
-            dist,
-            log_m: skew_lut[dist - 1],
-        })
-    } else {
-        None
-    };
-
-    IfftDit16Plan {
-        mtrunc,
-        m,
-        initial_blocks,
-        later_blocks,
-        clear_start: (mtrunc + 3) & !3usize,
-        final_stage,
-    }
+    build_ifft_dit16_plan::<true>(mtrunc, m, skew_lut)
 }
 
 fn ceil_pow2(n: usize) -> usize {

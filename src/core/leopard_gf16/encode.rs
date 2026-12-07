@@ -43,7 +43,7 @@ impl EncodePlans {
         tables: &LeopardGf16Tables,
     ) -> Self {
         let skew = &tables.fft_skew[driver.skew_offset..];
-        let first_ifft_plan = build_ifft_dit16_plan(driver.mtrunc, driver.m, skew);
+        let first_ifft_plan = build_ifft_dit16_plan::<false>(driver.mtrunc, driver.m, skew);
         let fft_plan = build_fft_dit16_plan::<false>(parity_shards, driver.m, &tables.fft_skew);
         let mut later_ifft_plans = Vec::new();
         let mut remainder_ifft_plan = None;
@@ -51,7 +51,7 @@ impl EncodePlans {
             let mut group_offset = driver.m;
             let mut skew_offset = driver.m;
             while group_offset + driver.m <= data_shards {
-                later_ifft_plans.push(build_ifft_dit16_plan(
+                later_ifft_plans.push(build_ifft_dit16_plan::<false>(
                     driver.m,
                     driver.m,
                     &skew[skew_offset..],
@@ -60,7 +60,7 @@ impl EncodePlans {
                 skew_offset += driver.m;
             }
             if driver.last_count != 0 {
-                remainder_ifft_plan = Some(build_ifft_dit16_plan(
+                remainder_ifft_plan = Some(build_ifft_dit16_plan::<false>(
                     driver.last_count,
                     driver.m,
                     &skew[skew_offset..],
@@ -78,8 +78,7 @@ impl EncodePlans {
     #[cfg(feature = "std")]
     fn retained_bytes(&self) -> usize {
         fn ifft_bytes(plan: &IfftDit16Plan) -> usize {
-            (plan.initial_blocks.capacity() + plan.later_blocks.capacity())
-                * core::mem::size_of::<super::Stage4Block>()
+            plan.stage4_blocks.capacity() * core::mem::size_of::<super::Stage4Block>()
         }
         self.fft_plan.stage4_blocks.capacity() * core::mem::size_of::<super::Stage4Block>()
             + ifft_bytes(&self.first_ifft_plan)
@@ -282,7 +281,8 @@ fn ifft_dit_encoder16_with_plan<T: AsRef<[u8]>>(
 ) {
     let size = end - start;
 
-    if plan.initial_blocks.is_empty() {
+    let (initial_blocks, later_blocks) = plan.stage4_slices();
+    if initial_blocks.is_empty() {
         for (idx, slot) in work.iter_mut().take(plan.mtrunc).enumerate() {
             super::ops::user_bytes_to_work_u16_into(
                 &data[idx].as_ref()[start * 2..end * 2],
@@ -291,7 +291,7 @@ fn ifft_dit_encoder16_with_plan<T: AsRef<[u8]>>(
         }
         zero_trailing_lanes_16(work, plan.mtrunc, plan.m - plan.mtrunc);
     } else {
-        for block in &plan.initial_blocks {
+        for block in initial_blocks {
             let available = core::cmp::min(plan.mtrunc.saturating_sub(block.r()), 4);
             for i in 0..available {
                 super::ops::user_bytes_to_work_u16_into(
@@ -316,7 +316,7 @@ fn ifft_dit_encoder16_with_plan<T: AsRef<[u8]>>(
             plan.m.saturating_sub(plan.clear_start),
         );
 
-        for block in &plan.later_blocks {
+        for block in later_blocks {
             dit4_at_16::<false>(work, block, tables);
         }
     }
@@ -399,7 +399,7 @@ mod encode_cache_budget_tests {
         let plan = ENCODE_PLAN_CACHE.with(|cache| {
             let cache = cache.borrow();
             let plan = cache.get(&(10, 4)).unwrap();
-            plan.first_ifft_plan.initial_blocks.as_ptr().cast::<u8>()
+            plan.first_ifft_plan.stage4_slices().0.as_ptr().cast::<u8>()
         });
         (work, plan)
     }

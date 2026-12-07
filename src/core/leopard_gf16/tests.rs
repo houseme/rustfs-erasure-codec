@@ -878,7 +878,7 @@ fn compact_radix4_blocks_cover_the_full_field() {
     let tables = super::init_leopard_gf16_tables();
     let fft = build_fft_dit16_plan::<true>(ORDER16, ORDER16, &tables.fft_skew);
     let ifft = build_ifft_decode_dit16_plan(ORDER16 - 1, ORDER16, &tables.fft_skew);
-    for blocks in [&fft.stage4_blocks, &ifft.initial_blocks, &ifft.later_blocks] {
+    for blocks in [&fft.stage4_blocks, &ifft.stage4_blocks] {
         assert!(
             blocks
                 .iter()
@@ -894,7 +894,7 @@ fn compact_radix4_blocks_cover_the_full_field() {
         Some(ORDER16 / 4)
     );
     assert_eq!(
-        ifft.initial_blocks.last().map(Stage4Block::r),
+        ifft.stage4_slices().0.last().map(Stage4Block::r),
         Some(ORDER16 - 4)
     );
 }
@@ -924,11 +924,14 @@ fn decode_fft_reservations_match_scheduled_blocks() {
                 fft_decode_stage4_count(active, width)
             );
             let plan = build_ifft_decode_dit16_plan(active, width, &tables.fft_skew);
+            let (initial, later) = plan.stage4_slices();
             assert_eq!(
-                (plan.initial_blocks.len(), plan.later_blocks.len()),
+                (initial.len(), later.len()),
                 ifft_decode_stage4_counts(active, width),
                 "{width} lanes, {active} active",
             );
+            assert!(initial.iter().all(|block| block.dist() == 1));
+            assert!(later.iter().all(|block| block.dist() >= 4));
         }
     }
 }

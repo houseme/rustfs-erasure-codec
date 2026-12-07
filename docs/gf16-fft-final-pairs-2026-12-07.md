@@ -98,11 +98,11 @@ row passed the 5% drift gate on both sides.
 
 ## Preallocated decoder IFFT schedules
 
-On `std` the decoder counts its inverse radix-4 blocks before building
+In the initial `std` implementation, the decoder counted its inverse radix-4 blocks before building
 the schedule. Each stage contributes one block per span that intersects
 the active prefix. The initial stage starts at a span of four lanes.
 Later stages start at 16 lanes and grow by four up to the transform width.
-The two vectors reserve their counts up front.
+The two vectors reserved their counts up front.
 
 The ARM64 comparison used baseline `4c8cfca2` and Rust 1.100.1 release
 builds with `simd-accel`. Field tables and shard buffers were ready before
@@ -312,3 +312,41 @@ the 5% same-side drift gate. Times are mean microseconds per operation.
 The paired `std` recovery controls changed by +0.79% for
 16+8 at 64 B, +0.88% for 16,378+8 cold recovery at 64 B, and +0.05%
 for 16+8 at 1 MiB.
+
+## One buffer per inverse radix-4 schedule
+
+The encoder and decoder build each inverse radix-4 schedule in one
+allocation sized by the block count. The initial blocks form a prefix.
+The later stages follow in their original order. The builder preserves
+the coefficient offset for each caller. Encoder and decoder cache
+budgets charge the capacity of the shared buffer.
+
+The macOS ARM64 probes compared baseline `e7056a79` and the candidate using
+Rust 1.100.1, release builds with `simd-accel`, and one worker. The
+allocation probe initialized field tables and prepared shard buffers before
+measurement. It counted allocations and reallocations during one operation,
+compared encoded parity, and checked the requested recovered bytes. Bytes
+measure cumulative requests.
+
+| Build | Operation, 64 B | Baseline requests | Candidate requests | Baseline bytes | Candidate bytes |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Both builds | 16+8 encoding | 5 | 5 | 1,600 | 1,472 |
+| Both builds | 32+16 encoding | 8 | 6 | 2,880 | 2,720 |
+| Both builds | 1,024+32 encoding | 104 | 40 | 34,624 | 30,592 |
+| `no_std` | 16+8 selective recovery | 5 | 4 | 2,304 | 2,304 |
+| `no_std` | 16,382+4 selective recovery | 8 | 7 | 2,638,130 | 2,638,130 |
+| `std` | 16+8 selective recovery | 11 | 10 | 4,884 | 4,868 |
+
+The separate executables used the same source and target paths and
+ran in ABBA order. The rows below passed the 5% same-side drift gate.
+Times are mean microseconds per operation.
+
+| `no_std` workload, 64 B | Baseline µs | Candidate µs | Elapsed change |
+| --- | ---: | ---: | ---: |
+| 16+8 recovery | 1.123 | 1.120 | −0.29% |
+| 32+16 encoding | 0.874 | 0.860 | −1.57% |
+| 1,024+32 encoding | 22.372 | 21.199 | −5.24% |
+
+In the paired ABBA/BAAB controls, 16+8 encoding at 1 MiB changed by
+−0.16% with `std` and +0.35% with `no_std`. The 16+8 recovery
+controls at 1 MiB changed by −0.66% and −0.45% respectively.
