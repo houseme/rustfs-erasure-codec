@@ -218,7 +218,8 @@ GF16 只有一个校验分片时，编码和恢复均以 64 KiB 为单位直接�
 输出为 64 字节时，编码和恢复都会在固定长度的局部数组中累加，完成后一次性写回。
 输出超过 64 字节时，每块首次写入可合并前四片输入。后续每次遍历在 x86_64 上最多累加四片，其他架构最多累加三片。
 [GF16 x86_64 四路异或基准](docs/gf16-fft-final-pairs-2026-12-07.md#four-input-xor-on-x86_64) ·
-在 x86_64 的 `std` 构建中，输出至少为 4 KiB 时优先选择 AVX-512F 与 AVX-512BW，其次是 AVX2，最后使用可移植路径。
+在 x86_64 的 `std` 构建中，至少四片输入的布局从 512 B 起启用 SIMD 分派，所有布局从 4 KiB 起启用。分派优先选择 AVX-512F 与 AVX-512BW，其次是 AVX2，最后使用可移植路径。
+[GF16 短输出 SIMD 基准](docs/gf16-fft-final-pairs-2026-12-07.md#x86_64-simd-for-short-single-parity-outputs) ·
 [GF16 x86_64 AVX-512 基准](docs/gf16-fft-final-pairs-2026-12-07.md#avx-512-single-parity-xor-on-x86_64) ·
 [GF16 x86_64 AVX2 基准](docs/gf16-fft-final-pairs-2026-12-07.md#avx2-single-parity-xor-on-x86_64) ·
 [GF16 双平台异或基准](docs/gf16-fft-final-pairs-2026-12-07.md#fused-initial-xor-on-linux-and-macos) ·

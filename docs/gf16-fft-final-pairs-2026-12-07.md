@@ -716,3 +716,47 @@ Linux passed the native library and destination and alignment
 regressions under both build modes. macOS passed the full workspace
 and no-std suites. Both platforms passed the published 9.0.0 parity
 and bidirectional cross-decoding probe.
+
+## x86_64 SIMD for short single-parity outputs
+
+A layout with at least four input shards can seed a destination
+block in one XOR pass. The x86_64 `std` path now checks for
+AVX-512 or AVX2 from 512 bytes for those layouts. All layouts remain
+eligible at 4 KiB. The 64-byte accumulator handles one complete
+block directly.
+
+The probes compared baseline `c5e95982` with the candidate in release
+builds using `simd-accel` and one worker. Linux x86_64 used Rust
+1.100.0 and pinned each benchmark to one logical CPU. macOS ARM64
+used Rust 1.100.1. Both platforms verified parity or recovered shard
+bytes. Candidate runs alternated ABBA and BAAB and repeated the
+comparison in a new process. The identical-source controls passed
+the 5% drift gate on Linux and on the macOS repeat. The initial
+macOS control had a 5.35% elapsed difference between identical-source
+recovery builds and was excluded.
+
+| Linux x86_64, `std` | Elapsed reduction across two runs |
+| --- | ---: |
+| 16+1 encoding, 512 B | 34.93%–36.16% |
+| 16+1 encoding, 1 KiB | 34.57%–36.90% |
+| 16+1 encoding, 2 KiB | 36.64%–38.47% |
+| 4+1 encoding, 512 B | 6.20%–8.62% |
+| 16+1 data recovery, 512 B | 7.73%–12.60% |
+| 16+1 data recovery, 1 KiB | 28.88%–29.40% |
+| 16+1 data recovery, 2 KiB | 41.22%–41.33% |
+
+The Linux host selected AVX-512 for eligible outputs. On macOS
+ARM64, the `std` 16+1, 1 KiB encoding control changed by −0.62%
+to −0.01%. The 512 B recovery control changed by +0.98% to +2.59%.
+
+The paired Linux `std` 2+1, 512 B encoding control uses the portable
+path. Its elapsed time increased by 0.86% and 11.91% in the two runs.
+The separate-executable retests for that control and for `no_std`
+16+1, 64 B recovery exceeded the 5% drift gate, so those measurements
+were excluded.
+
+Linux passed the native library, destination, and alignment tests
+in both build modes. macOS passed the workspace and `no_std` regression
+suites. Both platforms also verified parity bytes and cross-decoded
+shards in both directions against the published 9.0.0 release across
+200 configurations.
