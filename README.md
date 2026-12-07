@@ -261,9 +261,9 @@ in 64 KiB chunks. Recovery XORs the surviving shards to reconstruct the
 missing data or parity shard.
 For a 64-byte destination, both paths keep a local XOR accumulator and
 store the completed block once.
-For larger destinations, each chunk accumulates two input shards in one
-pass over its output, with one final XOR for an unpaired input.
-[GF16 paired-input XOR benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#paired-input-xor-for-larger-destinations) ·
+For larger destinations, each chunk accumulates up to three input shards
+per pass over its output.
+[GF16 batched XOR benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#three-input-xor-for-larger-destinations) ·
 [GF16 single-parity encoding](docs/gf16-fft-final-pairs-2026-12-07.md#direct-single-parity-encoding) ·
 [GF16 single-parity recovery](docs/gf16-fft-final-pairs-2026-12-07.md#direct-single-parity-recovery)
 
