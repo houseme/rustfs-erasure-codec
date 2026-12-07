@@ -176,6 +176,18 @@ pub(in crate::core) fn xor_shards<'a>(
     start: usize,
 ) {
     let first = inputs.next().expect("at least one surviving shard");
+    // Keep the single-block accumulator local so vectorized code writes it once.
+    if let Ok(output) = <&mut [u8; 64]>::try_from(&mut *output) {
+        let mut sum: [u8; 64] = first[start..start + 64].try_into().unwrap();
+        for input in inputs {
+            let source: &[u8; 64] = input[start..start + 64].try_into().unwrap();
+            for (dst, src) in sum.iter_mut().zip(source) {
+                *dst ^= *src;
+            }
+        }
+        *output = sum;
+        return;
+    }
     let chunk_bytes = 2 * super::WORK_SIZE16;
     for (index, chunk) in output.chunks_mut(chunk_bytes).enumerate() {
         let offset = start + index * chunk_bytes;

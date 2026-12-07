@@ -259,6 +259,8 @@ pairs in the final radix-2 stage.
 With one GF16 parity shard, encoding and recovery use direct bytewise XOR
 in 64 KiB chunks. Recovery XORs the surviving shards to reconstruct the
 missing data or parity shard.
+For a 64-byte destination, both paths keep a local XOR accumulator and
+store the completed block once.
 [GF16 single-parity encoding](docs/gf16-fft-final-pairs-2026-12-07.md#direct-single-parity-encoding) ·
 [GF16 single-parity recovery](docs/gf16-fft-final-pairs-2026-12-07.md#direct-single-parity-recovery)
 

@@ -51,6 +51,8 @@ All notable changes to this project are documented in this file.
   directly for single-shard recovery.
 - Use chunked bytewise XOR to encode one Leopard GF16 parity shard and
   recover a single missing data or parity shard in that layout.
+- Accumulate 64-byte GF16 single-parity outputs in a fixed array and
+  write each completed block once.
 - Use 32-bit lane indexes in GF16 radix-4 plans.
 - Store inverse radix-4 blocks for all GF16 encoder groups in one pre-sized
   buffer and reserve the group-plan list. Reserve the decoder's inverse

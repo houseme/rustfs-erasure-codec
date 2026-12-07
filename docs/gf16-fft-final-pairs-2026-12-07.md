@@ -460,3 +460,34 @@ The allocation probe measured the first 16+1 data recovery with 64 B
 shards in each build after preparing the source shards. Requests include
 the destination buffer and any first-use initialization. The counts
 went from 14 to 1 with `std` and from 8 to 1 with `no_std`.
+
+## Fixed 64-byte XOR accumulation
+
+A 64-byte destination uses a fixed array to accumulate the input
+shards before storing the completed block. The macOS ARM64 release
+build held the accumulator in four 128-bit vector registers across
+the input loop. Larger destinations use the existing chunked XOR
+loop.
+
+The macOS ARM64 probes compared the candidate with `4a583bcd` using
+Rust 1.100.1 release builds, `simd-accel`, and one worker. The paired
+probe alternated ABBA and BAAB batches and compared all parity or
+recovered bytes. Independent executables used the same source and
+target paths. All reported rows passed the 5% same-side drift gate.
+Times are mean microseconds per operation.
+
+| Mode | 64 B workload | Baseline µs | Candidate µs | Elapsed change |
+| --- | --- | ---: | ---: | ---: |
+| `std` | 16+1 encode, paired | 0.122 | 0.081 | −33.60% |
+| `std` | 1,024+1 encode, paired | 4.068 | 1.334 | −67.21% |
+| `std` | 16+1 data recovery, paired | 0.147 | 0.118 | −19.96% |
+| `std` | 1,024+1 data recovery, separate executables | 5.384 | 2.896 | −46.22% |
+| `no_std` | 16+1 encode, paired | 0.146 | 0.092 | −37.04% |
+| `no_std` | 1,024+1 encode, separate executables | 3.590 | 1.157 | −67.77% |
+| `no_std` | 16+1 data recovery, paired | 0.196 | 0.158 | −19.34% |
+| `no_std` | 1,024+1 data recovery, separate executables | 4.910 | 2.760 | −43.78% |
+
+Two independent runs of the `std` 1,024+1 encode exceeded the
+drift limit. Its table row uses the paired measurement.
+The separate `std` 16+8 encoding control at 64 B changed by +2.34%.
+The separate `std` 16+1 recovery control at 1 MiB changed by −0.96%.

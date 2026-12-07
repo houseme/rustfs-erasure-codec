@@ -1072,3 +1072,25 @@ fn single_parity_recovery_validates_before_writing() {
     .unwrap();
     assert_eq!(output, [5 ^ 7; 64]);
 }
+
+#[test]
+fn xor_shards_single_block_uses_the_requested_range() {
+    let inputs: [[u8; 192]; 17] = core::array::from_fn(|shard| {
+        core::array::from_fn(|byte| (shard * 37 + byte * 19 + shard * byte / 13) as u8)
+    });
+    for count in [1, 2, 17] {
+        let mut output = [0xa5; 66];
+        super::ops::xor_shards(
+            inputs[..count].iter().map(|input| input.as_slice()),
+            &mut output[1..65],
+            64,
+        );
+        let expected: [u8; 64] = core::array::from_fn(|byte| {
+            inputs[..count]
+                .iter()
+                .fold(0, |sum, input| sum ^ input[64 + byte])
+        });
+        assert_eq!(&output[1..65], &expected);
+        assert_eq!([output[0], output[65]], [0xa5; 2]);
+    }
+}
