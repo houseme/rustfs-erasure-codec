@@ -244,8 +244,9 @@ before processing its active lane prefixes.
 [GF16 encoder benchmarks](docs/gf16-encoder-radix4-2026-12-07.md) ·
 [GF16 decoder benchmarks](docs/gf16-decoder-radix4-2026-12-07.md)
 
-With `std`, the final radix-2 FFT stage reuses coefficients from the shared
-table. When FFT pruning selects one output lane, this stage visits its pair directly.
+The final radix-2 FFT stage reads coefficients from the shared table in both
+`std` and `no_std` builds. When FFT pruning selects one output lane, this
+stage visits its pair directly.
 The radix-4 plan entries also use 32-bit lane indexes. The decoder reserves
 its inverse radix-4 schedules up front, and reserves the forward schedule at
 FFT widths of 64 lanes and above. For those widths, single-output pruning

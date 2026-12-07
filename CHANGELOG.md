@@ -46,17 +46,14 @@ All notable changes to this project are documented in this file.
   checking the complete block before iterating over its lanes.
 - Check each Leopard GF16 decoder radix-4 work block once and use the full
   workspace stride to traverse both full and partial chunks.
-- Store the GF16 forward FFT’s final stage as a pair count on `std` and jump
-  directly to the required pair for single-shard recovery.
-- Use 32-bit lane indexes in cached GF16 radix-4 plans on `std`.
-- Reserve GF16 decoder IFFT schedules up front on `std` using the scheduled
-  radix-4 block counts.
-- Reserve the GF16 decoder’s forward radix-4 schedule on `std` for FFT widths
-  of 64 lanes and above.
-- For `std` FFT widths of 64 lanes and above, locate the required radix-4
-  block directly at every stage when FFT pruning selects one output lane.
-- Traverse the marked bitmap nodes at each radix-4 stage for GF16 recovery
-  with multiple pruned outputs on `std` and FFT widths of 64 lanes and above.
+- Share compact GF16 schedules across `std` and `no_std` builds. Store the
+  forward FFT’s final stage as a pair count and visit the required pair
+  directly for single-shard recovery.
+- Use 32-bit lane indexes in GF16 radix-4 plans.
+- Reserve GF16 decoder IFFT schedules up front using the scheduled radix-4
+  block counts. Reserve the forward schedule at widths of 64 lanes and above.
+- At FFT widths of 64 lanes and above, directly locate radix-4 blocks for
+  single-output pruning and visit marked bitmap nodes for multiple outputs.
 - Visit marked pairs directly in the GF16 decoder’s final radix-2 stage on
   that same multi-output path.
 - Remove the idle GF16 decode conversion buffer in little-endian AArch64

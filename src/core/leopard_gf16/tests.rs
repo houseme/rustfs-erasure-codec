@@ -871,7 +871,6 @@ fn wide_locator_neon_fwht_matches_scalar_at_partial_block_boundaries() {
     }
 }
 
-#[cfg(feature = "std")]
 #[test]
 fn compact_radix4_blocks_cover_the_full_field() {
     use super::{ORDER16, Stage4Block, build_fft_dit16_plan, build_ifft_decode_dit16_plan};
@@ -900,7 +899,6 @@ fn compact_radix4_blocks_cover_the_full_field() {
     );
 }
 
-#[cfg(feature = "std")]
 #[test]
 fn decode_fft_reservations_match_scheduled_blocks() {
     use super::{
@@ -912,6 +910,15 @@ fn decode_fft_reservations_match_scheduled_blocks() {
     for width in [2usize, 4, 8, 16, 32, 64, 128, 8_192, super::ORDER16] {
         for active in [1, width / 2 + 1, width - 1, width] {
             let fft = build_fft_dit16_plan::<true>(active, width, &tables.fft_skew);
+            let expected_pairs = if width.trailing_zeros().is_multiple_of(2) {
+                0
+            } else {
+                active.div_ceil(2)
+            };
+            assert_eq!(
+                fft.final_pairs, expected_pairs,
+                "{width} lanes, {active} active"
+            );
             assert_eq!(
                 fft.stage4_blocks.len(),
                 fft_decode_stage4_count(active, width)

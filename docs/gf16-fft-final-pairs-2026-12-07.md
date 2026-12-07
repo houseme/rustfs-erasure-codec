@@ -1,7 +1,7 @@
 # Compact GF16 FFT plans
 
-In `std` builds, the GF16 forward FFT plan stores its final radix-2 stage
-as a pair count. Each coefficient is read from an even index in the shared
+The GF16 forward FFT plan stores its final radix-2 stage as a pair count
+in both `std` and `no_std` builds. Each coefficient is read from an even index in the shared
 skew table. A partial last pair rounds up to include its padding lane.
 When forward FFT pruning selects one output, the final stage visits its pair
 directly.
@@ -30,7 +30,8 @@ thread CPU time are means in microseconds per call. Rows with more than
 5% same-side drift were excluded. Both wide rows use the same repeat.
 
 The early `no_std` candidate increased wide recovery time by 5.42% and
-5.90% in two drift-qualified runs. This change applies to `std` builds.
+5.90% in two drift-qualified runs. The initial implementation shipped
+in `std` builds.
 
 | Metric | Workload | A1 µs | B1 µs | B2 µs | A2 µs | Change |
 | --- | --- | ---: | ---: | ---: | ---: | ---: |
@@ -268,3 +269,46 @@ and 1,016+8 layouts used 64 B shards. Every row passed the 5% drift gate.
 | 16,378+8 warm recovery, adjacent targets | 4456.752 | 4466.571 | +0.22% | +0.23% |
 | 16,378+8 warm recovery, distant targets | 4921.371 | 4856.777 | −1.31% | −1.36% |
 | 16,378+8 cold recovery, two targets | 5111.197 | 5077.317 | −0.66% | −0.66% |
+
+## Compact schedules in no_std builds
+
+The encoder and decoder share 32-bit radix-4 lane indexes and read
+the final radix-2 coefficients from the shared skew table. The
+decoder reserves its IFFT schedules by block count and reserves the
+forward schedule at widths of 64 lanes and above. At those widths it
+uses the same direct single-output and marked-node traversal in both
+build modes.
+
+The macOS ARM64 probes used baseline `d2f594b3`, Rust 1.100.1 release
+builds with `simd-accel`, and one worker. The allocation probe
+initialized the tables and prepared shard buffers before measuring
+each operation. It counted allocation and reallocation requests.
+Requested bytes are cumulative and include the recovery workspace.
+
+| `no_std` operation, 64 B | Baseline requests | Candidate requests | Baseline bytes | Candidate bytes |
+| --- | ---: | ---: | ---: | ---: |
+| 16+8 encoding | 6 | 5 | 1,824 | 1,600 |
+| 16+8 selective recovery | 9 | 5 | 3,264 | 2,304 |
+| 16,378+8 selective recovery | 51 | 8 | 3,981,026 | 2,638,130 |
+
+The timing probes verified output bytes. The paired measurements
+alternated ABBA and BAAB batches. The separate executables used the
+same build paths and ran in ABBA order. All reported rows passed
+the 5% same-side drift gate. Times are mean microseconds per operation.
+
+| `no_std` workload | Baseline µs | Candidate µs | Elapsed change |
+| --- | ---: | ---: | ---: |
+| Paired encoding, 16+8, 64 B | 0.457 | 0.438 | −4.34% |
+| Paired recovery, 16+8, 64 B | 1.330 | 1.207 | −9.24% |
+| Paired recovery, 1,016+8, 64 B | 51.032 | 49.943 | −2.14% |
+| Paired cold recovery, 16,378+8, 64 B | 1544.762 | 1543.203 | −0.10% |
+| Paired encoding, 16+8, 1 MiB | 2136.740 | 2144.249 | +0.35% |
+| Paired recovery, 16+8, 1 MiB | 6199.207 | 6185.169 | −0.23% |
+| Separate recovery, 16+8, 64 B, repeat 1 | 1.209 | 1.129 | −6.62% |
+| Separate recovery, 16+8, 64 B, repeat 2 | 1.206 | 1.135 | −5.92% |
+| Separate cold recovery, 16,378+8, 64 B, repeat 1 | 1486.552 | 1474.268 | −0.83% |
+| Separate cold recovery, 16,378+8, 64 B, repeat 2 | 1492.323 | 1472.433 | −1.33% |
+
+The paired `std` recovery controls changed by +0.79% for
+16+8 at 64 B, +0.88% for 16,378+8 cold recovery at 64 B, and +0.05%
+for 16+8 at 1 MiB.

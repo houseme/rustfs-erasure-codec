@@ -763,7 +763,7 @@ fn build_decode_plan(
 
     let ifft_plan = build_ifft_decode_dit16_plan(input_count, driver.n, &tables.fft_skew);
     // At widths up to 32, the forward schedule has at most five blocks.
-    let fft_plan = if cfg!(feature = "std") && driver.n >= 64 {
+    let fft_plan = if driver.n >= 64 {
         super::build_fft_dit16_plan::<true>(driver.work_size, driver.n, &tables.fft_skew)
     } else {
         super::build_fft_dit16_plan::<false>(driver.work_size, driver.n, &tables.fft_skew)
@@ -1347,7 +1347,7 @@ fn fft_dit_decode16_with_plan(
     needed: Option<&FftTargets>,
 ) {
     let n = driver.n;
-    match (cfg!(feature = "std") && n >= 64, needed) {
+    match (n >= 64, needed) {
         (true, Some(FftTargets::Single(lane))) => {
             let mut shift = n.trailing_zeros();
             let mut first = 0;
@@ -1388,57 +1388,41 @@ fn fft_dit_decode16_with_plan(
         }
     }
 
-    #[cfg(feature = "std")]
-    {
-        let (pairs, needed) = match needed {
-            // The last stage only mixes adjacent lanes, so a single requested
-            // lane needs exactly one pair.
-            Some(FftTargets::Single(lane)) => {
-                let pair = lane / 2;
-                (pair..(pair + 1).min(plan.final_pairs), None)
-            }
-            _ => (0..plan.final_pairs, needed),
-        };
-        if pairs.is_empty() {
-            return;
+    let (pairs, needed) = match needed {
+        // The last stage only mixes adjacent lanes, so a single requested
+        // lane needs exactly one pair.
+        Some(FftTargets::Single(lane)) => {
+            let pair = lane / 2;
+            (pair..(pair + 1).min(plan.final_pairs), None)
         }
-        let first_lane = 2 * pairs.start;
-        let stride = work.lane_len();
-        let lanes = work.lanes_mut(first_lane..2 * pairs.end);
-        if let (true, Some(FftTargets::Packed(words))) = (n >= 64, needed) {
-            // At the final stage each bitmap node corresponds to two adjacent lanes.
-            let first_node = (n + first_lane) / 2;
-            let span = 2 * stride;
-            for_each_marked_fft_node(words, first_node..first_node + pairs.len(), |node| {
-                let pair = node - first_node;
-                let offset = pair * span;
-                let (a, b) = lanes[offset..offset + span].split_at_mut(stride);
-                let log_m = tables.fft_skew[first_lane + 2 * pair];
-                fft_dit2_16(&mut a[..size], &mut b[..size], log_m, tables);
-            });
-            return;
-        }
-        let skew = tables.fft_skew[first_lane..].iter().step_by(2);
-        for (i, (lanes, &log_m)) in lanes.chunks_exact_mut(2 * stride).zip(skew).enumerate() {
-            if needed.is_some_and(|needed| !needed.needs(n, first_lane + i * 2, 2)) {
-                continue;
-            }
-            let (a, b) = lanes.split_at_mut(stride);
-            fft_dit2_16(&mut a[..size], &mut b[..size], log_m, tables);
-        }
+        _ => (0..plan.final_pairs, needed),
+    };
+    if pairs.is_empty() {
+        return;
     }
-    #[cfg(not(feature = "std"))]
-    for stage in &plan.final_stage {
-        if needed.is_some_and(|needed| !needed.needs(n, stage.r, 2)) {
+    let first_lane = 2 * pairs.start;
+    let stride = work.lane_len();
+    let lanes = work.lanes_mut(first_lane..2 * pairs.end);
+    if let (true, Some(FftTargets::Packed(words))) = (n >= 64, needed) {
+        // At the final stage each bitmap node corresponds to two adjacent lanes.
+        let first_node = (n + first_lane) / 2;
+        let span = 2 * stride;
+        for_each_marked_fft_node(words, first_node..first_node + pairs.len(), |node| {
+            let pair = node - first_node;
+            let offset = pair * span;
+            let (a, b) = lanes[offset..offset + span].split_at_mut(stride);
+            let log_m = tables.fft_skew[first_lane + 2 * pair];
+            fft_dit2_16(&mut a[..size], &mut b[..size], log_m, tables);
+        });
+        return;
+    }
+    let skew = tables.fft_skew[first_lane..].iter().step_by(2);
+    for (i, (lanes, &log_m)) in lanes.chunks_exact_mut(2 * stride).zip(skew).enumerate() {
+        if needed.is_some_and(|needed| !needed.needs(n, first_lane + i * 2, 2)) {
             continue;
         }
-        let a = stage.r;
-        let b = a + stage.dist;
-        if b < n
-            && let Some((ra, rb)) = get_pair_mut_flat16(work, a, b, size)
-        {
-            fft_dit2_16(ra, rb, stage.log_m, tables);
-        }
+        let (a, b) = lanes.split_at_mut(stride);
+        fft_dit2_16(&mut a[..size], &mut b[..size], log_m, tables);
     }
 }
 

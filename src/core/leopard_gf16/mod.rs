@@ -55,15 +55,10 @@ pub(crate) struct LeopardGf16EncodeDriver {
     pub(crate) skew_offset: usize,
 }
 
-#[cfg(feature = "std")]
-type Stage4Index = u32;
-#[cfg(not(feature = "std"))]
-type Stage4Index = usize;
-
 #[derive(Debug, Clone, Copy)]
 struct Stage4Block {
-    r: Stage4Index,
-    dist: Stage4Index,
+    r: u32,
+    dist: u32,
     log_m01: u16,
     log_m23: u16,
     log_m02: u16,
@@ -75,8 +70,8 @@ impl Stage4Block {
         // first lane is below ORDER16 and its stride is at most ORDER16 / 4.
         debug_assert!(r < ORDER16 && dist <= ORDER16 / 4);
         Self {
-            r: r as Stage4Index,
-            dist: dist as Stage4Index,
+            r: r as u32,
+            dist: dist as u32,
             log_m01,
             log_m23,
             log_m02,
@@ -94,21 +89,14 @@ impl Stage4Block {
 
 #[derive(Debug, Clone, Copy)]
 struct Stage2Block {
-    #[cfg(not(feature = "std"))]
-    r: usize,
     dist: usize,
     log_m: u16,
 }
 
 #[derive(Debug, Clone)]
 pub(crate) struct FftDit16Plan {
-    #[cfg(not(feature = "std"))]
-    mtrunc: usize,
     stage4_blocks: Vec<Stage4Block>,
-    #[cfg(feature = "std")]
     final_pairs: usize,
-    #[cfg(not(feature = "std"))]
-    final_stage: Vec<Stage2Block>,
 }
 
 #[derive(Debug, Clone)]
@@ -140,14 +128,11 @@ fn build_fft_dit16_plan<const RESERVE: bool>(
     m: usize,
     skew_lut: &[u16; MODULUS16],
 ) -> FftDit16Plan {
-    #[cfg(feature = "std")]
     let mut stage4_blocks = if RESERVE {
         Vec::with_capacity(fft_decode_stage4_count(mtrunc, m))
     } else {
         Vec::new()
     };
-    #[cfg(not(feature = "std"))]
-    let mut stage4_blocks = Vec::new();
     let mut dist4 = m;
     let mut dist = m >> 2;
     while dist != 0 {
@@ -169,33 +154,10 @@ fn build_fft_dit16_plan<const RESERVE: bool>(
 
     // The last stage walks consecutive pairs. Their coefficients already
     // live at the corresponding even indices in the shared skew table.
-    #[cfg(feature = "std")]
     let final_pairs = if dist4 == 2 { mtrunc.div_ceil(2) } else { 0 };
-    #[cfg(not(feature = "std"))]
-    let final_stage = if dist4 == 2 {
-        let mut blocks = Vec::new();
-        let mut r = 0usize;
-        while r < mtrunc {
-            blocks.push(Stage2Block {
-                r,
-                dist: 1,
-                log_m: skew_lut[r],
-            });
-            r += 2;
-        }
-        blocks
-    } else {
-        Vec::new()
-    };
-
     FftDit16Plan {
-        #[cfg(not(feature = "std"))]
-        mtrunc,
         stage4_blocks,
-        #[cfg(feature = "std")]
         final_pairs,
-        #[cfg(not(feature = "std"))]
-        final_stage,
     }
 }
 
@@ -244,33 +206,10 @@ pub(crate) fn build_fft_decode_dit16_plan(
 
     // The last stage walks consecutive pairs. Their coefficients already
     // live at the corresponding even indices in the shared skew table.
-    #[cfg(feature = "std")]
     let final_pairs = if dist4 == 2 { mtrunc.div_ceil(2) } else { 0 };
-    #[cfg(not(feature = "std"))]
-    let final_stage = if dist4 == 2 {
-        let mut blocks = Vec::new();
-        let mut r = 0usize;
-        while r < mtrunc {
-            blocks.push(Stage2Block {
-                r,
-                dist: 1,
-                log_m: skew_lut[r],
-            });
-            r += 2;
-        }
-        blocks
-    } else {
-        Vec::new()
-    };
-
     FftDit16Plan {
-        #[cfg(not(feature = "std"))]
-        mtrunc,
         stage4_blocks,
-        #[cfg(feature = "std")]
         final_pairs,
-        #[cfg(not(feature = "std"))]
-        final_stage,
     }
 }
 
@@ -329,8 +268,6 @@ fn build_ifft_dit16_plan(mtrunc: usize, m: usize, skew_lut: &[u16]) -> IfftDit16
 
     let final_stage = if dist < m {
         Some(Stage2Block {
-            #[cfg(not(feature = "std"))]
-            r: 0,
             dist,
             log_m: skew_lut[dist],
         })
@@ -348,7 +285,6 @@ fn build_ifft_dit16_plan(mtrunc: usize, m: usize, skew_lut: &[u16]) -> IfftDit16
     }
 }
 
-#[cfg(feature = "std")]
 fn radix4_block_count(active: usize, mut span: usize, lanes: usize) -> usize {
     let mut count = 0;
     while span <= lanes {
@@ -358,7 +294,6 @@ fn radix4_block_count(active: usize, mut span: usize, lanes: usize) -> usize {
     count
 }
 
-#[cfg(feature = "std")]
 fn fft_decode_stage4_count(active: usize, lanes: usize) -> usize {
     // Powers of two with an odd exponent finish with a radix-2 stage,
     // so their smallest radix-4 block spans eight lanes instead of four.
@@ -366,7 +301,6 @@ fn fft_decode_stage4_count(active: usize, lanes: usize) -> usize {
     radix4_block_count(active, smallest_span, lanes)
 }
 
-#[cfg(feature = "std")]
 fn ifft_decode_stage4_counts(active: usize, lanes: usize) -> (usize, usize) {
     let initial = if lanes >= 4 { active.div_ceil(4) } else { 0 };
     (initial, radix4_block_count(active, 16, lanes))
@@ -381,13 +315,10 @@ fn build_ifft_decode_dit16_plan(
     // skewLUT = fftSkew[:] (full table, no base offset)
     // skewLUT[iend-1] = fftSkew[iend-1]
     // Final stage: skewLUT[dist-1] = fftSkew[dist-1]
-    #[cfg(feature = "std")]
     let (mut initial_blocks, mut later_blocks) = {
         let (initial, later) = ifft_decode_stage4_counts(mtrunc, m);
         (Vec::with_capacity(initial), Vec::with_capacity(later))
     };
-    #[cfg(not(feature = "std"))]
-    let (mut initial_blocks, mut later_blocks) = (Vec::new(), Vec::new());
     let mut dist = 1usize;
     let mut dist4 = 4usize;
 
@@ -440,8 +371,6 @@ fn build_ifft_decode_dit16_plan(
 
     let final_stage = if dist < m {
         Some(Stage2Block {
-            #[cfg(not(feature = "std"))]
-            r: 0,
             dist,
             log_m: skew_lut[dist - 1],
         })
