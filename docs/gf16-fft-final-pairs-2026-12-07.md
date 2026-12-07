@@ -2371,3 +2371,35 @@ mismatch. Both hosts matched published 9.0.0 parity bytes and
 cross-decoded in both directions across 200 configurations.
 macOS passed workspace tests with the fuzz package excluded,
 Clippy, and rustdoc. Linux passed 138 diagnostic unit tests.
+
+## Bound GF16 single-parity verify scratch
+
+For a Leopard GF16 layout with one parity shard and at most 32
+data shards, `verify_par` uses one 256 KiB parity buffer when the
+shard length is aligned to 64 bytes and reaches 4 MiB. It
+regenerates and compares XOR parity by stripe. After a mismatch
+it validates the remaining byte views and skips their XOR work.
+
+Native release probes compared against `6c0e765e` with SIMD
+enabled. The serial encoder generated the fixtures before timing.
+The mismatch cases changed the first or last parity byte. Each
+probe warmed up for one second, then measured at least two
+seconds and checked every verification result.
+Linux x86_64 used Rust 1.100.0 with affinity to eight logical
+CPUs. macOS ARM64 used Rust 1.100.1. The probes ran in a
+four-worker Rayon pool. Single-parity verification runs serially
+within the calling worker. ABBA and BAAB comparisons required
+at most 5% same-side drift in elapsed and process CPU time.
+
+| 4 MiB shards | Linux elapsed change | macOS elapsed change |
+| --- | ---: | ---: |
+| 16+1, valid | −7.62% to −3.22% | −2.04% |
+| 16+1, first-stripe mismatch | −97.10% | −94.95% to −94.78% |
+| 16+1, last-stripe mismatch | −8.05% to −7.45% | −0.91% |
+| 8+1, valid | Drift exceeded limit | Drift exceeded limit |
+
+For the qualifying first-stripe comparisons, process CPU time
+fell by 97.10% on Linux and by 94.78%–94.95% on macOS. For
+16+1, all three verification cases went from two allocations
+and 4,194,328 requested bytes per call to one allocation and
+262,144 bytes across 64 warmed calls on each platform.

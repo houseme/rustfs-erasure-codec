@@ -10,6 +10,8 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Bound Leopard GF16 `verify_par` scratch to 256 KiB for eligible single-parity
+  layouts with shards of at least 4 MiB, and skip later XOR after a mismatch.
 - Add Classic `encode_idx` to accumulate data shards into parity in any index order.
   For Classic `decode_idx`, select the first `k` survivors from overcomplete masks,
   reject supplied shards outside the input mask, and accept equal-length merge lists.

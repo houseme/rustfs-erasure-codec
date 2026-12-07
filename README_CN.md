@@ -135,6 +135,10 @@ Leopard GF16 多校验布局的并行校验接口复用并行编码器及其任�
 发现校验不匹配后，分段校验继续验证后续段的字节视图，并跳过这些段的校验重算。
 [GF16 损坏分片校验基准](docs/gf16-fft-final-pairs-2026-12-07.md#skip-later-gf16-fft-work-after-a-parity-mismatch)
 
+Leopard GF16 布局使用单个校验分片、最多 32 个数据分片，且分片大小至少为 4 MiB 并对齐到 64 字节时，
+`verify_par` 分段复用 256 KiB 的校验暂存区。
+[GF16 单校验片验证基准](docs/gf16-fft-final-pairs-2026-12-07.md#bound-gf16-single-parity-verify-scratch)
+
 对于缺失模式稳定的重复 `Option<Vec<u8>>` 恢复，可以先准备 workspace：
 
 ```rust

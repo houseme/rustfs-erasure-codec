@@ -152,6 +152,11 @@ After a parity mismatch, striped verification validates the remaining
 byte views and skips regenerating their parity.
 [GF16 corrupted-shard verification benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#skip-later-gf16-fft-work-after-a-parity-mismatch)
 
+For Leopard GF16 with one parity shard, up to 32 data shards, and shard
+lengths of at least 4 MiB aligned to 64 bytes, `verify_par` uses a reusable
+256 KiB stripe.
+[GF16 single-parity verification benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#bound-gf16-single-parity-verify-scratch)
+
 For repeated `Option<Vec<u8>>` recovery with a stable missing pattern, prepare a
 workspace once:
 

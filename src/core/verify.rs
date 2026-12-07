@@ -12,6 +12,8 @@ use super::{ReedSolomon, VERIFY_INLINE_SCRATCH_ELEMS, VerifyWorkspace};
 
 #[cfg(feature = "std")]
 const GF16_VERIFY_STRIPE_BYTES: usize = 1024 * 1024;
+#[cfg(feature = "std")]
+const GF16_SINGLE_PARITY_VERIFY_STRIPE_BYTES: usize = 256 * 1024;
 
 impl<F: Field> ReedSolomon<F> {
     fn check_classic_parity<T, U>(
@@ -235,7 +237,11 @@ impl<F: Field> ReedSolomon<F> {
     }
 
     #[cfg(feature = "std")]
-    fn verify_leopard_gf16_stripes<T>(&self, slices: &[T], shard_len: usize) -> Result<bool, Error>
+    fn verify_leopard_gf16_stripes<const STRIPE_BYTES: usize, T>(
+        &self,
+        slices: &[T],
+        shard_len: usize,
+    ) -> Result<bool, Error>
     where
         F::Elem: Send + Sync,
         T: AsRef<[F::Elem]>,
@@ -245,11 +251,11 @@ impl<F: Field> ReedSolomon<F> {
             return Err(Error::IncorrectShardSize);
         }
 
-        let mut scratch = vec![F::zero(); self.parity_shard_count() * GF16_VERIFY_STRIPE_BYTES];
-        let (parity_scratch, _) = scratch.as_chunks_mut::<GF16_VERIFY_STRIPE_BYTES>();
+        let mut scratch = vec![F::zero(); self.parity_shard_count() * STRIPE_BYTES];
+        let (parity_scratch, _) = scratch.as_chunks_mut::<STRIPE_BYTES>();
         let mut valid = true;
-        for start in (0..shard_len).step_by(GF16_VERIFY_STRIPE_BYTES) {
-            let size = GF16_VERIFY_STRIPE_BYTES.min(shard_len - start);
+        for start in (0..shard_len).step_by(STRIPE_BYTES) {
+            let size = STRIPE_BYTES.min(shard_len - start);
             let end = start + size;
             let stripe: SmallVec<[&[F::Elem]; 96]> =
                 shards.iter().map(|shard| &shard[start..end]).collect();
@@ -282,13 +288,25 @@ impl<F: Field> ReedSolomon<F> {
         check_piece_count!(all => self, slices);
         check_slices!(multi => slices);
 
-        if self.is_leopard_gf8_family()
-            || (self.is_leopard_gf16_family() && self.parity_shard_count() == 1)
-        {
+        if self.is_leopard_gf8_family() {
             return self.verify_leopard(slices);
         }
 
         let slice_len = slices[0].as_ref().len();
+        if self.is_leopard_gf16_family() && self.parity_shard_count() == 1 {
+            // Keep the per-stripe encoder's data views in its inline storage.
+            if self.data_shard_count() <= 32
+                && slice_len >= 4 * GF16_VERIFY_STRIPE_BYTES
+                && slice_len.is_multiple_of(super::LEOPARD_SHARD_MULTIPLE)
+            {
+                return self
+                    .verify_leopard_gf16_stripes::<GF16_SINGLE_PARITY_VERIFY_STRIPE_BYTES, _>(
+                        slices, slice_len,
+                    );
+            }
+            return self.verify_leopard(slices);
+        }
+
         if self.is_leopard_gf16_family()
             && self.data_shard_count() <= 64
             && (2..=16).contains(&self.parity_shard_count())
@@ -299,7 +317,8 @@ impl<F: Field> ReedSolomon<F> {
                 .leopard_parallelism
                 .can_verify_gf16_in_stripes(GF16_VERIFY_STRIPE_BYTES)
         {
-            return self.verify_leopard_gf16_stripes(slices, slice_len);
+            return self
+                .verify_leopard_gf16_stripes::<GF16_VERIFY_STRIPE_BYTES, _>(slices, slice_len);
         }
         let scratch_len = self
             .parity_shard_count()

@@ -693,6 +693,33 @@ fn large_leopard_gf16_verify_par_bounds_scratch_and_checks_last_stripe() {
 
 #[cfg(target_endian = "little")]
 #[test]
+fn large_leopard_gf16_single_parity_verify_reuses_stripe_scratch() {
+    let codec = rustfs_erasure_codec::galois_8::ReedSolomon::with_options(
+        8,
+        1,
+        CodecOptions::builder()
+            .codec_family(CodecFamily::LeopardGF16)
+            .max_parallel_jobs(1)
+            .build(),
+    )
+    .unwrap();
+    let len = 4 * 1024 * 1024 + 64;
+    let mut shards = encoded(&codec, len);
+    let (valid, allocation) = measure(|| codec.verify_par(&shards));
+    assert_eq!(valid, Ok(true));
+    assert_eq!(allocation, (1, 256 * 1024));
+
+    for offset in [0, len - 1] {
+        shards[8][offset] ^= 1;
+        assert_eq!(codec.verify_par(&shards), Ok(false));
+        shards[8][offset] ^= 1;
+    }
+    shards[0].pop();
+    assert_eq!(codec.verify_par(&shards), Err(Error::IncorrectShardSize));
+}
+
+#[cfg(target_endian = "little")]
+#[test]
 fn striped_leopard_verify_checks_late_byte_views_after_a_mismatch() {
     use rustfs_erasure_codec::galois_8;
 
