@@ -189,10 +189,17 @@ pub(in crate::core) fn xor_shards<'a>(
         return;
     }
     #[cfg(all(feature = "std", target_arch = "x86_64"))]
-    if output.len() >= 4096 && std::is_x86_feature_detected!("avx2") {
-        // SAFETY: The CPU supports AVX2. The chunk loop uses checked byte views.
-        unsafe { xor_shard_chunks_avx2(first, inputs, output, start) };
-        return;
+    if output.len() >= 4096 {
+        if std::is_x86_feature_detected!("avx512f") && std::is_x86_feature_detected!("avx512bw") {
+            // SAFETY: Runtime detection confirmed both required AVX-512 features.
+            unsafe { xor_shard_chunks_avx512(first, inputs, output, start) };
+            return;
+        }
+        if std::is_x86_feature_detected!("avx2") {
+            // SAFETY: Runtime detection confirmed AVX2 support.
+            unsafe { xor_shard_chunks_avx2(first, inputs, output, start) };
+            return;
+        }
     }
     xor_shard_chunks(first, inputs, output, start);
 }
@@ -200,6 +207,17 @@ pub(in crate::core) fn xor_shards<'a>(
 #[cfg(all(feature = "std", target_arch = "x86_64"))]
 #[target_feature(enable = "avx2")]
 fn xor_shard_chunks_avx2<'a>(
+    first: &[u8],
+    inputs: impl Iterator<Item = &'a [u8]> + Clone,
+    output: &mut [u8],
+    start: usize,
+) {
+    xor_shard_chunks(first, inputs, output, start);
+}
+
+#[cfg(all(feature = "std", target_arch = "x86_64"))]
+#[target_feature(enable = "avx512f,avx512bw")]
+fn xor_shard_chunks_avx512<'a>(
     first: &[u8],
     inputs: impl Iterator<Item = &'a [u8]> + Clone,
     output: &mut [u8],

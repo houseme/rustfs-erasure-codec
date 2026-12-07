@@ -265,8 +265,10 @@ For larger destinations, each chunk can combine the first four input shards
 in its initial store. Later passes accumulate up to four inputs on x86_64
 and up to three on other targets.
 [GF16 x86_64 four-input XOR benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#four-input-xor-on-x86_64) ·
-On x86_64 with `std`, destinations of at least 4 KiB use AVX2 when the CPU
-supports it.
+On x86_64 with `std`, destinations of at least 4 KiB use AVX-512 when
+the CPU supports AVX-512F and AVX-512BW. The dispatch then checks for AVX2
+and can use the portable path.
+[GF16 x86_64 AVX-512 benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#avx-512-single-parity-xor-on-x86_64) ·
 [GF16 x86_64 AVX2 benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#avx2-single-parity-xor-on-x86_64) ·
 [GF16 cross-platform XOR benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#fused-initial-xor-on-linux-and-macos) ·
 [GF16 single-parity encoding](docs/gf16-fft-final-pairs-2026-12-07.md#direct-single-parity-encoding) ·

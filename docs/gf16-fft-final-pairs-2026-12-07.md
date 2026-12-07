@@ -681,3 +681,38 @@ Linux passed the native library, destination-compatibility and
 klauspost-alignment tests in both build modes. macOS passed the full
 workspace suite and the no-std regressions. Both platforms passed
 the published 9.0.0 parity and bidirectional cross-decoding probe.
+
+## AVX-512 single-parity XOR on x86_64
+
+The `std` x86_64 codec prefers AVX-512 when the destination is at
+least 4 KiB and the CPU supports AVX-512F and AVX-512BW. AVX2 and
+the portable path cover the remaining CPUs. The implementations
+share the checked chunk loop. Disassembly of the Linux release
+probe confirmed 512-bit loads, XOR, ternary XOR and stores.
+
+The probes compared baseline `b24625e7` against the candidate with
+one worker and release builds using `simd-accel`. Linux x86_64 used
+Rust 1.100.0 and bound the benchmark process to one logical CPU.
+macOS ARM64 used Rust 1.100.1. Both platforms checked parity or
+recovered bytes. Identical-source controls passed the 5% same-side
+drift gate. The candidate comparison alternated ABBA and BAAB
+batches and was repeated in a separate process. The reported
+elapsed ranges passed the drift gate in both runs.
+
+| Linux x86_64, `std` | Elapsed reduction across two runs |
+| --- | ---: |
+| 16+1 encoding, 4 KiB | 7.11%–8.40% |
+| 16+1 encoding, 64 KiB + 64 B | 4.37%–4.98% |
+| 32+1 encoding, 1 MiB | 6.65%–6.82% |
+| 16+1 data recovery, 64 KiB + 64 B | 2.30%–4.75% |
+| 16+1 data recovery, 1 MiB | 9.57%–11.35% |
+
+The Linux `std` 16+1, 1 MiB encoding control increased by
+1.43%–1.66%. Its Linux `no_std` counterpart changed by −0.09%
+to +0.11%. On macOS ARM64, the same `std` encoding control
+changed by +0.17% to +0.67%.
+
+Linux passed the native library and destination and alignment
+regressions under both build modes. macOS passed the full workspace
+and no-std suites. Both platforms passed the published 9.0.0 parity
+and bidirectional cross-decoding probe.
