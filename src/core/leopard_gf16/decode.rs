@@ -990,7 +990,16 @@ pub(crate) fn reconstruct_with_tables16_with_options(
         |start, group_end, group_out| {
             let start = start / 2;
             let group_end = group_end / 2;
-            with_decode_buffers(driver.n, chunk_cap, |buffers| {
+            let job_len = group_end - start;
+            // A tail-only job does not need a full uncached workspace.
+            // Keep the full shape when it can be reused by another job.
+            let job_chunk_cap =
+                if job_len < chunk_cap && !cacheable_decode_size(driver.n, chunk_cap) {
+                    job_len
+                } else {
+                    chunk_cap
+                };
+            with_decode_buffers(driver.n, job_chunk_cap, |buffers| {
                 let DecodeBuffers { work, scratch } = buffers;
                 let mut offset = start;
                 while offset < group_end {

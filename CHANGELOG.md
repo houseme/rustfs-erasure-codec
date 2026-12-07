@@ -26,6 +26,8 @@ All notable changes to this project are documented in this file.
   allocation-free scheduling when a minimum job size is configured.
 - Balance two GF16 single-parity recovery jobs in 16 KiB units for 16+1
   layouts with a shard length between 64 KiB and 128 KiB.
+- Size GF16 tail-only decode workspaces to the job when the full workspace
+  exceeds the per-thread cache budget.
 - Store multi-destination Leopard recovery slices in one buffer per
   operation. Keep up to four remaining views, four job ranges, and
   sixteen output slices inline. Reserve the buffers from the actual number

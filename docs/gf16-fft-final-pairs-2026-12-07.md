@@ -1596,3 +1596,48 @@ and alignment regressions. The published 9.0.0 compatibility probe
 matched parity bytes and passed bidirectional cross-decoding across
 200 configurations on each host. macOS also passed the workspace
 suite with the fuzz package excluded, Clippy, and rustdoc.
+
+## Size uncached GF16 decode work to the tail
+
+When a full GF16 FFT workspace exceeds the 4 MiB per-thread budget,
+a parallel job that covers only a short tail sizes its workspace to
+that tail. For 128 FFT lanes and a 64 B tail, the lane allocation drops
+from 8 MiB to 8 KiB. Jobs with a full chunk still use full-sized
+workspaces. Jobs that fit the existing cache budget keep a common
+full workspace shape for reuse.
+
+Native release probes compared against `799770d8` with SIMD enabled.
+Two Rayon workers recovered two data shards through `reconstruct_some`
+with reusable `ShardSlot` storage and checked the recovered bytes.
+Allocation totals are per call across 64 warmed operations, including
+all worker threads and reallocation requests. Linux x86_64 used Rust
+1.100.0 with affinity to eight logical CPUs. macOS ARM64 used Rust
+1.100.1.
+
+| GF16 recovery workload | Linux requested MiB per call | macOS requested MiB per call |
+| --- | ---: | ---: |
+| 64+4, 64 KiB + 64 B | 16.25 → 8.19 | 16.13 → 8.13 |
+| 64+4, 128 KiB + 64 B | 16.38 → 8.31 | 16.25 → 8.25 |
+| 64+4, 128 KiB | 16.38 → 16.38 | 16.25 → 16.25 |
+| 32+4, 64 KiB + 64 B | 8.25 → 4.19 | 0.13 → 0.13 |
+
+The 32+4 full workspace exceeds the Linux budget once conversion
+scratch is included. It fits on macOS ARM64 with fused conversion.
+
+All listed ABBA and BAAB comparisons met a 5% same-side drift limit
+for elapsed and process CPU time. In the 64+4 tail cases, Linux
+elapsed time fell by 0.39%–1.49% and process CPU time fell by
+2.86%–3.86%. macOS elapsed changes ranged from −0.70% to +0.78%,
+while process CPU time fell by 0.25%–2.78%. The 64+4 aligned
+control stayed within 0.75% of baseline elapsed time on both hosts.
+
+An independent Linux retest reproduced the 64 KiB + 64 B allocation
+total. Its elapsed time fell by 0.52%–0.57%. The retest at
+128 KiB + 64 B fell by 1.42%–3.41%.
+
+Both native builds passed SIMD-enabled `std` and `no_std` recovery
+and alignment regressions, including the new large-workspace
+allocation test in `std`. Both matched published 9.0.0 parity bytes
+and cross-decoded in both directions across 200 configurations.
+macOS passed workspace tests with the fuzz package excluded, plus
+Clippy and rustdoc. Linux passed 138 diagnostic unit tests.

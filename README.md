@@ -532,8 +532,11 @@ progressive decoding use the same logical inverse coefficients.
 
 Leopard GF8/GF16 encoders retain up to two layouts per calling thread within a
 combined 4 MiB work-buffer budget and a separate 1 MiB plan budget per family.
-GF16 decode preserves cached work across oversized calls. Its shared decode-plan
-cache has both a 16-entry limit and an 8 MiB key-and-plan accounting budget.
+GF16 decode preserves cached work across oversized calls. When a full decode
+workspace exceeds the per-thread budget, a parallel job that handles only the
+short tail sizes its workspace to that tail. The shared decode-plan cache has
+a 16-entry limit and an 8 MiB key-and-plan accounting budget.
+[GF16 tail workspace benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#size-uncached-gf16-decode-work-to-the-tail)
 
 With `std`, concurrent GF16 decode-plan misses for the same layout and erasure
 mask share one in-flight build. Weak registrations are limited to 16 keys and
