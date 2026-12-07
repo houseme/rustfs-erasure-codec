@@ -1976,3 +1976,44 @@ Both hosts matched published 9.0.0 parity bytes and passed
 bidirectional cross-decoding across 200 configurations. macOS
 passed workspace tests with the fuzz package excluded, Clippy,
 and rustdoc. Linux passed 138 diagnostic unit tests.
+
+## Tile eight-input parallel XOR on AArch64
+
+On AArch64, an eight-input GF16 XOR job with a 64 KiB output
+runs the existing one-pass eight-input kernel on four 16 KiB
+tiles. Both single-parity encoding and recovery use the
+scheduler. The tiles run inside the same Rayon job and use
+the corresponding input offsets.
+
+Native release probes compared `encode_par` against `88772cfd`
+with SIMD enabled, four Rayon workers, and byte-for-byte parity
+checks against serial encoding. ABBA and BAAB comparisons
+required at most 5% same-side drift in elapsed and process CPU
+time. Linux x86_64 used Rust 1.100.0 with affinity to eight logical
+CPUs. macOS ARM64 used Rust 1.100.1.
+
+In the initial final-version 8+1, 256 KiB comparisons, macOS
+elapsed time fell by 0.93%–3.84% and process CPU time by
+1.78%–4.03%. The qualifying Linux control changed by +0.69%
+in both metrics. Both architectures used zero Rust heap
+allocations per operation across 64 warmed calls.
+
+An earlier candidate tiled longer jobs as well. macOS 8+1 at
+1 MiB took 15.71%–16.74% longer in that trial. With the final
+64 KiB job restriction, the initial 1 MiB macOS control changed
+by +0.03% to +1.13%.
+
+An independent macOS retest reproduced the 256 KiB improvement,
+with elapsed time down 2.09%–4.27% and process CPU time down
+2.46%–4.15%. The independent 1 MiB macOS control ranged from
+−0.04% to +1.30% elapsed. A qualifying Linux 256 KiB retest
+changed by +1.90% elapsed and +1.91% process CPU time.
+
+Both native builds passed SIMD-enabled `std` and `no_std`
+recovery and alignment regressions. The single-parity tests
+covered parallel encoding at 256 KiB and data and parity
+recovery at 128 KiB. Both hosts matched published 9.0.0 parity
+bytes and completed bidirectional cross-decoding across 200
+configurations. macOS passed workspace tests with the fuzz
+package excluded, Clippy and rustdoc. Linux passed 138
+diagnostic unit tests.

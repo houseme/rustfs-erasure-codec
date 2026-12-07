@@ -721,6 +721,15 @@ fn gf16_single_parity_xor_parallel<'a>(
             fft_chunk_bytes
         };
     parallelism.reconstruct_in_parallel(shard_size, chunk_bytes, 0, outputs, |start, _, group| {
+        #[cfg(target_arch = "aarch64")]
+        if data_shards == 8 && group[0].len() == fft_chunk_bytes {
+            // Use the existing eight-input kernel on each 16 KiB tile.
+            const TILE_BYTES: usize = 16 * 1024;
+            for (index, tile) in group[0].chunks_mut(TILE_BYTES).enumerate() {
+                xor_shards(inputs.clone(), tile, start + index * TILE_BYTES);
+            }
+            return Ok(());
+        }
         xor_shards(inputs.clone(), group[0], start);
         Ok(())
     })

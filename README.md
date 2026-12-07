@@ -311,6 +311,9 @@ With `std`, `encode_par` and `encode_sep_par` also use this scheduler
 for single-parity GF16 encoding, honoring the codec's job limits and minimum
 shard and job sizes.
 [GF16 parallel single-parity encoding benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-gf16-single-parity-encoding)
+On AArch64, a 64 KiB parallel XOR job with eight inputs uses the
+eight-input kernel on four 16 KiB tiles.
+[GF16 parallel XOR tile benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#tile-eight-input-parallel-xor-on-aarch64)
 
 With all data shards available and at least twice as many data shards as parity
 shards, recovery reuses the Leopard encoder. Multi-chunk recovery follows the

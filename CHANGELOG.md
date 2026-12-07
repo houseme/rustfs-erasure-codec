@@ -30,6 +30,8 @@ All notable changes to this project are documented in this file.
   layouts with a shard length between 64 KiB and 128 KiB.
 - Run single-parity Leopard GF16 encoding through the same XOR scheduler
   as recovery when using `encode_par` or `encode_sep_par`.
+- Use 16 KiB XOR tiles within 64 KiB parallel GF16 jobs on AArch64
+  when the job combines eight inputs.
 - Size GF16 tail-only decode workspaces to the job when the full workspace
   exceeds the per-thread cache budget.
 - Rebalance two-job GF16 FFT recovery when the enlarged second job's
