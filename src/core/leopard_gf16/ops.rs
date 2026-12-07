@@ -206,7 +206,14 @@ pub(in crate::core) fn xor_shards<'a>(
         xor_fixed_shards(first, inputs, output, start);
         return;
     }
-    if cfg!(any(target_arch = "x86_64", target_arch = "aarch64")) && output.len() == 4096 {
+    const EIGHT_SHARD_MAX_BYTES: usize = if cfg!(target_arch = "aarch64") {
+        16 * 1024
+    } else {
+        2 * super::WORK_SIZE16
+    };
+    if cfg!(any(target_arch = "x86_64", target_arch = "aarch64"))
+        && (4096..=EIGHT_SHARD_MAX_BYTES).contains(&output.len())
+    {
         let (lower, upper) = inputs.size_hint();
         let exact_required = cfg!(all(feature = "std", target_arch = "x86_64"));
         if upper == Some(7)

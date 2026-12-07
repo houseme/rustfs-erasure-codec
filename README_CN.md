@@ -218,8 +218,8 @@ GF16 只有一个校验分片时，编码和恢复均以 64 KiB 为单位直接�
 共享异或内核在处理 64 B 或 128 B 输出时使用固定长度的局部数组，完成后一次性写回。AArch64 的 256 B 输出也使用这个方式。
 [GF16 256 B 编解码基准](docs/gf16-fft-final-pairs-2026-12-07.md#256-byte-xor-on-aarch64-and-x86_64) ·
 [GF16 128 B 固定长度异或基准](docs/gf16-fft-final-pairs-2026-12-07.md#fixed-128-byte-xor-accumulation)
-处理其他输出大小时，每块首次写入可合并前四片输入。后续每次遍历在 x86_64 和 AArch64 上最多累加四片，其他架构最多累加三片。对于不超过 4 KiB 的输出，四路路径可以把末尾单片合并到首次写入。x86_64 和 AArch64 的分块内核还可以一次遍历写出恰好六片或七片输入的异或结果。4 KiB 输出也可一次遍历处理八片输入。x86_64 的 `std` 七片与八片路径要求迭代器提供精确片数。
-[GF16 4 KiB 八路异或基准](docs/gf16-fft-final-pairs-2026-12-07.md#one-pass-xor-for-eight-inputs-at-4-kib) ·
+处理其他输出大小时，每块首次写入可合并前四片输入。后续每次遍历在 x86_64 和 AArch64 上最多累加四片，其他架构最多累加三片。对于不超过 4 KiB 的输出，四路路径可以把末尾单片合并到首次写入。x86_64 和 AArch64 的分块内核还可以一次遍历写出恰好六片或七片输入的异或结果。八片输入也可一次遍历写出结果，覆盖 AArch64 上的 4–16 KiB 和 x86_64 上的 4–64 KiB 输出。x86_64 的 `std` 七片与八片路径要求迭代器提供精确片数。
+[GF16 大分片八路异或基准](docs/gf16-fft-final-pairs-2026-12-07.md#larger-eight-input-xor-outputs) ·
 [GF16 六路与七路异或基准](docs/gf16-fft-final-pairs-2026-12-07.md#one-pass-xor-for-six-or-seven-inputs) ·
 [GF16 短分片五路异或基准](docs/gf16-fft-final-pairs-2026-12-07.md#five-input-initial-xor-for-short-outputs) ·
 [GF16 AArch64 四路异或基准](docs/gf16-fft-final-pairs-2026-12-07.md#four-input-xor-on-aarch64)

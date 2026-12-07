@@ -59,8 +59,9 @@ All notable changes to this project are documented in this file.
   AArch64, and up to three on other targets. For outputs of at most 4 KiB,
   the four-input path can combine a lone trailing input with the initial store.
 - Write short GF16 single-parity outputs with six or seven input shards
-  in one XOR pass on x86_64 and AArch64. The kernel can also write
-  eight-input 4 KiB outputs in one pass.
+  in one XOR pass on x86_64 and AArch64. For eight inputs, a single
+  XOR pass handles outputs from 4 to 16 KiB on AArch64 and from 4
+  to 64 KiB on x86_64.
 - Encode 128 B–4032 B Leopard GF16 single-parity shards with two or three
   data shards in one pass, writing parity directly from the input bytes.
 - Recover one missing shard in the same GF16 layouts with a single XOR pass
