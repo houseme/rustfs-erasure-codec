@@ -1011,3 +1011,44 @@ Linux passed native library, destination, and alignment regressions
 in `std` and `no_std`. macOS passed its workspace and `no_std`
 suites. Both platforms matched published 9.0.0 parity bytes and
 passed bidirectional cross-decoding across 200 configurations.
+
+## One-pass XOR for six or seven inputs
+
+For outputs of at most 4 KiB, the Leopard GF16 chunked XOR kernel
+can write the result of exactly six or seven input shards in one
+pass on x86_64 and AArch64. The kernel confirms the input count
+before writing. On x86_64 with `std`, the seven-input path also
+requires an exact iterator size hint. Recovery with an estimated
+seven-input count continues through the four-input AVX batches.
+
+Release probes used `simd-accel`, one worker, and `6cedc857` as
+the baseline. Linux x86_64 used Rust 1.100.0 and pinned each
+benchmark process to one logical CPU. macOS ARM64 used Rust 1.100.1.
+Paired probes alternated ABBA and BAAB and checked parity and
+recovered bytes. The rows passed the 5% same-side elapsed and
+thread CPU drift limits.
+
+| `std` 4 KiB workload | Linux x86_64 elapsed change | macOS ARM64 elapsed change |
+| --- | ---: | ---: |
+| 6+1 encoding | −11.48% to −10.43% | −8.68% to −7.31% |
+| 7+1 encoding | −10.10% to −10.07% | −7.58% to −6.79% |
+| 6+1 data recovery | −3.80% to +4.73% | −13.12% to −9.31% |
+| 7+1 data recovery | +8.01% to +15.06% | −10.92% to −7.94% |
+
+The independent `std` 7+1 encoding run that passed the drift gate
+measured a 3.95% reduction on Linux and 8.00% on macOS. Independent
+`std` 7+1 recovery measured reductions of 4.01%–5.78% on Linux
+and 1.96%–8.43% on macOS. One qualifying macOS `std` 6+1
+recovery run measured a 4.85% reduction. Both independent Linux
+`std` 6+1 recovery runs exceeded the candidate drift limit.
+
+In the paired Linux `std` 5+1 recovery control at 4 KiB, elapsed
+time increased by 13.75%–15.33%. The same-source paired builds
+differed by 13.46%–17.07% for that workload. In an earlier
+independent retest of the unrestricted six- and seven-input
+candidate, the qualifying 5+1 control increased by 2.04%.
+
+Linux passed native library, destination, and alignment tests
+in `std` and `no_std`. macOS passed its workspace and
+`no_std` suites. Both platforms matched 9.0.0 parity bytes
+and passed bidirectional cross-decoding across 200 configurations.

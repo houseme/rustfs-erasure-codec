@@ -265,6 +265,33 @@ fn xor_shard_chunks_avx512<'a>(
 }
 
 #[inline(always)]
+fn xor_short_shards(
+    output: &mut [u8],
+    [first, a, b, c, d, e]: [&[u8]; 6],
+    extra: Option<&[u8]>,
+    start: usize,
+) {
+    let range = start..start + output.len();
+    let lanes = output
+        .iter_mut()
+        .zip(&first[range.clone()])
+        .zip(&a[range.clone()])
+        .zip(&b[range.clone()])
+        .zip(&c[range.clone()])
+        .zip(&d[range.clone()])
+        .zip(&e[range.clone()]);
+    if let Some(f) = extra {
+        for (((((((dst, first), a), b), c), d), e), f) in lanes.zip(&f[range]) {
+            *dst = *first ^ *a ^ *b ^ *c ^ *d ^ *e ^ *f;
+        }
+    } else {
+        for ((((((dst, first), a), b), c), d), e) in lanes {
+            *dst = *first ^ *a ^ *b ^ *c ^ *d ^ *e;
+        }
+    }
+}
+
+#[inline(always)]
 fn xor_shard_chunks<'a>(
     first: &[u8],
     inputs: impl Iterator<Item = &'a [u8]> + Clone,
@@ -272,13 +299,39 @@ fn xor_shard_chunks<'a>(
     start: usize,
 ) {
     const FOUR_INPUT_BATCHES: bool = cfg!(any(target_arch = "x86_64", target_arch = "aarch64"));
+    let short_remaining = if FOUR_INPUT_BATCHES && output.len() <= 4096 {
+        let (lower, upper) = inputs.size_hint();
+        // Keep AVX batching for seven-input recovery with an estimated count.
+        upper.filter(|&count| {
+            !cfg!(all(feature = "std", target_arch = "x86_64")) || count != 6 || lower == count
+        })
+    } else {
+        None
+    };
+    if matches!(short_remaining, Some(5 | 6)) {
+        let mut sources = inputs.clone();
+        if let (Some(a), Some(b), Some(c), Some(d), Some(e)) = (
+            sources.next(),
+            sources.next(),
+            sources.next(),
+            sources.next(),
+            sources.next(),
+        ) {
+            match sources.next() {
+                None => {
+                    xor_short_shards(output, [first, a, b, c, d, e], None, start);
+                    return;
+                }
+                Some(f) if sources.next().is_none() => {
+                    xor_short_shards(output, [first, a, b, c, d, e], Some(f), start);
+                    return;
+                }
+                _ => {}
+            }
+        }
+    }
     // Fold a lone trailing input into the initial store for short outputs.
-    let seed_with_five = FOUR_INPUT_BATCHES
-        && output.len() <= 4096
-        && inputs
-            .size_hint()
-            .1
-            .is_some_and(|count| count.is_multiple_of(4));
+    let seed_with_five = short_remaining.is_some_and(|count| count.is_multiple_of(4));
     let chunk_bytes = 2 * super::WORK_SIZE16;
     for (index, chunk) in output.chunks_mut(chunk_bytes).enumerate() {
         let offset = start + index * chunk_bytes;

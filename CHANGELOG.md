@@ -58,6 +58,8 @@ All notable changes to this project are documented in this file.
   when available. Later passes accumulate up to four inputs on x86_64 and
   AArch64, and up to three on other targets. For outputs of at most 4 KiB,
   the four-input path can combine a lone trailing input with the initial store.
+- Write short GF16 single-parity outputs with six or seven input shards
+  in one XOR pass on x86_64 and AArch64.
 - Encode 128 B–4032 B Leopard GF16 single-parity shards with two or three
   data shards in one pass, writing parity directly from the input bytes.
 - Recover one missing shard in the same GF16 layouts with a single XOR pass

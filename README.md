@@ -268,6 +268,10 @@ For other output sizes, each chunk can combine the first four input shards
 in its initial store. Later passes accumulate up to four inputs on x86_64
 and AArch64, and up to three on other targets. For outputs of at most 4 KiB,
 the four-input path can fold a lone trailing input into the initial store.
+With exactly six or seven inputs, the chunked kernel can write these short
+outputs in one pass on x86_64 and AArch64. The x86_64 `std` path requires
+an exact iterator count for seven inputs.
+[GF16 six- and seven-input XOR benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#one-pass-xor-for-six-or-seven-inputs) ·
 [GF16 short five-input XOR benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#five-input-initial-xor-for-short-outputs) ·
 [GF16 AArch64 four-input benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#four-input-xor-on-aarch64)
 For 128-byte through 4032-byte shards with two or three data shards,
