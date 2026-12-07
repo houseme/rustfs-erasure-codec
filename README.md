@@ -307,6 +307,10 @@ AVX-512F with AVX-512BW, followed by AVX2 and the portable loop.
 
 For 16+1 recovery with shards larger than 64 KiB and smaller than 128 KiB,
 the two parallel XOR jobs are divided on 16 KiB boundaries.
+With `std`, `encode_par` and `encode_sep_par` also use this scheduler
+for single-parity GF16 encoding, honoring the codec's job limits and minimum
+shard and job sizes.
+[GF16 parallel single-parity encoding benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-gf16-single-parity-encoding)
 
 With all data shards available and at least twice as many data shards as parity
 shards, recovery reuses the Leopard encoder. Multi-chunk recovery follows the

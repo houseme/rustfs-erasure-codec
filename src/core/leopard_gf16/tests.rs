@@ -178,6 +178,12 @@ fn test_leopard_gf16_encode_basic() {
 fn single_parity_matches_original_shard_bytes() {
     use crate::{CodecFamily, CodecOptions, galois_8::ReedSolomon};
 
+    #[cfg(feature = "std")]
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap();
+
     for (data_shards, shard_len) in [
         (1, 64),
         (2, 64),
@@ -187,6 +193,7 @@ fn single_parity_matches_original_shard_bytes() {
         (3, 512),
         (16, 64),
         (16, 65_600),
+        (16, 256 * 1024),
         (1024, 64),
     ] {
         let codec = ReedSolomon::with_options(
@@ -215,6 +222,24 @@ fn single_parity_matches_original_shard_bytes() {
         let mut parity = [vec![0xa5; shard_len]];
         codec.encode_sep(&data, &mut parity).unwrap();
         assert_eq!(parity[0], expected);
+
+        #[cfg(feature = "std")]
+        {
+            let parallel = ReedSolomon::with_options(
+                data_shards,
+                1,
+                CodecOptions::builder()
+                    .codec_family(CodecFamily::LeopardGF16)
+                    .max_parallel_jobs(4)
+                    .min_bytes_per_job(64)
+                    .build(),
+            )
+            .unwrap();
+            parity[0].fill(0xa5);
+            pool.install(|| parallel.encode_sep_par(&data, &mut parity))
+                .unwrap();
+            assert_eq!(parity[0], expected);
+        }
 
         let mut shards: Vec<_> = data.into_iter().map(Some).collect();
         shards.push(None);

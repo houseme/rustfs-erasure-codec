@@ -1927,3 +1927,52 @@ bytes and passed bidirectional cross-decoding across 200
 configurations. macOS passed workspace tests with the fuzz
 package excluded, Clippy and rustdoc. Linux passed 138
 diagnostic unit tests.
+
+## Parallelize GF16 single-parity encoding
+
+`encode_par` and `encode_sep_par` use the GF16 recovery XOR
+scheduler for one parity shard. Rayon jobs receive disjoint
+ranges of the parity output and read the corresponding data
+ranges. The job cap and minimum shard and job sizes come from
+the codec options. The 16+1 short-tail layout uses the same two-job
+split as recovery. The serial API still supports the same encoding
+algorithm and byte layout.
+
+Native release probes compared `encode_par` against `3f4cc32c`
+with SIMD enabled. The probes used dedicated Rayon pools and
+checked parity bytes against serial encoding. Allocation counts
+cover 64 warmed calls. Linux x86_64 used Rust 1.100.0 with affinity
+to eight logical CPUs. macOS ARM64 used Rust 1.100.1. ABBA and BAAB
+comparisons required at most 5% same-side drift in elapsed and
+process CPU time.
+
+| GF16 encoding case | Linux elapsed change | macOS elapsed change |
+| --- | ---: | ---: |
+| 16+1, 1 MiB, four workers | −72.53% to −71.21% | −67.89% to −65.28% |
+| 8+1, 256 KiB, four workers | −71.59% to −69.99% | −68.39% to −67.69% |
+| 16+1, 256 KiB, four workers | baseline drift | −69.61% to −69.44% |
+| 16+1, 64 KiB + 64 B, two workers | −27.67% (one qualifying run) | −18.02% to −15.66% |
+
+The measured hot calls used zero Rust heap allocations on either
+platform. For 16+1 at 1 MiB with four workers, process CPU time
+rose by 9.87%–15.03% on Linux and by 27.82%–37.23% on macOS.
+The short-tail case had higher relative CPU overhead.
+The 1 MiB control with the job limit set to one stayed within
+1.50% of baseline elapsed time in qualifying runs. With a 192 KiB
+minimum job size at 256 KiB, macOS elapsed time ranged from
+−0.78% to +0.30%. The Linux run for that control exceeded the
+baseline drift limit.
+
+Independent 1 MiB retests had one qualifying comparison on each
+platform, with elapsed time down 72.53% on Linux and 67.89% on
+macOS. Both Linux 8+1 retest comparisons qualified, with elapsed
+time down 70.17%–70.29%. The macOS 16+1 256 KiB retest comparisons
+exceeded the drift limit.
+
+Both native builds passed SIMD-enabled `std` and `no_std`
+recovery and alignment regressions. In `std`, the single-parity
+tests matched the parallel output to an independent XOR reference.
+Both hosts matched published 9.0.0 parity bytes and passed
+bidirectional cross-decoding across 200 configurations. macOS
+passed workspace tests with the fuzz package excluded, Clippy,
+and rustdoc. Linux passed 138 diagnostic unit tests.
