@@ -829,6 +829,13 @@ fn parallel_fast_parity_verify_refreshes_scratch_after_corruption() {
             shards[data][offset] ^= 1;
         }
         assert_eq!(codec.verify_par(&shards), Ok(true));
+        let (verified, allocation) = measure(|| codec.verify_par(&shards));
+        assert_eq!(verified, Ok(true));
+        if cfg!(any(target_arch = "aarch64", target_arch = "x86_64"))
+            && codec.parallel_policy(len, 1).use_parallel
+        {
+            assert_eq!(allocation, (0, 0));
+        }
     });
 }
 
@@ -899,46 +906,45 @@ fn large_leopard_gf16_single_parity_verify_reuses_stripe_scratch() {
     assert_eq!(codec.verify_par(&shards), Err(Error::IncorrectShardSize));
 }
 
+struct RejectFirstByteView<const LEN: usize>;
+
+impl<const LEN: usize> Field for RejectFirstByteView<LEN> {
+    const ORDER: usize = 256;
+    type Elem = u8;
+
+    fn add(a: u8, b: u8) -> u8 {
+        rustfs_erasure_codec::galois_8::add(a, b)
+    }
+    fn mul(a: u8, b: u8) -> u8 {
+        rustfs_erasure_codec::galois_8::mul(a, b)
+    }
+    fn div(a: u8, b: u8) -> u8 {
+        rustfs_erasure_codec::galois_8::div(a, b)
+    }
+    fn exp(a: u8, n: usize) -> u8 {
+        rustfs_erasure_codec::galois_8::exp(a, n)
+    }
+    fn zero() -> u8 {
+        0
+    }
+    fn one() -> u8 {
+        1
+    }
+    fn nth_internal(n: usize) -> u8 {
+        n as u8
+    }
+    fn as_gf8_slice(slice: &[u8]) -> Option<&[u8]> {
+        (slice.len() != LEN || slice.first() != Some(&0xa7)).then_some(slice)
+    }
+    fn as_gf8_slice_mut(slice: &mut [u8]) -> Option<&mut [u8]> {
+        Some(slice)
+    }
+}
+
 #[cfg(target_endian = "little")]
 #[test]
 fn striped_leopard_verify_checks_late_byte_views_after_a_mismatch() {
-    use rustfs_erasure_codec::galois_8;
-
-    struct RejectTailView;
-    impl Field for RejectTailView {
-        const ORDER: usize = 256;
-        type Elem = u8;
-
-        fn add(a: u8, b: u8) -> u8 {
-            galois_8::add(a, b)
-        }
-        fn mul(a: u8, b: u8) -> u8 {
-            galois_8::mul(a, b)
-        }
-        fn div(a: u8, b: u8) -> u8 {
-            galois_8::div(a, b)
-        }
-        fn exp(a: u8, n: usize) -> u8 {
-            galois_8::exp(a, n)
-        }
-        fn zero() -> u8 {
-            0
-        }
-        fn one() -> u8 {
-            1
-        }
-        fn nth_internal(n: usize) -> u8 {
-            n as u8
-        }
-        fn as_gf8_slice(slice: &[u8]) -> Option<&[u8]> {
-            (slice.len() != 64 || slice.first() != Some(&0xa7)).then_some(slice)
-        }
-        fn as_gf8_slice_mut(slice: &mut [u8]) -> Option<&mut [u8]> {
-            Some(slice)
-        }
-    }
-
-    let codec = ReedSolomon::<RejectTailView>::with_options(
+    let codec = ReedSolomon::<RejectFirstByteView<64>>::with_options(
         6,
         2,
         CodecOptions::builder()
@@ -957,4 +963,32 @@ fn striped_leopard_verify_checks_late_byte_views_after_a_mismatch() {
         codec.verify_par(&shards),
         Err(Error::UnsupportedCodecFamily)
     );
+}
+
+#[test]
+fn classic_parallel_verify_falls_back_when_the_parity_byte_view_is_unavailable() {
+    const LEN: usize = 4 * 1024 * 1024 + 13;
+    let codec = ReedSolomon::<RejectFirstByteView<LEN>>::with_options(
+        4,
+        1,
+        CodecOptions::builder()
+            .fast_one_parity(true)
+            .max_parallel_jobs(2)
+            .build(),
+    )
+    .unwrap();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    let mut shards = encoded(&codec, LEN);
+    let delta = shards[4][0] ^ 0xa7;
+    shards[0][0] ^= delta;
+    shards[4][0] = 0xa7;
+
+    pool.install(|| {
+        let (verified, (_, bytes)) = measure(|| codec.verify_par(&shards));
+        assert_eq!(verified, Ok(true));
+        assert!(bytes >= LEN);
+    });
 }

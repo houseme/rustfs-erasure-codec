@@ -933,6 +933,20 @@ impl<F: Field> ReedSolomon<F> {
     }
 
     #[cfg(feature = "std")]
+    pub(super) fn parallel_blocked_xor_group_len(&self, shard_len: usize) -> Option<usize> {
+        let decision = self.parallel_policy(shard_len, 1);
+        if !decision.use_parallel || rayon::current_num_threads() < 2 {
+            return None;
+        }
+        // Two cache-aligned jobs limit contention on the input streams.
+        Some(
+            shard_len
+                .div_ceil(2)
+                .next_multiple_of(CODE_SLICE_DEFAULT_CHUNK_BYTES),
+        )
+    }
+
+    #[cfg(feature = "std")]
     #[inline(never)]
     fn try_encode_parallel_blocked_xor<T: AsRef<[F::Elem]>, U: AsMut<[F::Elem]>>(
         &self,
@@ -943,19 +957,14 @@ impl<F: Field> ReedSolomon<F> {
         use super::leopard_gf16::ops::xor_shards;
         use rayon::prelude::*;
 
-        let decision = self.parallel_policy(shard_len, 1);
-        if !decision.use_parallel || rayon::current_num_threads() < 2 {
+        let Some(group_len) = self.parallel_blocked_xor_group_len(shard_len) else {
             return false;
-        }
+        };
         let Ok(mut views) = ByteShardViews::<[&[u8]; 16], [&mut [u8]; 1]>::prepare::<F, _, _>(
             data, parity, shard_len,
         ) else {
             return false;
         };
-        // Two cache-aligned jobs limit contention on the input streams.
-        let group_len = shard_len
-            .div_ceil(2)
-            .next_multiple_of(CODE_SLICE_DEFAULT_CHUNK_BYTES);
         let inputs = &views.data;
         views.parity[0]
             .par_chunks_mut(group_len)

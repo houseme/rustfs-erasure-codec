@@ -361,6 +361,60 @@ impl<F: Field> ReedSolomon<F> {
         Ok(valid)
     }
 
+    #[cfg(feature = "std")]
+    #[inline(never)]
+    fn try_verify_classic_xor<T: AsRef<[F::Elem]>>(
+        &self,
+        shards: &[T],
+        shard_len: usize,
+    ) -> Option<bool> {
+        use rayon::prelude::*;
+
+        if !super::leopard::is_byte_field::<F>() {
+            return None;
+        }
+        let group_len = self.parallel_blocked_xor_group_len(shard_len)?;
+        let views = shards
+            .iter()
+            .map(|shard| F::as_gf8_slice(shard.as_ref()).filter(|bytes| bytes.len() == shard_len))
+            .collect::<Option<SmallVec<[&[u8]; 17]>>>()?;
+        let (parity, data) = views.split_last()?;
+
+        let prefix_len = super::CODE_SLICE_MIN_CHUNK_BYTES;
+        let (prefix, remaining) = parity.split_at(prefix_len);
+        if !Self::classic_xor_matches(data, prefix, 0) {
+            return Some(false);
+        }
+        Some(
+            remaining
+                .par_chunks(group_len)
+                .enumerate()
+                .all(|(index, group)| {
+                    Self::classic_xor_matches(data, group, prefix_len + index * group_len)
+                }),
+        )
+    }
+
+    #[cfg(feature = "std")]
+    #[inline(never)]
+    fn classic_xor_matches(data: &[&[u8]], parity: &[u8], start: usize) -> bool {
+        use super::{CODE_SLICE_DEFAULT_CHUNK_BYTES, leopard_gf16::ops::xor_shards};
+
+        let mut scratch = [0; CODE_SLICE_DEFAULT_CHUNK_BYTES];
+        parity
+            .chunks(CODE_SLICE_DEFAULT_CHUNK_BYTES)
+            .enumerate()
+            .all(|(index, actual)| {
+                let expected = &mut scratch[..actual.len()];
+                xor_shards(
+                    data.iter().copied(),
+                    expected,
+                    start + index * CODE_SLICE_DEFAULT_CHUNK_BYTES,
+                );
+                expected == actual
+            })
+    }
+
     /// Parallel version of [`verify`](Self::verify).
     #[cfg(feature = "std")]
     pub fn verify_par<T>(&self, slices: &[T]) -> Result<bool, Error>
@@ -408,6 +462,14 @@ impl<F: Field> ReedSolomon<F> {
         {
             return self
                 .verify_leopard_gf16_stripes::<GF16_VERIFY_STRIPE_BYTES, _>(slices, slice_len);
+        }
+        if cfg!(any(target_arch = "aarch64", target_arch = "x86_64"))
+            && slice_len >= 4 * 1024 * 1024
+            && self.fast_one_parity_enabled()
+            && (4..=16).contains(&self.data_shard_count())
+            && let Some(valid) = self.try_verify_classic_xor(slices, slice_len)
+        {
+            return Ok(valid);
         }
         let scratch_len = self
             .parity_shard_count()

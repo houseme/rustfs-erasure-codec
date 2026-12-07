@@ -2716,3 +2716,42 @@ allocation requests through the caller-buffer and reusable
 workspace APIs. In the measured Classic 8+1, 4 MiB
 `verify_par` workload, each call allocated one 4 MiB parity
 buffer.
+
+## Verify large Classic XOR parity in tiles
+
+For ordinary `verify_par`, eligible Classic byte shards use
+the existing two-job policy at 4 MiB and above. After checking
+all input and parity byte views, the verifier compares the
+first 16 KiB before scheduling the other ranges. The two jobs
+compare regenerated parity in 64 KiB tiles using stack
+scratch. A serial decision or an unavailable byte view uses
+full-shard regeneration.
+
+Native release probes compared against `c2661bf0` with SIMD
+enabled. Both builds verified the same valid or deliberately
+corrupted shards in a four-worker Rayon pool unless marked as
+a one-worker control. Linux x86_64 used Rust 1.100.0 with
+affinity to eight logical CPUs. macOS ARM64 used Rust 1.100.1.
+A/A and same-side ABBA or BAAB comparisons use a 5% drift
+limit. Targeted paired retests alternated both builds in the
+same process to compare the same input buffers.
+
+| Classic `verify_par`, 4 MiB per shard | Linux elapsed change | Linux CPU change | macOS elapsed change | macOS CPU change |
+| --- | ---: | ---: | ---: | ---: |
+| 8+1, valid | −30.06% to −22.99% | −18.88% to −12.45% | A/A elapsed drift exceeded 5% | −16.52% to −13.89% |
+| 16+1, valid | −17.01% to −14.39% | −10.86% to −9.29% | A/A elapsed drift exceeded 5% | −14.66% |
+| 8+1, first parity byte corrupt | −99.61% to −99.59% | −99.82% to −99.81% | −99.54% to −99.53% | −99.77% to −99.76% |
+| 8+1, last parity byte corrupt | −34.73% to −25.97% | −25.41% to −16.20% | A/A elapsed drift exceeded 5% | −14.25% |
+
+The Linux valid-shard results use independently built binaries.
+The macOS table and the Linux corruption rows use paired
+retakes. CPU-only results require passing both the CPU A/A
+and same-side CPU drift checks. The macOS 16+1 valid result
+and last-byte corruption result each had one qualifying
+CPU comparison.
+
+In 64 warmed calls of each listed parallel workload on each
+platform, the baseline requested one 4 MiB heap buffer per
+operation. The tiled verifier made zero heap allocation
+requests in the same workloads. The 4 MiB one-worker control
+requested 4 MiB per operation in both builds.

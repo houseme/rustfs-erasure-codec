@@ -10,6 +10,8 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Compare large Classic XOR parity in tiles in ordinary
+  `verify_par`, using stack scratch for eligible two-task byte shards.
 - Reuse the two-task XOR encoder when regenerating eligible Classic parity
   in the parallel verification APIs.
 - Split eligible Classic single-parity byte shards of at least 4 MiB
