@@ -30,6 +30,8 @@ All notable changes to this project are documented in this file.
   exceeds the per-thread cache budget.
 - Rebalance two-job GF16 FFT recovery when the enlarged second job's
   workspace fits the per-thread cache.
+- Use three half-sized GF16 FFT chunks in eligible 128-lane recovery jobs
+  when the enlarged two-job tail workspace would exceed the cache budget.
 - Store multi-destination Leopard recovery slices in one buffer per
   operation. Keep up to four remaining views, four job ranges, and
   sixteen output slices inline. Reserve the buffers from the actual number

@@ -227,16 +227,21 @@ mod allocations {
     static ALLOCATOR: CountingAllocator = CountingAllocator;
 
     #[test]
-    fn balanced_tail_jobs_keep_one_large_decode_workspace() {
+    fn wide_tail_jobs_respect_parallelism_and_workspace_limits() {
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(4)
             .build()
             .unwrap();
-        let (codec, expected) = fixture(64, 4, 64 * 1024 + 64, 4, 23);
-
-        // With 128 lanes, the 48 KiB job uses 6 MiB and the second job
-        // stays within the 4 MiB cache. A full 64 KiB job uses 8 MiB.
-        for (threshold, count) in [(4 << 20, 1), (7 << 20, 0)] {
+        let cases = [
+            // At 64 KiB + 64 B, one job allocates 6 MiB.
+            (64 * 1024 + 64, 4, 4 << 20, 1),
+            (64 * 1024 + 64, 4, 7 << 20, 0),
+            // At 96 KiB, the 8 MiB job disappears with a third worker.
+            (96 * 1024, 2, 7 << 20, 1),
+            (96 * 1024, 3, 7 << 20, 0),
+        ];
+        for (len, jobs, threshold, count) in cases {
+            let (codec, expected) = fixture(64, 4, len, jobs, 23);
             let mut shards: Vec<_> = expected.iter().cloned().map(Some).collect();
             shards[0] = None;
             shards[64] = None;
@@ -249,7 +254,7 @@ mod allocations {
                 .sum();
 
             result.unwrap();
-            assert_eq!(large_requests, count);
+            assert_eq!(large_requests, count, "{len} bytes, {jobs} jobs");
             for (shard, expected) in shards.iter().zip(&expected) {
                 assert_eq!(shard.as_deref(), Some(expected.as_slice()));
             }

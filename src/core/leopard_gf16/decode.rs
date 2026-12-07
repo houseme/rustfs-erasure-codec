@@ -980,6 +980,8 @@ pub(crate) fn reconstruct_with_tables16_with_options(
     // GF16 windows can be processed independently at Leopard boundaries.
     // Move a quarter of the full chunk to a short second job when the full
     // workspace is oversized and the new second workspace still fits the cache.
+    // With 128 lanes, use half chunks when the larger second job exceeds the
+    // budget. A third worker can then process one of the three chunks.
     #[cfg(feature = "std")]
     let parallel_chunk_bytes = {
         let full = driver.chunk_size;
@@ -987,9 +989,14 @@ pub(crate) fn reconstruct_with_tables16_with_options(
         if shard_u16_len > full
             && shard_u16_len <= 2 * split
             && !cacheable_decode_size(driver.n, full)
-            && cacheable_decode_size(driver.n, shard_u16_len - split)
         {
-            2 * split
+            if cacheable_decode_size(driver.n, shard_u16_len - split) {
+                2 * split
+            } else if driver.n == 128 {
+                full
+            } else {
+                2 * full
+            }
         } else {
             2 * full
         }

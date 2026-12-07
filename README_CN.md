@@ -418,6 +418,9 @@ Leopard GF8/GF16 编码器每个调用线程最多保留两个布局，每个 fa
 GF16 FFT 恢复中，分片大于 64 KiB 且不超过 96 KiB 时，若完整工作区超出缓存预算，
 且调整后的第二个任务可纳入线程缓存，第一个任务处理 48 KiB，第二个任务处理剩余数据。
 [GF16 FFT 尾块调度基准](docs/gf16-fft-final-pairs-2026-12-07.md#balance-wide-gf16-fft-tail-jobs)
+对于 128 条 FFT 工作分片，若增大第二个任务会超出缓存预算，则按 32 KiB 分块，
+在并行配置允许时使用第三个 worker。
+[GF16 FFT 三任务基准](docs/gf16-fft-final-pairs-2026-12-07.md#use-a-third-worker-for-wide-gf16-fft-recovery)
 
 启用 `std` 时，同一布局及缺失模式的并发 GF16 解码计划请求共享一次在途构建。
 弱引用登记最多包含 16 个 key，key 存储计费上限为 128 KiB。达到任一上限后，

@@ -542,6 +542,10 @@ For GF16 FFT recovery of shards above 64 KiB and up to 96 KiB, a 48 KiB first
 job leaves more work for the second job when the full workspace exceeds the
 thread cache budget and the enlarged second workspace fits.
 [GF16 FFT tail scheduling benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#balance-wide-gf16-fft-tail-jobs)
+With 128 FFT lanes, when enlarging the second job would exceed that budget,
+32 KiB chunks let the scheduler use a third worker if the configured limits
+permit it.
+[GF16 three-job FFT benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#use-a-third-worker-for-wide-gf16-fft-recovery)
 
 With `std`, concurrent GF16 decode-plan misses for the same layout and erasure
 mask share one in-flight build. Weak registrations are limited to 16 keys and

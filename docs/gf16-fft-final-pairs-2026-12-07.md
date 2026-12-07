@@ -1693,3 +1693,56 @@ matched published 9.0.0 parity bytes and cross-decoded in both
 directions across 200 configurations. macOS passed workspace tests
 with the fuzz package excluded, Clippy, and rustdoc. Linux passed
 138 diagnostic unit tests.
+
+## Use a third worker for wide GF16 FFT recovery
+
+With 128 FFT lanes and a shard length above 64 KiB and up to
+96 KiB, the decoder first checks whether the 48 KiB split can keep
+the second workspace within the thread cache budget. If that split
+exceeds the budget, the scheduler uses 32 KiB boundaries. A
+96 KiB shard can then use three 32 KiB jobs when the worker and
+minimum-job limits permit it. At 88 KiB the jobs cover 32, 32 and
+24 KiB. With a two-worker cap and default sizing, the scheduler
+groups the first two chunks into a single 64 KiB job.
+
+Native release probes compared against `bd93ac6d` with SIMD enabled.
+Three Rayon workers recovered two data shards through `reconstruct_some`
+with reusable `ShardSlot` destinations and checked recovered bytes.
+Linux x86_64 used Rust 1.100.0 with affinity to eight logical CPUs.
+macOS ARM64 used Rust 1.100.1. ABBA and BAAB comparisons required
+at most 5% same-side drift in both elapsed and process CPU time.
+
+| 64+4 GF16 recovery | Linux elapsed change | macOS elapsed change |
+| --- | ---: | ---: |
+| 88 KiB, three workers | −47.71% to −45.37% | −46.55% to −46.44% |
+| 96 KiB, three workers | −46.92% to −46.58% | −45.96% to −45.63% |
+| 96 KiB, two workers | −0.44% (one qualifying run) | −0.13% to −0.04% |
+| 72 KiB, three workers | +0.50% to +1.27% | −0.73% to +1.35% |
+
+At 96 KiB with three workers, process CPU time increased 3.96%–4.62%
+on Linux and 4.77%–5.18% on macOS. At a 32 KiB
+job minimum, elapsed time fell 46.38%–48.53% on Linux and
+43.88%–46.04% on macOS. Raising the minimum to 32 KiB + 64 B
+prevented the three-way split and produced a qualifying +1.11%
+Linux change and +0.47% to +2.52% macOS changes.
+
+Across 64 warmed operations at 96 KiB with three workers, requested
+allocation bytes per call fell from 8.19 to 0.19 MiB on macOS. Each
+32 KiB workspace fits the cache with fused ARM64 conversion.
+Linux requested 12.28 MiB per call in both builds, with allocation
+requests increasing from seven to nine. Linux conversion scratch
+puts each 128-lane 32 KiB workspace over the 4 MiB cache budget.
+At 88 KiB, requested bytes changed from 8.17 to 0.39 MiB on macOS
+and from 8.24 to 8.28 MiB on Linux.
+
+Both comparison orders qualified in the independent Linux retest.
+Elapsed time fell 46.58%–46.92% at 96 KiB and 45.55%–47.33% at
+88 KiB. One initial 96 KiB comparison exceeded the drift limit.
+
+Both native builds passed SIMD-enabled `std` and `no_std` recovery
+and alignment regressions. The allocation regression checked
+workspace thresholds and recovered bytes with two and three jobs.
+Both hosts matched published 9.0.0 parity bytes and cross-decoded
+in both directions across 200 configurations. macOS passed the
+workspace suite with the fuzz package excluded, Clippy and rustdoc.
+Linux passed 138 diagnostic unit tests.
