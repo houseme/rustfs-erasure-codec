@@ -1052,3 +1052,47 @@ Linux passed native library, destination, and alignment tests
 in `std` and `no_std`. macOS passed its workspace and
 `no_std` suites. Both platforms matched 9.0.0 parity bytes
 and passed bidirectional cross-decoding across 200 configurations.
+
+## One-pass XOR for eight inputs at 4 KiB
+
+The Leopard GF16 single-parity encoder and decoder can write a
+4 KiB output from exactly eight input shards in one pass on x86_64
+and AArch64. This kernel dispatches separately from the existing
+chunked kernel. On x86_64 with `std`, it requires an exact iterator
+size hint. Recovery with an estimate continues through the
+four-input AVX batches. The initial 512 B implementation increased
+macOS `std` encoding time by 3.45%–4.04%.
+
+The release probes used `simd-accel`, one worker, and `1d03950e`
+as the baseline. Linux x86_64 used Rust 1.100.0 and pinned the
+benchmark to one logical CPU. macOS ARM64 used Rust 1.100.1.
+The paired runs alternated ABBA and BAAB and checked parity and
+recovered bytes. The rows passed the 5% same-side drift limit
+for elapsed and thread CPU time.
+
+| 8+1 at 4 KiB | Linux x86_64 elapsed change | macOS ARM64 elapsed change |
+| --- | ---: | ---: |
+| `std` encoding | −11.29% to −10.38% | −4.97% to −4.40% |
+| `no_std` encoding | −11.72% to −10.14% | −5.49% to −4.45% |
+| `std` data recovery | +12.95% to +14.27% | −5.78% to −4.75% |
+| `no_std` data recovery | −7.44% to −6.45% | +4.15% to +5.10% |
+
+The qualifying independent Linux `std` retest measured 5.20%
+lower encoding time. Independent Linux `no_std` encoding and
+recovery fell by 12.96%–15.50% and 9.43%–10.06%, respectively.
+Independent macOS `std` encoding fell by 5.84%–6.69% and
+recovery by 3.92%–6.04%. Independent macOS `no_std` recovery
+ranged from −1.71% to +3.00%.
+
+The separately linked Linux `std` same-source recovery builds
+differed by 20.26%–23.44% at 8+1 and by 8.59%–8.70% at 7+1.
+The qualifying independent Linux `std` 8+1 recovery control
+increased by 1.79%. The independent Linux `no_std` 16+1 recovery
+control ranged from −1.12% to +0.79%.
+The qualifying independent Linux `std` 7+1 recovery retest
+increased by 3.44%.
+
+Linux passed native library, destination, and alignment regressions
+in `std` and `no_std`. macOS passed its workspace and `no_std`
+suites. Both platforms matched published 9.0.0 parity bytes
+and passed bidirectional cross-decoding across 200 configurations.
