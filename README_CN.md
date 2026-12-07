@@ -238,7 +238,10 @@ GF16 只有一个校验分片时，编码和恢复均以 64 KiB 为单位直接�
 [GF16 x86_64 AVX2 基准](docs/gf16-fft-final-pairs-2026-12-07.md#avx2-single-parity-xor-on-x86_64) ·
 [GF16 双平台异或基准](docs/gf16-fft-final-pairs-2026-12-07.md#fused-initial-xor-on-linux-and-macos) ·
 [GF16 单校验编码基准](docs/gf16-fft-final-pairs-2026-12-07.md#direct-single-parity-encoding) ·
-[GF16 单校验恢复基准](docs/gf16-fft-final-pairs-2026-12-07.md#direct-single-parity-recovery)
+[GF16 单校验恢复基准](docs/gf16-fft-final-pairs-2026-12-07.md#direct-single-parity-recovery) ·
+[GF16 单校验尾块基准](docs/gf16-fft-final-pairs-2026-12-07.md#balance-gf16-single-parity-tail-jobs)
+
+16+1 布局中，当分片大于 64 KiB 且小于 128 KiB 时，两个并行异或任务以 16 KiB 为单位分配工作量。
 
 数据分片全部可用且数量至少为校验分片的两倍时，校验恢复复用 Leopard 编码器。
 多块恢复遵循编解码器的并行任务上限和最小尺寸。只有一个恢复目标时，调度器直接把互不重叠的输出切片交给 Rayon，设置每任务最小字节数时也适用。有多个恢复目标时，所有任务的输出切片集中存放在一个缓冲区中。调度器根据实际分组数预留空间，可内联存放最多四个任务范围和十六个输出切片。通用恢复路径将请求的缺失分片暂存在同一块缓冲区内，解码完成后按分片顺序写回。选择性恢复只写入请求的缺失校验分片。

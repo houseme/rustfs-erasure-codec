@@ -24,6 +24,8 @@ All notable changes to this project are documented in this file.
 - Split single-destination Leopard recovery directly with Rayon when using
   default job sizing, avoiding temporary output lists. Apply the same
   allocation-free scheduling when a minimum job size is configured.
+- Balance two GF16 single-parity recovery jobs in 16 KiB units for 16+1
+  layouts with a shard length between 64 KiB and 128 KiB.
 - Store multi-destination Leopard recovery slices in one buffer per
   operation. Keep up to four remaining views, four job ranges, and
   sixteen output slices inline. Reserve the buffers from the actual number

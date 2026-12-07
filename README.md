@@ -302,7 +302,11 @@ AVX-512F with AVX-512BW, followed by AVX2 and the portable loop.
 [GF16 x86_64 AVX2 benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#avx2-single-parity-xor-on-x86_64) ·
 [GF16 cross-platform XOR benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#fused-initial-xor-on-linux-and-macos) ·
 [GF16 single-parity encoding](docs/gf16-fft-final-pairs-2026-12-07.md#direct-single-parity-encoding) ·
-[GF16 single-parity recovery](docs/gf16-fft-final-pairs-2026-12-07.md#direct-single-parity-recovery)
+[GF16 single-parity recovery](docs/gf16-fft-final-pairs-2026-12-07.md#direct-single-parity-recovery) ·
+[GF16 single-parity tail benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#balance-gf16-single-parity-tail-jobs)
+
+For 16+1 recovery with shards larger than 64 KiB and smaller than 128 KiB,
+the two parallel XOR jobs are divided on 16 KiB boundaries.
 
 With all data shards available and at least twice as many data shards as parity
 shards, recovery reuses the Leopard encoder. Multi-chunk recovery follows the

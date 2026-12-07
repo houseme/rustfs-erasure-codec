@@ -1557,3 +1557,42 @@ published 9.0.0 parity bytes and cross-decoded in both directions
 across 200 configurations. Linux passed the 138 diagnostic unit
 tests. macOS passed the workspace tests with the fuzz package
 excluded, plus Clippy and rustdoc.
+
+## Balance GF16 single-parity tail jobs
+
+When a 16+1 layout has shard lengths above 64 KiB and below 128 KiB,
+parallel XOR recovery splits the output on 16 KiB boundaries. With
+two jobs and 64 KiB + 64 B per shard, the jobs now cover 48 KiB
+and 16 KiB + 64 B. The previous split was 64 KiB and 64 B.
+The scheduler keeps the two-job cap and honors the configurable
+minimum shard and job sizes. This applies to missing data and parity.
+
+Native release probes compared against `52956c32` with SIMD enabled,
+reused `ShardSlot` destinations, and checked recovered bytes. They ran
+ABBA and BAAB in dedicated Rayon pools and excluded comparisons with
+more than 5% same-side drift in elapsed or process CPU time. Linux
+x86_64 used Rust 1.100.0 with affinity to eight logical CPUs. macOS
+ARM64 used Rust 1.100.1.
+
+| 16+1 recovery, 64 KiB + 64 B, two workers | Linux elapsed | macOS elapsed |
+| --- | ---: | ---: |
+| Missing data | −37.89% (one qualifying retest) | −20.51% to −18.94% |
+| Missing parity | −36.50% (one qualifying run) | −20.78% to −20.03% |
+
+In the qualifying Linux cases, process CPU time fell 37.84% for
+data and 36.52% for parity. On macOS, process CPU time fell
+6.97%–9.01% for data and 8.37%–9.01% for parity.
+
+An earlier candidate applied finer chunks to additional layouts and
+slowed the macOS 8+1 tail control with a configured job minimum.
+The final split is limited to the 16+1 tail case. The 8+1 default tail
+control exceeded the drift limit in both orders on both platforms.
+For the 16+1 1 MiB control with four workers and a 128 KiB minimum
+per job, Linux had one qualifying run at −2.11% elapsed. The two
+qualifying macOS runs were −0.60% and +5.41%.
+
+Both native builds passed SIMD-enabled `std` and `no_std` recovery
+and alignment regressions. The published 9.0.0 compatibility probe
+matched parity bytes and passed bidirectional cross-decoding across
+200 configurations on each host. macOS also passed the workspace
+suite with the fuzz package excluded, Clippy, and rustdoc.

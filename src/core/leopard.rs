@@ -644,17 +644,25 @@ fn reconstruct_gf16_single_parity(
             inputs.map(|input| input.expect("validated surviving shard")),
             outputs,
             shard_size,
+            data_shards,
             parallelism,
         );
     }
 
-    recover_gf16_single_parity_xor(inputs.flatten(), outputs, shard_size, parallelism)
+    recover_gf16_single_parity_xor(
+        inputs.flatten(),
+        outputs,
+        shard_size,
+        data_shards,
+        parallelism,
+    )
 }
 
 fn recover_gf16_single_parity_xor<'a>(
     inputs: impl Iterator<Item = &'a [u8]> + Clone + Send + Sync,
     outputs: &mut [DecodeOutput<'_>],
     shard_size: usize,
+    data_shards: usize,
     parallelism: DecodeParallelism,
 ) -> Result<(), Error> {
     #[cfg(feature = "std")]
@@ -662,20 +670,37 @@ fn recover_gf16_single_parity_xor<'a>(
     use super::leopard_gf16::ops::xor_shards;
 
     #[cfg(feature = "std")]
-    if let Some(result) = parallelism.reconstruct_in_parallel(
-        shard_size,
-        2 * WORK_SIZE16,
-        0,
-        outputs,
-        |start, _, group| {
-            xor_shards(inputs.clone(), group[0], start);
-            Ok(())
-        },
-    ) {
-        return result;
+    {
+        let fft_chunk_bytes = 2 * WORK_SIZE16;
+        let mut parallelism = parallelism;
+        let chunk_bytes = if data_shards == 16
+            && shard_size > fft_chunk_bytes
+            && shard_size < 2 * fft_chunk_bytes
+        {
+            // Balance a single FFT-sized chunk and its tail without raising
+            // the existing two-job limit for this shard size.
+            if parallelism.max_jobs != 1 {
+                parallelism.max_jobs = 2;
+            }
+            fft_chunk_bytes / 4
+        } else {
+            fft_chunk_bytes
+        };
+        if let Some(result) = parallelism.reconstruct_in_parallel(
+            shard_size,
+            chunk_bytes,
+            0,
+            outputs,
+            |start, _, group| {
+                xor_shards(inputs.clone(), group[0], start);
+                Ok(())
+            },
+        ) {
+            return result;
+        }
     }
     #[cfg(not(feature = "std"))]
-    let _ = (shard_size, parallelism);
+    let _ = (shard_size, data_shards, parallelism);
     xor_shards(inputs, outputs[0].1, 0);
     Ok(())
 }
