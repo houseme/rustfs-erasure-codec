@@ -169,6 +169,22 @@ pub(super) fn slice_xor_bytes(dst_bytes: &mut [u8], src_bytes: &[u8]) {
     slice_xor_u16_u64(dst_bytes, src_bytes);
 }
 
+pub(in crate::core) const SHORT_XOR_SHARD_BYTES: core::ops::Range<usize> = 128..4096;
+
+#[inline]
+pub(in crate::core) fn xor_two_shards(output: &mut [u8], a: &[u8], b: &[u8]) {
+    for ((dst, a), b) in output.iter_mut().zip(a).zip(b) {
+        *dst = *a ^ *b;
+    }
+}
+
+#[inline]
+pub(in crate::core) fn xor_three_shards(output: &mut [u8], a: &[u8], b: &[u8], c: &[u8]) {
+    for (((dst, a), b), c) in output.iter_mut().zip(a).zip(b).zip(c) {
+        *dst = *a ^ *b ^ *c;
+    }
+}
+
 /// XOR the corresponding bytes of validated Leopard shards into a destination.
 pub(in crate::core) fn xor_shards<'a>(
     mut inputs: impl Iterator<Item = &'a [u8]> + Clone,

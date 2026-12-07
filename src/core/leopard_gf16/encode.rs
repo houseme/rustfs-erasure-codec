@@ -273,19 +273,17 @@ pub(in crate::core) fn encode_single_parity(
     // With one parity shard both transforms have width one. XOR commutes
     // with the byte permutation into and out of the FFT workspace.
     let output = &mut output[..first.len()];
-    if (128..4096).contains(&output.len()) {
+    use super::ops::{SHORT_XOR_SHARD_BYTES, xor_three_shards, xor_two_shards};
+
+    if SHORT_XOR_SHARD_BYTES.contains(&output.len()) {
         // Seed short stripes directly to avoid copying the first shard.
         match data {
             [a, b] => {
-                for ((dst, a), b) in output.iter_mut().zip(*a).zip(*b) {
-                    *dst = *a ^ *b;
-                }
+                xor_two_shards(output, a, b);
                 return Ok(());
             }
             [a, b, c] => {
-                for (((dst, a), b), c) in output.iter_mut().zip(*a).zip(*b).zip(*c) {
-                    *dst = *a ^ *b ^ *c;
-                }
+                xor_three_shards(output, a, b, c);
                 return Ok(());
             }
             _ => {}

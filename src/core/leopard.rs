@@ -549,7 +549,9 @@ fn reconstruct_gf16_single_parity(
 ) -> Result<(), Error> {
     #[cfg(feature = "std")]
     use super::leopard_gf16::WORK_SIZE16;
-    use super::leopard_gf16::ops::xor_shards;
+    use super::leopard_gf16::ops::{
+        SHORT_XOR_SHARD_BYTES, xor_shards, xor_three_shards, xor_two_shards,
+    };
 
     let shard_size = super::reconstruct::validate_leopard_decode_buffers(
         present,
@@ -563,6 +565,20 @@ fn reconstruct_gf16_single_parity(
     };
 
     // Validation guarantees one erasure and a byte view for every survivor.
+    if SHORT_XOR_SHARD_BYTES.contains(&shard_size) && matches!(data_shards, 2 | 3) {
+        let survivor = |index: usize| {
+            input_data[index + usize::from(index >= missing)].expect("validated surviving shard")
+        };
+        let output = &mut *outputs[0].1;
+        let (a, b) = (survivor(0), survivor(1));
+        if data_shards == 2 {
+            xor_two_shards(output, a, b);
+        } else {
+            xor_three_shards(output, a, b, survivor(2));
+        }
+        return Ok(());
+    }
+
     let inputs = input_data[..missing]
         .iter()
         .chain(&input_data[missing + 1..])

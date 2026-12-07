@@ -58,6 +58,8 @@ All notable changes to this project are documented in this file.
   up to three on other targets.
 - Encode 128 B–4032 B Leopard GF16 single-parity shards with two or three
   data shards in one pass, writing parity directly from the input bytes.
+- Recover one missing shard in the same GF16 layouts with a single XOR pass
+  over the two or three validated survivors.
 - Dispatch x86_64 GF16 single-parity XOR to SIMD in `std` builds from
   512 bytes with at least four inputs and from 4 KiB for any layout. Prefer
   AVX-512F and AVX-512BW, then AVX2, then portable XOR.

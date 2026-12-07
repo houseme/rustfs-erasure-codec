@@ -801,3 +801,48 @@ Linux passed native library, destination, and alignment tests with
 `std` and `no_std`. macOS passed the workspace tests and the same
 `no_std` regressions. Both hosts matched published 9.0.0 parity bytes
 and passed bidirectional cross-decoding across 200 configurations.
+
+## Direct recovery for two or three inputs
+
+After checking the shard mask and buffer lengths, the Leopard GF16
+single-parity decoder selects the two or three survivor views by index.
+It uses the same one-pass XOR as encoding for 128 B through 4032 B
+shards, writing the missing data or parity shard directly.
+
+Release builds used `simd-accel` with one worker against `d0f43f8b`.
+Linux x86_64 used Rust 1.100.0 and one pinned logical CPU. macOS ARM64
+used Rust 1.100.1. Both probes checked recovered bytes after repeated
+`reconstruct_some` calls. The paired runs alternated ABBA and BAAB.
+An additional pair of independently built executables ran the same
+API on each host. The table reports elapsed time reductions from
+independent runs with at most 5% drift in both elapsed and thread CPU
+time, on each side of the comparison.
+
+| Recovery workload | Linux x86_64 elapsed reduction | macOS ARM64 elapsed reduction |
+| --- | ---: | ---: |
+| `std` 2+1, 256 B | 23.76% | 12.67%–14.62% |
+| `std` 3+1, 512 B | 19.81% | 7.93%–10.12% |
+| `no_std` 2+1, 256 B | 7.46% | 11.09%–11.95% |
+| `no_std` 3+1, 512 B | 6.31%–7.98% | 8.25%–8.84% |
+
+Some Linux runs exceeded the 5% drift limit and were excluded.
+Same-source, separately linked Linux `std` 2+1 recovery measurements
+also differed by 9.98%–12.61% at 256 B. The paired 2+1, 512 B
+comparison recorded elapsed reductions of 23.84%–27.30% on Linux
+and 10.78%–11.90% on macOS. That Linux result had a 5.80%–9.87%
+same-source link difference and had no independent 512 B retest.
+
+The independent `std` 16+1, 512 B recovery control increased by
+1.44%–2.47% on Linux and 1.30%–1.87% on macOS. The Linux paired
+16+1, 2 KiB control changed sign across repeats. Its same-source
+control also varied by up to 16.91%. On macOS, paired 16+1 recovery
+controls showed occasional increases of up to 6.08% at 64 B and
+7.29% at 2 KiB. The paired `std` 2+1, 512 B encoding control fell
+by 2.76%–3.62% on Linux and ranged from −0.81% to +1.25% on macOS.
+The independent Linux encoding control exceeded the candidate drift limit.
+
+Linux passed native library, destination, and alignment regressions
+in `std` and `no_std`. macOS passed the workspace suite and the
+`no_std` regressions. Both hosts passed parity comparisons and
+bidirectional cross-decoding against published 9.0.0 across 200
+configurations.

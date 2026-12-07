@@ -990,7 +990,16 @@ fn single_parity_recovers_data_and_parity() {
     use crate::{CodecFamily, CodecOptions, galois_8::ReedSolomon};
 
     let exercise = || {
-        for (data_shards, shard_len) in [(1, 64), (16, 64), (16, 65_600), (1024, 64)] {
+        for (data_shards, shard_len) in [
+            (1, 64),
+            (2, 128),
+            (2, 4032),
+            (2, 4096),
+            (3, 512),
+            (16, 64),
+            (16, 65_600),
+            (1024, 64),
+        ] {
             let codec = ReedSolomon::with_options(
                 data_shards,
                 1,
@@ -1009,7 +1018,7 @@ fn single_parity_recovers_data_and_parity() {
                 .collect();
             let mut shards = shards;
             codec.encode(&mut shards).unwrap();
-            for index in [0, data_shards / 2, data_shards] {
+            for index in [0, data_shards / 2, data_shards - 1, data_shards] {
                 let mut missing: Vec<_> = shards.iter().cloned().map(Some).collect();
                 missing[index] = None;
                 if index == data_shards {
@@ -1037,9 +1046,9 @@ fn single_parity_recovers_data_and_parity() {
 fn single_parity_recovery_validates_before_writing() {
     use crate::core::leopard::{DecodeParallelism, leopard_gf16_reconstruct};
 
-    let first = [5; 64];
-    let second = [7; 64];
-    let mut output = [0xa5; 64];
+    let first = [5; 128];
+    let second = [7; 128];
+    let mut output = [0xa5; 128];
     let inputs = [Some(first.as_slice()), None, None];
     assert_eq!(
         leopard_gf16_reconstruct(
@@ -1052,7 +1061,7 @@ fn single_parity_recovery_validates_before_writing() {
         ),
         Err(Error::TooFewShardsPresent)
     );
-    assert_eq!(output, [0xa5; 64]);
+    assert_eq!(output, [0xa5; 128]);
 
     let inputs = [
         Some(first.as_slice()),
@@ -1062,7 +1071,7 @@ fn single_parity_recovery_validates_before_writing() {
     assert_eq!(
         leopard_gf16_reconstruct(
             &[true, true, false],
-            &mut [(2, &mut output[..32])],
+            &mut [(2, &mut output[..64])],
             &inputs,
             2,
             1,
@@ -1070,7 +1079,7 @@ fn single_parity_recovery_validates_before_writing() {
         ),
         Err(Error::IncorrectShardSize)
     );
-    assert_eq!(output, [0xa5; 64]);
+    assert_eq!(output, [0xa5; 128]);
     leopard_gf16_reconstruct(
         &[true, true, false],
         &mut [(2, &mut output)],
@@ -1080,7 +1089,7 @@ fn single_parity_recovery_validates_before_writing() {
         DecodeParallelism::default(),
     )
     .unwrap();
-    assert_eq!(output, [5 ^ 7; 64]);
+    assert_eq!(output, [5 ^ 7; 128]);
 }
 
 #[test]
