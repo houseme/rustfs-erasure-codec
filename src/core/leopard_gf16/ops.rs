@@ -188,6 +188,33 @@ pub(in crate::core) fn xor_shards<'a>(
         *output = sum;
         return;
     }
+    #[cfg(all(feature = "std", target_arch = "x86_64"))]
+    if output.len() >= 4096 && std::is_x86_feature_detected!("avx2") {
+        // SAFETY: The CPU supports AVX2. The chunk loop uses checked byte views.
+        unsafe { xor_shard_chunks_avx2(first, inputs, output, start) };
+        return;
+    }
+    xor_shard_chunks(first, inputs, output, start);
+}
+
+#[cfg(all(feature = "std", target_arch = "x86_64"))]
+#[target_feature(enable = "avx2")]
+fn xor_shard_chunks_avx2<'a>(
+    first: &[u8],
+    inputs: impl Iterator<Item = &'a [u8]> + Clone,
+    output: &mut [u8],
+    start: usize,
+) {
+    xor_shard_chunks(first, inputs, output, start);
+}
+
+#[inline(always)]
+fn xor_shard_chunks<'a>(
+    first: &[u8],
+    inputs: impl Iterator<Item = &'a [u8]> + Clone,
+    output: &mut [u8],
+    start: usize,
+) {
     let chunk_bytes = 2 * super::WORK_SIZE16;
     for (index, chunk) in output.chunks_mut(chunk_bytes).enumerate() {
         let offset = start + index * chunk_bytes;

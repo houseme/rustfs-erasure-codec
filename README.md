@@ -263,6 +263,9 @@ For a 64-byte destination, both paths keep a local XOR accumulator and
 store the completed block once.
 For larger destinations, each chunk can combine the first four input shards
 in its initial store, then accumulate up to three more per pass.
+On x86_64 with `std`, destinations of at least 4 KiB use AVX2 when the CPU
+supports it.
+[GF16 x86_64 AVX2 benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#avx2-single-parity-xor-on-x86_64) ·
 [GF16 cross-platform XOR benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#fused-initial-xor-on-linux-and-macos) ·
 [GF16 single-parity encoding](docs/gf16-fft-final-pairs-2026-12-07.md#direct-single-parity-encoding) ·
 [GF16 single-parity recovery](docs/gf16-fft-final-pairs-2026-12-07.md#direct-single-parity-recovery)

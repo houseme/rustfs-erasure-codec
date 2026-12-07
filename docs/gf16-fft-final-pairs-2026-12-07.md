@@ -598,3 +598,46 @@ library test run reported 511 passed and 5 ignored. macOS passed the
 workspace suite and the separate no-std regression suite. Both
 platforms passed the published 9.0.0 parity and bidirectional
 cross-decoding probe.
+
+## AVX2 single-parity XOR on x86_64
+
+The x86_64 `std` codec checks for AVX2 once per destination of
+at least 4 KiB. Both variants use the same chunk loop. Compiling
+that loop with AVX2 emitted 256-bit XOR instructions in the Linux
+release probe. Smaller destinations and unsupported CPUs use the
+portable loop.
+
+The probes compared baseline `e4c3b0f3` with the candidate in release
+builds using `simd-accel` and one worker. Linux x86_64 ran natively
+with Rust 1.100.0 and affinity to one logical CPU. macOS ARM64 ran
+with Rust 1.100.1. Both variants used default target options on
+each platform. The probes compared parity and recovered bytes.
+
+Each platform ran an identical-source baseline control first. The
+Linux control passed the 5% same-side drift gate. The first macOS
+recovery control drifted by 5.72%, so the probe repeated the
+control after warming up. The second macOS control passed. Each
+reported workload passed the 5% elapsed and thread-CPU drift
+gates in two separate processes using ABBA/BAAB order.
+
+| Platform | Build | Single-parity workload | Elapsed reduction across two runs |
+| --- | --- | --- | ---: |
+| Linux x86_64 | `std` | 16+1 encoding, 4 KiB | 26.11%–27.91% |
+| Linux x86_64 | `std` | 16+1 encoding, 64 KiB + 64 B | 10.43%–21.05% |
+| Linux x86_64 | `std` | 16+1 encoding, 1 MiB | 5.82%–7.16% |
+| Linux x86_64 | `std` | 32+1 encoding, 1 MiB | 22.15%–22.25% |
+| Linux x86_64 | `std` | 16+1 data recovery, 1 MiB | 20.90%–23.01% |
+| Linux x86_64 | `no_std` | 16+1 data recovery, 1 MiB, portable control | 0.16%–1.73% |
+| macOS ARM64 | `std` | 16+1 data recovery, 1 MiB, portable control | 2.07%–4.63% |
+| macOS ARM64 | `no_std` | 16+1 data recovery, 1 MiB, portable control | 1.44%–2.35% |
+
+The macOS `std` 16+1, 1 MiB encoding control changed by −0.53%
+to +0.08%. The Linux `std` 16+8, 64 B recovery control changed
+by +0.66% to +3.50%.
+
+Native Linux library, destination-compatibility and klauspost-alignment
+tests passed in both build modes. The range test covers destinations
+just below, at, and just above 4 KiB, as well as an unaligned short
+tail. macOS passed the workspace and no-std regression suites.
+Both platforms passed the published 9.0.0 parity and bidirectional
+cross-decoding probe.

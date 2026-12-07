@@ -55,6 +55,8 @@ All notable changes to this project are documented in this file.
   write each completed block once.
 - Initialize larger GF16 single-parity chunks from the first four inputs
   when available, then accumulate up to three inputs per pass.
+- Dispatch GF16 single-parity XOR to AVX2 for destinations of at least
+  4 KiB on supported x86_64 CPUs in `std` builds.
 - Use 32-bit lane indexes in GF16 radix-4 plans.
 - Store inverse radix-4 blocks for all GF16 encoder groups in one pre-sized
   buffer and reserve the group-plan list. Reserve the decoder's inverse
