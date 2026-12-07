@@ -192,16 +192,13 @@ pub(in crate::core) fn xor_shards<'a>(
     start: usize,
 ) {
     let first = inputs.next().expect("at least one surviving shard");
-    // Keep the single-block accumulator local so vectorized code writes it once.
+    // Keep short accumulators local so vectorized code writes the destination once.
     if let Ok(output) = <&mut [u8; 64]>::try_from(&mut *output) {
-        let mut sum: [u8; 64] = first[start..start + 64].try_into().unwrap();
-        for input in inputs {
-            let source: &[u8; 64] = input[start..start + 64].try_into().unwrap();
-            for (dst, src) in sum.iter_mut().zip(source) {
-                *dst ^= *src;
-            }
-        }
-        *output = sum;
+        xor_fixed_shards(first, inputs, output, start);
+        return;
+    }
+    if let Ok(output) = <&mut [u8; 128]>::try_from(&mut *output) {
+        xor_fixed_shards(first, inputs, output, start);
         return;
     }
     #[cfg(all(feature = "std", target_arch = "x86_64"))]
@@ -220,6 +217,24 @@ pub(in crate::core) fn xor_shards<'a>(
         }
     }
     xor_shard_chunks(first, inputs, output, start);
+}
+
+#[inline]
+fn xor_fixed_shards<'a, const N: usize>(
+    first: &[u8],
+    inputs: impl Iterator<Item = &'a [u8]>,
+    output: &mut [u8; N],
+    start: usize,
+) {
+    let range = start..start + N;
+    let mut sum: [u8; N] = first[range.clone()].try_into().unwrap();
+    for input in inputs {
+        let source: &[u8; N] = input[range.clone()].try_into().unwrap();
+        for (dst, src) in sum.iter_mut().zip(source) {
+            *dst ^= *src;
+        }
+    }
+    *output = sum;
 }
 
 #[cfg(all(feature = "std", target_arch = "x86_64"))]

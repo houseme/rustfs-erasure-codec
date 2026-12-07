@@ -259,9 +259,10 @@ pairs in the final radix-2 stage.
 With one GF16 parity shard, encoding and recovery use direct bytewise XOR
 in 64 KiB chunks. Recovery XORs the surviving shards to reconstruct the
 missing data or parity shard.
-For a 64-byte destination, both paths keep a local XOR accumulator and
-store the completed block once.
-For larger destinations, each chunk can combine the first four input shards
+The shared XOR kernel accumulates 64- and 128-byte outputs locally and
+stores each completed block once.
+[GF16 fixed 128-byte XOR benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#fixed-128-byte-xor-accumulation)
+For other output sizes, each chunk can combine the first four input shards
 in its initial store. Later passes accumulate up to four inputs on x86_64
 and up to three on other targets.
 For 128-byte through 4032-byte shards with two or three data shards,

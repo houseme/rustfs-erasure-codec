@@ -846,3 +846,41 @@ in `std` and `no_std`. macOS passed the workspace suite and the
 `no_std` regressions. Both hosts passed parity comparisons and
 bidirectional cross-decoding against published 9.0.0 across 200
 configurations.
+
+## Fixed 128-byte XOR accumulation
+
+The shared Leopard GF16 single-parity XOR kernel keeps the entire
+128-byte output in a fixed-size accumulator and writes the destination
+once. The 64-byte case uses the same loop with a 64-byte accumulator.
+Two- and three-input short layouts continue to use their direct XOR
+paths.
+
+Release probes used `simd-accel` with one worker against `e154634b`.
+Linux x86_64 used Rust 1.100.0 with timing pinned to one logical CPU.
+macOS ARM64 used Rust 1.100.1. Paired processes alternated ABBA and
+BAAB batches and checked parity and recovered bytes. The values below
+are elapsed changes across two runs with at most 5% same-side drift
+in both elapsed and thread CPU time.
+
+| 16+1, 128 B workload | Linux x86_64 elapsed change | macOS ARM64 elapsed change |
+| --- | ---: | ---: |
+| `std` encoding | −14.33% to −13.01% | −11.82% to −6.02% |
+| `std` data recovery | −6.63% to −6.57% | −4.51% to −3.50% |
+| `no_std` encoding | −8.68% to −7.44% | −11.52% to −8.16% |
+| `no_std` data recovery | −8.24% to −6.77% | −0.28% to +0.50% |
+
+Independent executables measured `std` data recovery reductions of
+5.58%–6.94% on Linux and 3.74%–5.34% on macOS. The qualified independent
+Linux `std` encoding run measured an 18.89% reduction. The second
+Linux run and both macOS `std` encoding runs exceeded the drift limit.
+Independent macOS `no_std` encoding fell by 9.32%–10.61%.
+
+The Linux paired `std` recovery control for 16+1 at 2 KiB ranged
+from −12.66% to +8.75%. The paired 2+1, 512 B control ranged from
+−13.38% to +7.49%. The macOS `no_std` 16+1, 64 B recovery control
+ranged from −1.01% to +6.72%.
+
+Linux passed native library, destination, and alignment tests
+in `std` and `no_std`. macOS passed the workspace and `no_std`
+regressions. Both platforms matched published 9.0.0 parity bytes
+and passed bidirectional cross-decoding across 200 configurations.

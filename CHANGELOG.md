@@ -51,8 +51,8 @@ All notable changes to this project are documented in this file.
   directly for single-shard recovery.
 - Use chunked bytewise XOR to encode one Leopard GF16 parity shard and
   recover a single missing data or parity shard in that layout.
-- Accumulate 64-byte GF16 single-parity outputs in a fixed array and
-  write each completed block once.
+- Accumulate 64- and 128-byte GF16 single-parity outputs in fixed arrays
+  in the shared XOR kernel and write each completed block once.
 - Initialize larger GF16 single-parity chunks from the first four inputs
   when available. Later passes accumulate up to four inputs on x86_64 and
   up to three on other targets.

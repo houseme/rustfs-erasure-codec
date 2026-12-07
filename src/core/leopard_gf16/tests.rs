@@ -997,6 +997,7 @@ fn single_parity_recovers_data_and_parity() {
             (2, 4096),
             (3, 512),
             (16, 64),
+            (16, 128),
             (16, 65_600),
             (1024, 64),
         ] {
@@ -1102,7 +1103,7 @@ fn xor_shards_uses_the_requested_range() {
                 .collect()
         })
         .collect();
-    for len in [64, 128, 511, 512, 513, 4095, 4096, 4097, 65_600] {
+    for len in [64, 127, 128, 129, 511, 512, 513, 4095, 4096, 4097, 65_600] {
         for count in [1, 2, 3, 4, 5, 6, 7, 8, 16, 17, 18, 19] {
             let mut output = vec![0xa5; len + 2];
             super::ops::xor_shards(
