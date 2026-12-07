@@ -49,8 +49,8 @@ All notable changes to this project are documented in this file.
 - Reuse a cached GF16 decode allocation across similarly sized FFT layouts,
   including changes in both lane count and lane length.
 - Store multi-destination Leopard recovery slices in one buffer per
-  operation. Keep up to four remaining views, four job ranges, and
-  sixteen output slices inline. Reserve the buffers from the actual number
+  operation. Keep up to eight remaining views, four job ranges, and
+  thirty-two output slices inline. Reserve the buffers from the actual number
   of groups.
 - Reuse the Leopard encoder to rebuild requested parity when all data shards
   are present and outnumber parity shards by at least two to one. Multi-chunk

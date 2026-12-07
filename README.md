@@ -333,9 +333,12 @@ codec's parallel job limits and minimum sizes. For one destination, the
 scheduler hands disjoint output slices directly to Rayon, including when a
 minimum job size is configured. With multiple destinations, one buffer
 holds the output slices for all jobs. The scheduler stores up to four
-job ranges and sixteen output slices inline, reserving space for the
-groups it will create. The generic recovery path stages requested
-destinations in one buffer and publishes them in shard order after decoding.
+job ranges and thirty-two output slices inline, reserving space for the
+groups it will create. Four jobs with eight destinations fit those buffers.
+[Leopard eight-output view benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#inline-parallel-views-for-eight-leopard-outputs)
+
+The generic recovery path stages requested destinations in one buffer and
+publishes them in shard order after decoding.
 With `std`, the generic path reuses one staging allocation of up to 128 KiB
 per calling thread.
 [Leopard staging cache benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-leopard-recovery-staging-on-the-calling-thread) ·

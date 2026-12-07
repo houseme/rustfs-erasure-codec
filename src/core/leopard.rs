@@ -521,7 +521,7 @@ impl DecodeParallelism {
         }
 
         const INLINE_JOBS: usize = 4;
-        const INLINE_OUTPUTS: usize = 4;
+        const INLINE_OUTPUTS: usize = 8;
         let output_count = outputs.len();
         let mut remaining: SmallVec<[_; INLINE_OUTPUTS]> = outputs
             .iter_mut()

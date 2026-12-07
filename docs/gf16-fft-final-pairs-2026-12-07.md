@@ -2154,3 +2154,48 @@ published 9.0.0 parity bytes and cross-decoded in both directions
 across 200 configurations. macOS passed workspace tests with the
 fuzz package excluded, Clippy and rustdoc. Linux passed 138
 diagnostic unit tests.
+
+## Inline parallel views for eight Leopard outputs
+
+The parallel Leopard scheduler stores eight remaining shard views
+and 32 output slices inline with its four job ranges. Four jobs
+each writing eight destinations fit within this storage. The same
+scheduler prepares views for GF16 parallel encoding and Leopard
+recovery. Larger view tables can still use heap storage sized to
+the actual number of groups.
+
+Native GF16 `encode_par` probes compared against `af5e06fc`
+with SIMD enabled and checked every parity shard against serial
+encoding. Linux x86_64 used Rust 1.100.0 with affinity to eight
+logical CPUs. macOS ARM64 used Rust 1.100.1. ABBA and BAAB
+comparisons required at most 5% same-side drift in elapsed and
+process CPU time.
+
+| GF16 encoding workload | Requests per call, both hosts | Requested bytes per call, both hosts |
+| --- | ---: | ---: |
+| 32+8, 1 MiB, four workers | 2 → 0 | 640 → 0 |
+| 16+8, 256 KiB + 64 B, four workers | 2 → 0 | 640 → 0 |
+| 16+8, 256 KiB, two workers | 1 → 0 | 128 → 0 |
+| 16+4, 1 MiB, four workers | 0 → 0 | 0 → 0 |
+| 32+16, 256 KiB, four workers | 2 → 2 | 1,280 → 1,280 |
+
+Allocation totals cover 64 warmed calls. An independent Linux
+retest reproduced the 32+8 allocation count. In qualifying
+comparisons, elapsed time for 32+8 at 1 MiB ranged from −5.45%
+to +0.37% on Linux and from −1.00% to +3.74% on macOS. The
+four- and sixteen-output controls stayed within 0.92% of
+baseline elapsed time on both hosts.
+
+The macOS 256 KiB + 64 B case had a qualifying +8.45% elapsed
+sample. In a separate run after the workspace tests finished,
+both comparisons qualified and elapsed change ranged from
+−0.38% to +0.83%. In that run, 32+8 at 1 MiB ranged from
+−0.52% to −0.35%.
+
+Both native builds passed SIMD-enabled `std` and `no_std`
+recovery and alignment regressions. The warm four-worker encoding
+test checked parity bytes and zero allocation requests on the
+calling thread. Both hosts matched published 9.0.0 parity bytes
+and cross-decoded in both directions across 200 configurations.
+macOS passed workspace tests with the fuzz package excluded,
+Clippy, and rustdoc. Linux passed 138 diagnostic unit tests.

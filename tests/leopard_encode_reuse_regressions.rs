@@ -242,6 +242,47 @@ mod allocations {
     }
 
     #[test]
+    fn warmed_parallel_gf16_eight_outputs_reuse_inline_views() {
+        let chunk_len = 64 * 1024;
+        let len = 4 * chunk_len + 64;
+        let codec = ReedSolomon::with_options(
+            16,
+            8,
+            CodecOptions::builder()
+                .codec_family(CodecFamily::LeopardGF16)
+                .max_parallel_jobs(4)
+                .min_parallel_shard_bytes(1)
+                .min_bytes_per_job(chunk_len)
+                .build(),
+        )
+        .unwrap();
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(4)
+            .build()
+            .unwrap();
+        let data = data_shards(16, len, 37);
+        let mut expected = vec![vec![0; len]; 8];
+        let mut parity = vec![vec![0xa5; len]; 8];
+        codec.encode_sep(&data, &mut expected).unwrap();
+
+        let warm: Vec<_> = data.iter().map(|shard| &shard[..chunk_len]).collect();
+        pool.broadcast(|_| {
+            let mut outputs = vec![vec![0; chunk_len]; 8];
+            codec.encode_sep(&warm, &mut outputs).unwrap();
+        });
+        pool.install(|| {
+            codec.encode_sep_par(&data, &mut parity).unwrap();
+            for output in &mut parity {
+                output.fill(0xa5);
+            }
+            let (result, counts) = measure(|| codec.encode_sep_par(&data, &mut parity));
+            result.unwrap();
+            assert_eq!(counts, (0, 0));
+        });
+        assert_eq!(parity, expected);
+    }
+
+    #[test]
     fn alternating_warm_layouts_encode_without_allocating() {
         for family in [CodecFamily::LeopardGF8, CodecFamily::LeopardGF16] {
             let first_codec = codec(family, 10, 4);
