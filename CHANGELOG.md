@@ -58,6 +58,8 @@ All notable changes to this project are documented in this file.
   when available. Later passes accumulate up to four inputs on x86_64 and
   AArch64, and up to three on other targets. For outputs of at most 4 KiB,
   the four-input path can combine a lone trailing input with the initial store.
+  Larger outputs use the same grouping with an exact input count, or an
+  upper-bound hint on x86_64 `no_std`.
 - Write short GF16 single-parity outputs with six or seven input shards
   in one XOR pass on x86_64 and AArch64. For eight inputs, a single
   XOR pass handles outputs from 4 to 16 KiB on AArch64 and from 4

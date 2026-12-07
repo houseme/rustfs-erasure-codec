@@ -1213,3 +1213,46 @@ Linux passed native library, destination, and alignment tests in
 `std` and `no_std`. macOS passed its workspace and `no_std`
 suites. Both platforms matched published 9.0.0 parity bytes and
 passed bidirectional cross-decoding across 200 configurations.
+
+## Folding a trailing input into larger outputs
+
+The four-input Leopard GF16 XOR path can fold a lone trailing
+input into the first write of each output chunk on x86_64 and
+AArch64. For outputs larger than 4 KiB, the kernel uses that
+grouping when the iterator reports an exact input count, or
+when x86_64 `no_std` supplies an upper bound. The first AArch64
+candidate used the upper bound for large recovery workloads.
+Its paired `std` 5+1, 64 KiB recovery measures increased by
+40.86%–41.35%.
+
+The release probes compared against `05a623fe` with
+`simd-accel` and one worker. Linux x86_64 used Rust 1.100.0
+and pinned the benchmark to one logical CPU. macOS ARM64 used
+Rust 1.100.1. Paired runs alternated ABBA and BAAB and checked
+parity and recovered bytes. Each row met the 5% same-side
+drift limit in elapsed and thread CPU time.
+
+| 64 KiB encoding workload | Linux x86_64 elapsed reduction | macOS ARM64 elapsed reduction |
+| --- | ---: | ---: |
+| `std` 5+1 | 22.91%–23.08% | 21.91%–25.78% |
+| `std` 9+1 | 13.04%–16.52% | 11.57%–11.70% |
+| `no_std` 5+1 | 18.87%–18.97% | 19.16%–21.38% |
+| `no_std` 9+1 | 10.54%–10.56% | 11.23%–11.35% |
+
+Independent Linux `std` 5+1 encoding at 64 KiB fell by
+17.26%–19.38%. Independent `std` 9+1 encoding fell by
+10.76% on Linux and 14.50% on macOS in the qualifying runs.
+The qualifying macOS `no_std` 5+1 encoding run fell by 19.70%.
+Independent macOS `std` 5+1 encoding runs exceeded the drift
+limit, including the retests.
+
+The qualifying independent Linux `no_std` 5+1 recovery run at
+64 KiB fell by 15.60%. Paired Linux `std` recovery at the same
+layout increased by 16.38%–17.01%. Independent retests ranged
+from −2.64% to +1.01%. The qualifying independent Linux
+`std` 8+1, 64 KiB recovery control increased by 2.17%.
+
+Linux passed native library, destination, and alignment tests
+in `std` and `no_std`. macOS passed the workspace and `no_std`
+suites. Both platforms matched published 9.0.0 parity bytes and
+passed bidirectional cross-decoding across 200 configurations.

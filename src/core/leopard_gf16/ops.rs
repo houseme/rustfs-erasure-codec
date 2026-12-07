@@ -394,8 +394,12 @@ fn xor_shard_chunks<'a>(
     start: usize,
 ) {
     const FOUR_INPUT_BATCHES: bool = cfg!(any(target_arch = "x86_64", target_arch = "aarch64"));
-    let short_remaining = if FOUR_INPUT_BATCHES && output.len() <= 4096 {
-        let (lower, upper) = inputs.size_hint();
+    let (lower, upper) = if FOUR_INPUT_BATCHES {
+        inputs.size_hint()
+    } else {
+        (0, None)
+    };
+    let short_remaining = if output.len() <= 4096 {
         // Keep AVX batching for seven-input recovery with an estimated count.
         upper.filter(|&count| {
             !cfg!(all(feature = "std", target_arch = "x86_64")) || count != 6 || lower == count
@@ -425,8 +429,14 @@ fn xor_shard_chunks<'a>(
             }
         }
     }
-    // Fold a lone trailing input into the initial store for short outputs.
-    let seed_with_five = short_remaining.is_some_and(|count| count.is_multiple_of(4));
+    // Fold a lone trailing input into each chunk's initial store. For larger
+    // outputs, require an exact count except on the portable x86_64 path.
+    let seed_with_five = upper.is_some_and(|count| {
+        count.is_multiple_of(4)
+            && (output.len() <= 4096
+                || lower == count
+                || cfg!(all(target_arch = "x86_64", not(feature = "std"))))
+    });
     let chunk_bytes = 2 * super::WORK_SIZE16;
     for (index, chunk) in output.chunks_mut(chunk_bytes).enumerate() {
         let offset = start + index * chunk_bytes;

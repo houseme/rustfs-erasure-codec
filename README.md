@@ -268,6 +268,9 @@ For other output sizes, each chunk can combine the first four input shards
 in its initial store. Later passes accumulate up to four inputs on x86_64
 and AArch64, and up to three on other targets. For outputs of at most 4 KiB,
 the four-input path can fold a lone trailing input into the initial store.
+For larger outputs, it can fold the input into the first write of each chunk
+with an exact iterator count, or an upper-bound hint on x86_64 `no_std`.
+[GF16 larger-output tail folding benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#folding-a-trailing-input-into-larger-outputs) ·
 With exactly six or seven inputs, the chunked kernel can write these short
 outputs in one pass on x86_64 and AArch64. For eight inputs, this path
 covers 4–16 KiB outputs on AArch64 and 4–64 KiB on x86_64. The x86_64
