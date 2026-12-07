@@ -541,6 +541,9 @@ a 16-entry limit and an 8 MiB key-and-plan accounting budget.
 With `std` on x86_64, AVX2 and SSSE3 recovery paths fuse byte conversion and
 multiplication. They cache eligible FFT workspaces without conversion scratch.
 [GF16 x86_64 workspace benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-gf16-work-at-the-x86-cache-limit)
+A cached decode allocation can serve another chunk with the same FFT lane
+count when its requested lane length is between 75% and 100% of capacity.
+[GF16 mixed-size workspace benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-gf16-work-across-nearby-chunk-lengths)
 
 For GF16 FFT recovery of shards above 64 KiB and up to 96 KiB, a 48 KiB first
 job leaves more work for the second job when the full workspace exceeds the

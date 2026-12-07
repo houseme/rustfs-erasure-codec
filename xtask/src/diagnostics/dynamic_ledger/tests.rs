@@ -141,8 +141,19 @@ fn leopard_lane_extents_and_chunk_initialization_are_typed() {
     let contract = Contract::parse("decoder", "leopard_gf16:10:4:65600", false).unwrap();
     let fields = json!({"role":"leopard_work","shape":[16,32,32768],"capacity":524288,"len":524288,"element_size":2,"stage":"chunk_coded","index":0,"present":null,"occupied":true,"storage":"heap"});
     contract.internal(&internal(fields.clone())).unwrap();
+    let mut repacked = fields.clone();
+    repacked["shape"] = json!([16, 32, 24576]);
+    contract.internal(&internal(repacked.clone())).unwrap();
+    assert!(
+        Contract::parse("decoder", "leopard_gf16:10:4:65600", true)
+            .unwrap()
+            .internal(&internal(repacked))
+            .is_err()
+    );
     for (key, value) in [
         ("shape", json!([16, 32769, 32768])),
+        ("shape", json!([16, 32, 24575])),
+        ("shape", json!([16, 32, 32800])),
         ("capacity", json!(524287)),
         ("len", json!(0)),
         ("element_size", json!(1)),

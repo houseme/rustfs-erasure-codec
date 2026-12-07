@@ -85,6 +85,9 @@ fn alternating_shapes_patterns_and_tail_sizes_preserve_requested_outputs() {
             (6, 3, 64 * 1024 + 64),
             (3, 5, 192),
             (10, 4, 128 * 1024 + 64),
+            (64, 4, 32 * 1024),
+            (64, 4, 24 * 1024),
+            (64, 4, 32 * 1024),
         ]
         .into_iter()
         .enumerate()

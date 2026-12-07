@@ -49,6 +49,21 @@ impl FlatWork16 {
         self.lanes == lanes && self.lane_len == lane_len
     }
 
+    /// Set a tight lane stride for a nearby decode shape. Decode initializes
+    /// the lanes on every call, so the previous layout can be discarded.
+    #[cfg(feature = "std")]
+    pub(super) fn repack_decode_lanes(&mut self, lanes: usize, lane_len: usize) -> bool {
+        let requested = lanes.saturating_mul(lane_len);
+        if self.lanes != lanes
+            || requested > self.len_elems
+            || requested < self.len_elems - self.len_elems / 4
+        {
+            return false;
+        }
+        self.lane_len = lane_len;
+        true
+    }
+
     #[cfg(feature = "std")]
     pub(crate) fn allocated_bytes(&self) -> usize {
         self.len_elems.saturating_mul(core::mem::size_of::<u16>())

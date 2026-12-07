@@ -217,13 +217,19 @@ impl Contract {
         let role = v.role.as_str();
         if role == "leopard_work" {
             let shape = v.shape.ok_or("missing Leopard lane shape")?;
-            let capacity = u128::from(shape[0]) * u128::from(shape[2]);
+            let lane_elements = u128::from(shape[0]) * u128::from(shape[2]);
+            let backing = u128::from(v.len);
+            let minimum = if self.legacy || self.lane_width == 1 {
+                backing
+            } else {
+                backing - backing / 4
+            };
             if !self.leopard
                 || shape[0] != 16
                 || shape[2] == 0
                 || shape[1] > shape[2]
-                || v.capacity.map(u128::from) != Some(capacity)
-                || u128::from(v.len) != capacity
+                || v.capacity != Some(v.len)
+                || !(minimum..=backing).contains(&lane_elements)
                 || v.element_size != self.lane_width
                 || !matches!(
                     v.stage.as_str(),

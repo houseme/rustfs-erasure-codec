@@ -89,7 +89,12 @@ fn with_decode_buffers<R>(
         DECODE_BUFFER_CACHE.with(|cache| {
             cache
                 .take()
-                .filter(|buffers| buffers.work.can_reuse(lanes, chunk_len))
+                .and_then(|mut buffers| {
+                    buffers
+                        .work
+                        .repack_decode_lanes(lanes, chunk_len)
+                        .then_some(buffers)
+                })
                 .unwrap_or_else(|| DecodeBuffers::new(lanes, chunk_len))
         })
     } else {
@@ -1748,6 +1753,25 @@ mod decode_buffer_tests {
         });
         with_decode_buffers(16, 64, |buffers| {
             assert_eq!(buffers.work.lane(0).as_ptr(), warmed);
+        });
+    }
+
+    #[test]
+    fn decode_workspace_repacks_nearby_lengths_in_both_directions() {
+        DECODE_BUFFER_CACHE.with(|cache| *cache.borrow_mut() = None);
+        let initial = with_decode_buffers(64, 16 * 1024, |buffers| buffers.work.lane(0).as_ptr());
+        for len in [12 * 1024, 16 * 1024] {
+            with_decode_buffers(64, len, |buffers| {
+                let first = buffers.work.lane(0);
+                let second = buffers.work.lane(1);
+                assert_eq!(first.as_ptr(), initial);
+                assert_eq!(first.len(), len);
+                assert_eq!(second.as_ptr(), initial.wrapping_add(len));
+                assert_eq!(buffers.work.allocated_bytes(), 2 * 1024 * 1024);
+            });
+        }
+        with_decode_buffers(64, 8 * 1024, |buffers| {
+            assert_eq!(buffers.work.allocated_bytes(), 1024 * 1024);
         });
     }
 

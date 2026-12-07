@@ -418,6 +418,8 @@ Leopard GF8/GF16 编码器每个调用线程最多保留两个布局，每个 fa
 x86_64 的 `std` 构建在启用 AVX2 或 SSSE3 时融合字节转换与乘法，可直接按 FFT 工作区
 大小计入缓存预算，无需分配转换暂存区。
 [GF16 x86_64 工作区基准](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-gf16-work-at-the-x86-cache-limit)
+FFT 工作分片数相同，且所需分片长度为已缓存容量的 75% 至 100% 时，解码器复用原有分配。
+[GF16 混合尺寸工作区基准](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-gf16-work-across-nearby-chunk-lengths)
 
 GF16 FFT 恢复中，分片大于 64 KiB 且不超过 96 KiB 时，若完整工作区超出缓存预算，
 且调整后的第二个任务可纳入线程缓存，第一个任务处理 48 KiB，第二个任务处理剩余数据。

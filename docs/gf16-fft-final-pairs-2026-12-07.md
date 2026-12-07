@@ -1791,3 +1791,47 @@ regression. They matched published 9.0.0 parity bytes and passed
 bidirectional cross-decoding across 200 configurations. macOS passed
 the workspace suite with the fuzz package excluded, Clippy, and
 rustdoc. Linux passed 138 diagnostic unit tests.
+
+## Reuse GF16 work across nearby chunk lengths
+
+The GF16 decoder can reuse a thread's cached allocation when a
+chunk has the same FFT lane count and needs 75%–100% of the
+allocation's per-lane capacity. It sets the lane stride to the
+requested length and initializes the lanes for that decode. For
+128 lanes, alternating 24 KiB and 32 KiB chunks can retain one
+4 MiB allocation. The diagnostic ledger records the retained
+capacity and the current lane stride.
+
+Native release probes compared against `cdd2fb5c` with SIMD enabled.
+Each serial probe alternated two shard lengths, recovered two data
+shards with `reconstruct_some` in reusable `ShardSlot` destinations,
+and checked recovered bytes at both lengths. The parallel controls
+used dedicated three-worker Rayon pools at fixed shard lengths.
+Linux x86_64 used Rust 1.100.0 with affinity to eight logical CPUs.
+macOS ARM64 used Rust 1.100.1. ABBA and BAAB comparisons required
+at most 5% same-side drift in both elapsed and process CPU time.
+
+| GF16 serial recovery | Requested MiB per call, both hosts | Linux elapsed change | macOS elapsed change |
+| --- | ---: | ---: | ---: |
+| 64+4, alternate 24 and 32 KiB | 3.56 → 0.06 | −6.01% to −3.87% | −2.33% to −1.60% |
+| 32+4, alternate 48 and 64 KiB | 3.61 → 0.11 | −5.59% to −2.92% | −2.21% to −1.61% |
+| 64+4, alternate 16 and 32 KiB | 3.05 → 3.05 | −0.20% to +0.58% | −0.80% to −0.11% |
+
+Allocation totals are per operation over 64 warmed calls, including
+worker allocation and reallocation requests. At 64+4 with three
+workers, elapsed time fell by 0.95%–1.01% on Linux and
+1.49%–1.52% on macOS at 88 KiB. The 96 KiB control changed by
+−1.13% to −0.13% on Linux and −0.38% to −0.01% on macOS.
+
+For each of the 24/32 KiB and 48/64 KiB workloads, all four timing
+comparisons on each host met the drift limit. Both hosts
+reproduced the 24/32 KiB allocation counts, from 3,728,516 to
+58,500 bytes and from four to three requests per recovery call.
+
+Both native builds passed SIMD-enabled `std` and `no_std` recovery
+and alignment regressions. Tests verified the adjusted lane stride
+and exact recovery after alternating chunk lengths. Both hosts
+matched published 9.0.0 parity bytes and cross-decoded in both
+directions across 200 configurations. macOS passed workspace tests
+with the fuzz package excluded, Clippy and rustdoc. Linux passed
+138 diagnostic unit tests.
