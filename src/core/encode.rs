@@ -1054,6 +1054,21 @@ impl<F: Field> ReedSolomon<F> {
         self.encode_leopard_sep_inner(data, parity, leopard::leopard_gf16_encode)
     }
 
+    #[cfg(feature = "std")]
+    pub(crate) fn encode_leopard_gf16_sep_par<T, U>(
+        &self,
+        data: &[T],
+        parity: &mut [U],
+    ) -> Result<(), Error>
+    where
+        T: AsRef<[F::Elem]>,
+        U: AsRef<[F::Elem]> + AsMut<[F::Elem]>,
+    {
+        self.encode_leopard_sep_inner(data, parity, |_, _, data, parity| {
+            leopard::leopard_gf16_encode_par(data, parity, self.options.leopard_parallelism)
+        })
+    }
+
     #[allow(clippy::type_complexity)]
     fn encode_leopard_sep_inner<T: AsRef<[F::Elem]>, U: AsRef<[F::Elem]> + AsMut<[F::Elem]>>(
         &self,
@@ -1223,9 +1238,7 @@ impl<F: Field> ReedSolomon<F> {
             return self.encode_leopard_gf8_sep(data, parity);
         }
         if self.is_leopard_gf16_family() {
-            return self.encode_leopard_sep_inner(data, parity, |_, _, data, parity| {
-                leopard::leopard_gf16_encode_par(data, parity, self.options.leopard_parallelism)
-            });
+            return self.encode_leopard_gf16_sep_par(data, parity);
         }
 
         if self.fast_one_parity_enabled() {

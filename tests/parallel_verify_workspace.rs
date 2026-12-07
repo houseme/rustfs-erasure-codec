@@ -585,3 +585,58 @@ fn ordinary_verify_reserves_only_the_known_wide_view_count() {
         "ordinary verify over-reserved wide reference storage"
     );
 }
+
+#[cfg(target_endian = "little")]
+#[test]
+fn leopard_gf16_parallel_verify_preserves_caller_scratch_and_detects_corruption() {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap();
+    for (data, parity, len) in [(16, 4, 256 * 1024 + 64), (8, 1, 256 * 1024)] {
+        let codec = rustfs_erasure_codec::galois_8::ReedSolomon::with_options(
+            data,
+            parity,
+            CodecOptions::builder()
+                .codec_family(CodecFamily::LeopardGF16)
+                .max_parallel_jobs(4)
+                .build(),
+        )
+        .unwrap();
+        let mut shards = encoded(&codec, len);
+        let expected = shards[data..].to_vec();
+        let mut buffer = vec![vec![0xa5; len]; parity];
+        let mut workspace = VerifyWorkspace::new(&codec, len);
+        pool.install(|| {
+            assert!(codec.verify_par(&shards).unwrap());
+            assert!(
+                codec
+                    .verify_with_workspace_par(&shards, &mut workspace)
+                    .unwrap()
+            );
+            assert!(codec.verify_with_buffer_par(&shards, &mut buffer).unwrap());
+            assert_eq!(buffer, expected);
+
+            shards[data + parity - 1][len - 1] ^= 1;
+            for output in &mut buffer {
+                output.fill(0xa5);
+            }
+            assert!(!codec.verify_par(&shards).unwrap());
+            assert!(
+                !codec
+                    .verify_with_workspace_par(&shards, &mut workspace)
+                    .unwrap()
+            );
+            assert!(!codec.verify_with_buffer_par(&shards, &mut buffer).unwrap());
+            assert_eq!(buffer, expected);
+
+            buffer.last_mut().unwrap().pop();
+            let before = buffer.clone();
+            assert_eq!(
+                codec.verify_with_buffer_par(&shards, &mut buffer),
+                Err(Error::IncorrectShardSize)
+            );
+            assert_eq!(buffer, before);
+        });
+    }
+}

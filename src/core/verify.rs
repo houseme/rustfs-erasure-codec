@@ -189,19 +189,23 @@ impl<F: Field> ReedSolomon<F> {
         check_piece_count!(parity_buf => self, buffer);
         check_slices!(multi => slices, multi => buffer);
 
-        if self.is_leopard_gf8_family() || self.is_leopard_gf16_family() {
+        if self.is_leopard_gf8_family()
+            || (self.is_leopard_gf16_family() && self.parity_shard_count() == 1)
+        {
             return self.verify_leopard_with_buffer(slices, buffer);
         }
 
         let data = &slices[0..self.data_shard_count()];
         let to_check = &slices[self.data_shard_count()..];
 
-        if self.fast_one_parity_enabled() {
+        if self.is_leopard_gf16_family() {
+            self.encode_leopard_gf16_sep_par(data, buffer)?;
+        } else if self.fast_one_parity_enabled() {
             self.encode_fast_one_parity(data, buffer);
             return Ok(buffer[0].as_ref() == to_check[0].as_ref());
+        } else {
+            self.encode_sep_par(data, buffer)?;
         }
-
-        self.encode_sep_par(data, buffer)?;
 
         Ok(buffer
             .iter()
@@ -219,12 +223,17 @@ impl<F: Field> ReedSolomon<F> {
         check_piece_count!(all => self, slices);
         check_slices!(multi => slices);
 
-        if self.is_leopard_gf8_family() || self.is_leopard_gf16_family() {
+        if self.is_leopard_gf8_family()
+            || (self.is_leopard_gf16_family() && self.parity_shard_count() == 1)
+        {
             return self.verify_leopard(slices);
         }
 
         let slice_len = slices[0].as_ref().len();
-        let scratch_len = self.parity_shard_count() * slice_len;
+        let scratch_len = self
+            .parity_shard_count()
+            .checked_mul(slice_len)
+            .ok_or(Error::TooManyShards)?;
         let mut scratch: SmallVec<[F::Elem; VERIFY_INLINE_SCRATCH_ELEMS]> =
             SmallVec::with_capacity(scratch_len);
         scratch.resize(scratch_len, F::zero());

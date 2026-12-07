@@ -123,7 +123,10 @@ fn main() {
 
 如果需要高频校验，优先使用 `verify_with_workspace(...)` 或 `verify_with_buffer(...)` 复用临时缓冲区。
 启用 `std` 后，可用 `verify_with_workspace_par(...)` 在所有支持的有限域（包括 tower GF16）
-上复用 scratch 并沿用现有并行策略。每个并发操作使用自己的 workspace；分片布局变化时会自动调整。
+上复用校验暂存区并沿用并行策略。每个并发操作使用自己的 workspace，分片布局变化时会自动调整。
+Leopard GF16 多校验布局的并行校验接口复用并行编码器及其任务限制，
+普通 `verify_par` 使用一块连续的校验暂存区。
+[GF16 并行校验基准](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-gf16-multi-parity-verification)
 
 对于缺失模式稳定的重复 `Option<Vec<u8>>` 恢复，可以先准备 workspace：
 

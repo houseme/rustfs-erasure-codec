@@ -137,6 +137,10 @@ For repeated verification, prefer `verify_with_workspace(...)` or
 `verify_with_workspace_par(...)` to combine the existing parallel policy with
 reusable scratch for any supported field, including tower GF16. Keep one
 workspace per concurrent operation; it resizes for changed shard shapes.
+For Leopard GF16 multi-parity layouts, the parallel verify APIs reuse the
+parallel encoder and its job limits. `verify_par` uses one contiguous
+parity scratch buffer.
+[GF16 parallel verification benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-gf16-multi-parity-verification)
 
 For repeated `Option<Vec<u8>>` recovery with a stable missing pattern, prepare a
 workspace once:

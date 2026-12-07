@@ -2199,3 +2199,54 @@ calling thread. Both hosts matched published 9.0.0 parity bytes
 and cross-decoded in both directions across 200 configurations.
 macOS passed workspace tests with the fuzz package excluded,
 Clippy, and rustdoc. Linux passed 138 diagnostic unit tests.
+
+## Parallelize GF16 multi-parity verification
+
+The GF16 multi-parity paths in `verify_par`,
+`verify_with_buffer_par`, and `verify_with_workspace_par` reuse
+the parallel encoder with its layout, size and job limits.
+The ordinary parallel API uses one contiguous scratch allocation.
+The caller-buffer and workspace APIs write each regenerated
+parity shard before comparing with the supplied parity.
+
+Native release probes compared against `68769ff1` with SIMD enabled.
+They verified shards encoded through the serial API and checked
+that corrupted parity was rejected. Linux x86_64 used Rust
+1.100.0 with affinity to eight logical CPUs. macOS ARM64
+used Rust 1.100.1. ABBA and BAAB comparisons required at most
+5% same-side drift in elapsed and process CPU time. Each probe
+used a four-worker Rayon pool. The one-job control set the codec
+job limit to one.
+
+| 16+4 at 1 MiB, four workers | Linux elapsed change | macOS elapsed change |
+| --- | ---: | ---: |
+| `verify_par` | −83.24% to −82.78% | −67.51% to −66.05% |
+| `verify_with_workspace_par` | −67.48% to −67.42% | −69.17% to −67.03% |
+
+Across 64 warmed operations on each host, ordinary verification
+went from five allocations to one and from 4,194,400 to
+4,194,304 requested bytes per call. The reused-workspace path
+made zero allocation requests. For the qualifying workspace
+comparisons, process CPU time increased by 11.24%–12.57% on Linux
+and 6.22%–13.70% on macOS. Ordinary verification used
+44.81%–46.13% less process CPU time on Linux and 7.00%–11.47%
+more on macOS.
+
+An earlier single-parity trial increased macOS process CPU time
+by 133.60% for an 8+1, 256 KiB verification. The final dispatch
+targets multi-parity layouts. The single-parity control changed
+by +0.82% in the qualifying Linux comparison and ranged from
+−1.06% to +1.01% on macOS.
+
+The independent 1 MiB retest reproduced both elapsed-time
+reductions. One comparison order qualified per Linux workload,
+and both orders qualified on macOS.
+
+Both native builds passed SIMD-enabled `std` and `no_std`
+recovery and alignment regressions. The parallel verification
+test checked valid and corrupted parity through all three APIs
+and verified the caller's scratch contents after a mismatch
+or validation error. Both hosts matched published 9.0.0 parity
+bytes and cross-decoded in both directions across 200 configurations.
+macOS passed workspace tests with the fuzz package excluded,
+Clippy and rustdoc. Linux passed 138 diagnostic unit tests.
