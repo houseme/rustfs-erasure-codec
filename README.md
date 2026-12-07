@@ -278,7 +278,10 @@ covers 4–16 KiB outputs on AArch64 and 4–64 KiB on x86_64. The x86_64
 eight-data, single-parity recovery with shards of at least 8 KiB, the
 x86_64 `std` decoder passes the validated survivors with their exact count.
 The x86_64 `std` AVX2 and AVX-512 paths handle eight-input outputs larger
-than 64 KiB in 64 KiB tiles. Recovery follows the configured parallel policy.
+than 64 KiB in 64 KiB tiles. For sixteen inputs and an exact iterator count,
+these SIMD paths use two eight-input batches per tile from 16 KiB. Recovery
+follows the configured parallel policy.
+[GF16 x86_64 sixteen-input and AVX2 benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#sixteen-input-simd-batches-and-avx2-dispatch) ·
 [GF16 x86_64 tiled XOR benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#tiled-eight-input-xor-on-x86_64) ·
 [GF16 x86_64 eight-input recovery benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#exact-count-for-eight-input-recovery) ·
 [GF16 larger eight-input XOR benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#larger-eight-input-xor-outputs) ·

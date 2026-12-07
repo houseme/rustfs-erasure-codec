@@ -218,10 +218,16 @@ pub(in crate::core) fn xor_shards<'a>(
     {
         let (lower, upper) = inputs.size_hint();
         let exact_required = cfg!(all(feature = "std", target_arch = "x86_64"));
-        if upper == Some(7)
-            && (!exact_required || lower == 7)
-            && try_xor_eight_shards(first, inputs.clone(), output, start)
-        {
+        let completed = match upper {
+            Some(7) if !exact_required || lower == 7 => {
+                try_xor_wide_shards::<8>(first, inputs.clone(), output, start)
+            }
+            Some(15) if exact_required && lower == 15 && output.len() >= 16 * 1024 => {
+                try_xor_wide_shards::<16>(first, inputs.clone(), output, start)
+            }
+            _ => false,
+        };
+        if completed {
             return;
         }
     }
@@ -244,13 +250,13 @@ pub(in crate::core) fn xor_shards<'a>(
 }
 
 #[inline(never)]
-fn try_xor_eight_shards<'a>(
+fn try_xor_wide_shards<'a, const N: usize>(
     first: &'a [u8],
     mut inputs: impl Iterator<Item = &'a [u8]>,
     output: &mut [u8],
     start: usize,
 ) -> bool {
-    let mut shards = [first; 8];
+    let mut shards = [first; N];
     for shard in &mut shards[1..] {
         let Some(input) = inputs.next() else {
             return false;
@@ -264,45 +270,58 @@ fn try_xor_eight_shards<'a>(
     {
         if std::is_x86_feature_detected!("avx512f") && std::is_x86_feature_detected!("avx512bw") {
             // SAFETY: Runtime detection confirmed both required AVX-512 features.
-            unsafe { xor_eight_shards_avx512(output, shards, start) };
+            unsafe { xor_wide_shards_avx512(output, &shards, start) };
+            return true;
+        }
+        if std::is_x86_feature_detected!("avx2") {
+            // SAFETY: Runtime detection confirmed AVX2 support.
+            unsafe { xor_wide_shards_avx2(output, &shards, start) };
             return true;
         }
         if output.len() > 2 * super::WORK_SIZE16 {
             return false;
         }
-        if std::is_x86_feature_detected!("avx2") {
-            // SAFETY: Runtime detection confirmed AVX2 support.
-            unsafe { xor_eight_shards_avx2(output, shards, start) };
-            return true;
-        }
     }
-    xor_eight_shards(output, shards, start);
+    if N != 8 {
+        return false;
+    }
+    xor_eight_shards::<false>(output, *shards.first_chunk().unwrap(), start);
     true
 }
 
 #[cfg(all(feature = "std", target_arch = "x86_64"))]
 #[target_feature(enable = "avx2")]
-fn xor_eight_shards_avx2(output: &mut [u8], inputs: [&[u8]; 8], start: usize) {
-    xor_eight_shards_tiled(output, inputs, start);
+fn xor_wide_shards_avx2<const N: usize>(output: &mut [u8], inputs: &[&[u8]; N], start: usize) {
+    xor_wide_shards_tiled(output, inputs, start);
 }
 
 #[cfg(all(feature = "std", target_arch = "x86_64"))]
 #[target_feature(enable = "avx512f,avx512bw")]
-fn xor_eight_shards_avx512(output: &mut [u8], inputs: [&[u8]; 8], start: usize) {
-    xor_eight_shards_tiled(output, inputs, start);
+fn xor_wide_shards_avx512<const N: usize>(output: &mut [u8], inputs: &[&[u8]; N], start: usize) {
+    xor_wide_shards_tiled(output, inputs, start);
 }
 
 #[cfg(all(feature = "std", target_arch = "x86_64"))]
 #[inline(always)]
-fn xor_eight_shards_tiled(output: &mut [u8], inputs: [&[u8]; 8], start: usize) {
+fn xor_wide_shards_tiled<const N: usize>(output: &mut [u8], inputs: &[&[u8]; N], start: usize) {
     const TILE_BYTES: usize = 2 * super::WORK_SIZE16;
+    let (first, rest) = inputs.split_first_chunk::<8>().unwrap();
+    let second = rest.first_chunk::<8>();
     for (index, tile) in output.chunks_mut(TILE_BYTES).enumerate() {
-        xor_eight_shards(tile, inputs, start + index * TILE_BYTES);
+        let offset = start + index * TILE_BYTES;
+        xor_eight_shards::<false>(tile, *first, offset);
+        if let Some(second) = second {
+            xor_eight_shards::<true>(tile, *second, offset);
+        }
     }
 }
 
 #[inline(always)]
-fn xor_eight_shards(output: &mut [u8], [a, b, c, d, e, f, g, h]: [&[u8]; 8], start: usize) {
+fn xor_eight_shards<const ACCUMULATE: bool>(
+    output: &mut [u8],
+    [a, b, c, d, e, f, g, h]: [&[u8]; 8],
+    start: usize,
+) {
     let range = start..start + output.len();
     for ((((((((dst, a), b), c), d), e), f), g), h) in output
         .iter_mut()
@@ -315,7 +334,12 @@ fn xor_eight_shards(output: &mut [u8], [a, b, c, d, e, f, g, h]: [&[u8]; 8], sta
         .zip(&g[range.clone()])
         .zip(&h[range])
     {
-        *dst = *a ^ *b ^ *c ^ *d ^ *e ^ *f ^ *g ^ *h;
+        let sum = *a ^ *b ^ *c ^ *d ^ *e ^ *f ^ *g ^ *h;
+        if ACCUMULATE {
+            *dst ^= sum;
+        } else {
+            *dst = sum;
+        }
     }
 }
 

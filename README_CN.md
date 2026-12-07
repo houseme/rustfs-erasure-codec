@@ -220,6 +220,8 @@ GF16 只有一个校验分片时，编码和恢复均以 64 KiB 为单位直接�
 [GF16 128 B 固定长度异或基准](docs/gf16-fft-final-pairs-2026-12-07.md#fixed-128-byte-xor-accumulation)
 处理其他输出大小时，每块首次写入可合并前四片输入。后续每次遍历在 x86_64 和 AArch64 上最多累加四片，其他架构最多累加三片。对于不超过 4 KiB 的输出，四路路径可以把末尾单片合并到首次写入。更大的输出在迭代器提供精确片数时也可合并，x86_64 的 `no_std` 构建还可使用片数上界。
 [GF16 大分片末尾单片合并基准](docs/gf16-fft-final-pairs-2026-12-07.md#folding-a-trailing-input-into-larger-outputs) ·x86_64 和 AArch64 的分块内核还可以一次遍历写出恰好六片或七片输入的异或结果。八片输入也可一次遍历写出结果，覆盖 AArch64 上的 4–16 KiB 和 x86_64 上的 4–64 KiB 输出。x86_64 的 `std` 七片与八片路径要求迭代器提供精确片数。当分片至少为 8 KiB 时，x86_64 的 `std` 八片单校验恢复路径会传入验证过的存活分片及精确片数。支持 AVX2 或 AVX-512 时，超过 64 KiB 的八片输出按 64 KiB 分块写入，恢复遵循配置的并行策略。
+对十六片输入且迭代器提供精确片数的布局，x86_64 的 SIMD 路径从 16 KiB 起在每个块内分两轮处理，每轮累加八片。
+[GF16 x86_64 十六片与 AVX2 基准](docs/gf16-fft-final-pairs-2026-12-07.md#sixteen-input-simd-batches-and-avx2-dispatch) ·
 [GF16 x86_64 分块异或基准](docs/gf16-fft-final-pairs-2026-12-07.md#tiled-eight-input-xor-on-x86_64) ·
 [GF16 x86_64 八片恢复基准](docs/gf16-fft-final-pairs-2026-12-07.md#exact-count-for-eight-input-recovery) ·
 [GF16 大分片八路异或基准](docs/gf16-fft-final-pairs-2026-12-07.md#larger-eight-input-xor-outputs) ·

@@ -1256,3 +1256,52 @@ Linux passed native library, destination, and alignment tests
 in `std` and `no_std`. macOS passed the workspace and `no_std`
 suites. Both platforms matched published 9.0.0 parity bytes and
 passed bidirectional cross-decoding across 200 configurations.
+
+## Sixteen-input SIMD batches and AVX2 dispatch
+
+For x86_64 `std` single-parity outputs of at least 16 KiB with
+exactly sixteen inputs, the AVX2 and AVX-512 kernels process two
+eight-input batches within each 64 KiB tile. The first batch
+initializes the destination and the second accumulates into
+that same tile. Recovery supplies the exact count after
+validating the surviving views.
+
+The AVX2 runtime check now runs before the portable fallback
+for outputs larger than 64 KiB. With AVX-512 unavailable, this
+lets the eight-input path use the tiled AVX2 kernel.
+
+Release probes compared against `6912b549` with `simd-accel`
+and one worker. Linux x86_64 used Rust 1.100.0 and pinned each
+benchmark process to one logical CPU. macOS ARM64 used Rust
+1.100.1. Paired probes alternated ABBA and BAAB and checked
+parity and recovered bytes. Reported rows passed the 5%
+same-side elapsed and thread CPU drift limits.
+
+| `std` 16+1 at 1 MiB | Linux x86_64 paired reduction | Linux x86_64 independent reduction |
+| --- | ---: | ---: |
+| Encoding | 8.36%–9.87% | 9.86%–10.34% |
+| Data recovery | 7.03%–7.68% | 8.70%–9.14% |
+
+Independent Linux `std` 8+1, 1 MiB controls changed by
+−0.14% to −0.12% for encoding and −2.88% to −0.04% for
+recovery. The qualifying independent macOS `std` 16+1,
+1 MiB controls changed by −0.16% for encoding and +2.21%
+for recovery.
+
+The paired Linux `std` 8+1, 64 KiB recovery control increased by
+15.12%–21.10%. The qualifying independent retest increased by
+3.85%. The second independent baseline exceeded the drift limit.
+
+A separate Linux probe disabled the AVX-512 checks in the GF16
+XOR source and ran native AVX2 on the same host. At 1 MiB, 8+1
+encoding fell by 5.20%–5.68% and data recovery fell by 4.75%
+in the qualifying run. For 16+1, 1 MiB encoding fell by
+5.42%–5.72% and the qualifying recovery run fell by 5.81%.
+The qualifying 8+1, 64 KiB + 64 B recovery run fell by 16.25%.
+The AVX2 probe also matched scalar XOR for unaligned ranges
+and partial final tiles.
+
+Linux passed native library, destination, and alignment tests in
+`std` and `no_std`. macOS passed its workspace and `no_std`
+suites. Both hosts matched published 9.0.0 parity bytes and
+passed bidirectional cross-decoding across 200 configurations.

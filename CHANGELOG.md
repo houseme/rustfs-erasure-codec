@@ -66,6 +66,8 @@ All notable changes to this project are documented in this file.
   to 64 KiB on x86_64. The x86_64 `std` decoder also uses the eight-input
   kernel for single-parity recovery from 8 KiB. For outputs above 64 KiB,
   the x86_64 `std` AVX2 and AVX-512 paths process 64 KiB tiles.
+- Check for AVX2 before falling back for large eight-input outputs. The same
+  SIMD paths can process sixteen inputs as two batches per tile from 16 KiB.
 - Encode 128 B–4032 B Leopard GF16 single-parity shards with two or three
   data shards in one pass, writing parity directly from the input bytes.
 - Recover one missing shard in the same GF16 layouts with a single XOR pass

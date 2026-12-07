@@ -580,9 +580,9 @@ fn reconstruct_gf16_single_parity(
         .chain(&input_data[missing + 1..])
         .copied();
     #[cfg(all(feature = "std", target_arch = "x86_64"))]
-    if data_shards == 8 && shard_size >= 8192 {
+    if (data_shards == 8 && shard_size >= 8192) || (data_shards == 16 && shard_size >= 16 * 1024) {
         // Every survivor has a byte view. Preserve the exact count for the
-        // eight-input XOR kernel in each recovery job.
+        // wide-input XOR kernel in each recovery job.
         return recover_gf16_single_parity_xor(
             inputs.map(|input| input.expect("validated surviving shard")),
             outputs,
