@@ -222,6 +222,9 @@ GF16 恢复可直接计算稀疏错误定位器。擦除位置和校验填充合
 `std` 和 `no_std` 构建均使用 NEON 批量处理两次 Walsh 变换首阶段的 radix-4 蝶形，逐点乘积采用向量化的 32 位模约减。
 [GF16 定位器变换性能记录](docs/gf16-truncated-fwht-evaluation-2026-11-01.md#interleaved-neon-for-the-first-radix-4-stage)
 
+`no_std` 的稀疏恢复计划可内联存储最多 256 个定位器值。有界 Walsh 变换复用定位器缓冲区存放临时对数谱。
+[GF16 定位器存储基准](docs/gf16-nostd-scratch-2026-11-01.md#compact-locator-storage)
+
 在启用 `std` 的 ARM64 上，GF16 恢复会对完整的工作区分片批量执行形式导数异或，
 并在每个块的 IFFT 前只清零一次输入尾部，连续的完整填充分片合并清零。
 小端 ARM64 的 GF16 恢复使用融合转换，64 条工作分片的完整 64 KiB 块可在 4 MiB 限额内复用工作区。

@@ -211,29 +211,38 @@ fn scale_wide_error_locs16(err_locs: &mut [u16; ORDER16], log_walsh: &[u16; ORDE
     }
 }
 
+#[cfg(any(feature = "std", test))]
 fn compute_error_locs16(
     missing_parity: &[usize],
     missing_data: &[usize],
     driver: &LeopardGf16DecodeDriver,
     tables: &LeopardGf16Tables,
 ) -> [u16; super::ORDER16] {
-    let mut err_locs = [0u16; super::ORDER16];
+    let mut err_locs = [0; ORDER16];
+    fill_full_error_locs16(&mut err_locs, missing_parity, missing_data, driver, tables);
+    err_locs
+}
 
-    mark_locator_erasures(&mut err_locs, missing_parity, missing_data, driver);
+fn fill_full_error_locs16(
+    err_locs: &mut [u16; ORDER16],
+    missing_parity: &[usize],
+    missing_data: &[usize],
+    driver: &LeopardGf16DecodeDriver,
+    tables: &LeopardGf16Tables,
+) {
+    mark_locator_erasures(err_locs, missing_parity, missing_data, driver);
 
     #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     if driver.work_size > MAX_BOUNDED_LOCATOR_ORDER {
-        super::ops::fwht16_wide_neon(&mut err_locs, driver.work_size);
-        scale_wide_error_locs16(&mut err_locs, &tables.log_walsh);
-        super::ops::fwht16_wide_neon(&mut err_locs, ORDER16);
-        return err_locs;
+        super::ops::fwht16_wide_neon(err_locs, driver.work_size);
+        scale_wide_error_locs16(err_locs, &tables.log_walsh);
+        super::ops::fwht16_wide_neon(err_locs, ORDER16);
+        return;
     }
 
-    fwht16_mtrunc(&mut err_locs, ORDER16, driver.work_size);
-    scale_error_locs16(&mut err_locs, &tables.log_walsh);
-    fwht16_variable(&mut err_locs[..super::ORDER16]);
-
-    err_locs
+    fwht16_mtrunc(err_locs, ORDER16, driver.work_size);
+    scale_error_locs16(err_locs, &tables.log_walsh);
+    fwht16_variable(err_locs);
 }
 
 #[inline(never)]
@@ -274,11 +283,6 @@ fn fill_bounded_error_locs16(
     fwht16_variable(err_locs);
 }
 
-#[cfg(feature = "std")]
-type ErrorLocations = [u16];
-#[cfg(not(feature = "std"))]
-type ErrorLocations = [u16; ORDER16];
-
 /// The erasure-pattern-dependent part of a GF(2^16) Leopard decode: the error
 /// locator and the IFFT/FFT schedules. Cold locator construction is a fixed
 /// cost that can dominate small-shard reconstruction.
@@ -290,10 +294,7 @@ type ErrorLocations = [u16; ORDER16];
 /// and erasure pattern (e.g. a degraded array recovering many objects behind the
 /// same missing disks), which is what [`decode_plan_for`] does.
 pub(crate) struct LeopardGf16DecodePlan {
-    #[cfg(feature = "std")]
     err_locs: SmallVec<[u16; INLINE_LOCATOR_ELEMENTS]>,
-    #[cfg(not(feature = "std"))]
-    err_locs: [u16; super::ORDER16],
     input_count: usize,
     ifft_plan: IfftDit16Plan,
     fft_plan: FftDit16Plan,
@@ -609,7 +610,6 @@ impl SharedDecodePlanCache {
     }
 }
 
-#[cfg(feature = "std")]
 const INLINE_LOCATOR_ELEMENTS: usize = 256;
 const SPARSE_LOCATOR_MAX_TERMS: usize = 16;
 // The previous 256-position by 16-term cutoff allowed up to this much work.
@@ -658,7 +658,7 @@ fn fill_sparse_error_locs16(
     }
 }
 
-#[cfg(any(test, not(feature = "std")))]
+#[cfg(test)]
 fn sparse_error_locs16(
     missing_parity: &[usize],
     missing_data: &[usize],
@@ -686,20 +686,20 @@ fn build_decode_plan(
     // Cap direct work at 256 * 16 table lookups, including padded parity.
     let terms = missing_parity.len() + missing_data.len() + (driver.m - driver.parity_shards);
     let err_locs = if use_sparse_locator(driver.work_size, terms) {
+        let mut locs = SmallVec::<[u16; INLINE_LOCATOR_ELEMENTS]>::new();
+        locs.resize(driver.work_size, 0);
+        fill_sparse_error_locs16(
+            &mut locs[..driver.work_size],
+            missing_parity,
+            missing_data,
+            driver,
+            tables,
+        );
         #[cfg(feature = "std")]
         {
             // Both zero encodings mean identity. Use the sentinel for
             // present inputs to select direct conversion, and retain zero
             // for missing outputs so inverse scaling selects it as well.
-            let mut locs = SmallVec::<[u16; INLINE_LOCATOR_ELEMENTS]>::new();
-            locs.resize(driver.work_size, 0);
-            fill_sparse_error_locs16(
-                &mut locs[..driver.work_size],
-                missing_parity,
-                missing_data,
-                driver,
-                tables,
-            );
             for (i, &is_present) in present.iter().take(driver.data_shards).enumerate() {
                 if is_present && locs[driver.m + i] == 0 {
                     locs[driver.m + i] = MODULUS16 as u16;
@@ -715,12 +715,8 @@ fn build_decode_plan(
                     locs[i] = MODULUS16 as u16;
                 }
             }
-            locs
         }
-        #[cfg(not(feature = "std"))]
-        {
-            sparse_error_locs16(missing_parity, missing_data, driver, tables)
-        }
+        locs
     } else if driver.n <= MAX_BOUNDED_LOCATOR_ORDER {
         #[cfg(feature = "std")]
         {
@@ -730,10 +726,10 @@ fn build_decode_plan(
         }
         #[cfg(not(feature = "std"))]
         {
-            let mut locs = [0u16; ORDER16];
-            // Reuse the unused tail of the fixed no_std locator for scratch.
+            // Reuse the second half for spectrum scratch.
+            let mut locs = SmallVec::from_elem(0, 2 * driver.n);
             fill_bounded_error_locs16(&mut locs, missing_parity, missing_data, driver, tables);
-            locs[driver.n..2 * driver.n].fill(0);
+            locs.truncate(driver.work_size);
             locs
         }
     } else {
@@ -744,7 +740,16 @@ fn build_decode_plan(
         }
         #[cfg(not(feature = "std"))]
         {
-            compute_error_locs16(missing_parity, missing_data, driver, tables)
+            let mut locs = SmallVec::from_elem(0, ORDER16);
+            fill_full_error_locs16(
+                locs.as_mut_slice().try_into().unwrap(),
+                missing_parity,
+                missing_data,
+                driver,
+                tables,
+            );
+            locs.truncate(driver.work_size);
+            locs
         }
     };
 
@@ -950,10 +955,7 @@ pub(crate) fn reconstruct_with_tables16_with_options(
     let plan = decode_plan_for(&driver, present, &missing_parity, &missing_data, tables);
     #[cfg(not(feature = "std"))]
     let plan = build_decode_plan(&driver, present, &missing_parity, &missing_data, tables);
-    #[cfg(feature = "std")]
     let err_locs = plan.err_locs.as_slice();
-    #[cfg(not(feature = "std"))]
-    let err_locs = &plan.err_locs;
     let ifft_plan = &plan.ifft_plan;
     let fft_plan = &plan.fft_plan;
 
@@ -1082,7 +1084,7 @@ fn compute_reconstruct_chunk(
     size: usize,
     present: &[bool],
     input_data: &[Option<&[u8]>],
-    err_locs: &ErrorLocations,
+    err_locs: &[u16],
     ifft_plan: &IfftDit16Plan,
     fft_plan: &FftDit16Plan,
     needed: Option<&FftTargets>,
@@ -1909,8 +1911,12 @@ mod sparse_locator_tests {
             (225, 17, 1, 0, false),                    // 257 * 16
             (32, 16, 16, 0, true),
             (248, 8, 8, 0, true),
-            (508, 4, 1, 1, true),  // wide and mixed
-            (2044, 3, 1, 0, true), // 2048 * 2, including padding
+            (252, 4, 1, 0, true),   // 256 inline sparse locators
+            (253, 4, 1, 0, true),   // 257 sparse locators use the heap
+            (96, 32, 17, 0, false), // 128 points and 128 scratch values fit inline
+            (97, 32, 17, 0, false), // 256 points and scratch use the heap
+            (508, 4, 1, 1, true),   // wide and mixed
+            (2044, 3, 1, 0, true),  // 2048 * 2, including padding
             (2045, 3, 1, 0, false),
             (4092, 4, 1, 0, true),  // 4096 * 1
             (4093, 4, 1, 1, false), // 8,192-point transform with radix-2 tail
@@ -1938,26 +1944,23 @@ mod sparse_locator_tests {
                     "data={data}, parity={parity}, terms={terms}, i={i}"
                 );
             }
+            assert_eq!(plan.err_locs.len(), driver.work_size);
             #[cfg(feature = "std")]
-            {
-                assert_eq!(plan.err_locs.len(), driver.work_size);
-                assert_eq!(
-                    plan.err_locs.spilled(),
-                    driver.work_size > INLINE_LOCATOR_ELEMENTS
-                );
-                if !sparse && driver.n > MAX_BOUNDED_LOCATOR_ORDER {
-                    assert_eq!(plan.err_locs.as_slice(), &expected[..driver.work_size]);
-                }
-            }
+            let storage_len = driver.work_size;
             #[cfg(not(feature = "std"))]
-            {
-                if sparse {
-                    assert!(plan.err_locs[driver.work_size..].iter().all(|&v| v == 0));
-                } else if driver.n <= MAX_BOUNDED_LOCATOR_ORDER {
-                    assert!(plan.err_locs[driver.n..].iter().all(|&v| v == 0));
-                } else {
-                    assert_eq!(plan.err_locs.as_slice(), expected.as_slice());
-                }
+            let storage_len = if sparse {
+                driver.work_size
+            } else if driver.n <= MAX_BOUNDED_LOCATOR_ORDER {
+                2 * driver.n
+            } else {
+                ORDER16
+            };
+            assert_eq!(
+                plan.err_locs.spilled(),
+                storage_len > INLINE_LOCATOR_ELEMENTS
+            );
+            if !sparse && driver.n > MAX_BOUNDED_LOCATOR_ORDER {
+                assert_eq!(plan.err_locs.as_slice(), &expected[..driver.work_size]);
             }
         }
     }

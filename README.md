@@ -267,6 +267,10 @@ including their first radix-4 stages, and vectorized 32-bit modular reduction
 for the locator products in `std` and `no_std` builds.
 [GF16 transform measurements](docs/gf16-truncated-fwht-evaluation-2026-11-01.md#interleaved-neon-for-the-first-radix-4-stage)
 
+In `no_std` builds, sparse recovery plans store up to 256 locator values inline.
+The bounded Walsh transform shares its locator buffer with spectrum scratch.
+[GF16 locator storage benchmarks](docs/gf16-nostd-scratch-2026-11-01.md#compact-locator-storage)
+
 On AArch64 with `std`, GF16 recovery batches the formal derivative XOR across
 complete workspace lanes. It also clears the unused IFFT input suffix once per
 chunk and zeros complete padding lanes together.

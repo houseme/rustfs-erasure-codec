@@ -32,6 +32,8 @@ All notable changes to this project are documented in this file.
 - Use a layout-sized Walsh transform to build GF16 locators outside the sparse
   budget for transform widths up to 8,192 positions. With `std`, share each
   normalized log spectrum across cold plans of the same width.
+- Size `no_std` GF16 locator storage to the active plan. Keep up to 256
+  values inline and use one backing allocation for larger transforms.
 - Use NEON for both full-field GF16 locator transforms on little-endian AArch64
   when the layout exceeds 8,192 positions, including in `no_std` builds.
   Process eight adjacent radix-4 blocks per iteration in the first stage and

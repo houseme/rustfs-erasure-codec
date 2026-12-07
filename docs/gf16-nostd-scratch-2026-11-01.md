@@ -108,3 +108,45 @@ passed the 5% same-side drift gate.
 | 16,378+8 cold recovery, 64 B | 4904.500 | 4902.305 | −0.04% | +0.02% |
 | 40+16 warm recovery, 64 KiB | 1111.790 | 1095.394 | −1.47% | −1.47% |
 | 40+16 warm recovery, 128 KiB + 64 B | 2244.706 | 2226.188 | −0.82% | −0.82% |
+
+## Compact locator storage
+
+The `no_std` GF16 decoder sizes locator storage to the selected
+algorithm. A sparse plan stores its active prefix inline when it fits
+in 256 values. A bounded transform initializes space for two
+transform-width ranges and uses the second range for spectrum scratch.
+A full-field transform computes directly in a 65,536-value heap buffer.
+Each plan exposes only the active locator prefix to recovery. The
+bounded and full-field paths retain their backing capacity until recovery
+finishes, then release it. Storage that exceeds the inline capacity adds
+one heap allocation per plan in place of the fixed stack array.
+
+The baseline was `7535ffa2`. The macOS ARM64 probes used Rust 1.100.1
+release builds with `simd-accel` and one worker. Same-process trials
+alternated ABBA and BAAB batches. The separate-executable trials built
+both variants from the same source and target paths and ran in ABBA
+order. The probes checked recovered bytes, and every reported row
+passed the 5% same-side drift gate. Small cases requested one data
+shard. The wide cold case requested two data shards and rotated
+64 erasure patterns.
+
+| `no_std` recovery, same process | Baseline µs | Candidate µs | Elapsed change |
+| --- | ---: | ---: | ---: |
+| 10+4, 64 B | 5.681 | 0.680 | −88.03% |
+| 16+8, 64 B | 6.180 | 1.373 | −77.78% |
+| 16+8, 256 B | 7.253 | 2.461 | −66.07% |
+| 16+8, 8 KiB | 55.130 | 51.022 | −7.45% |
+| 1,016+8, 64 B | 62.838 | 58.413 | −7.04% |
+| 16+8, 1 MiB | 6503.938 | 6499.724 | −0.06% |
+| 8,190+4 cold, 64 B | 865.844 | 866.442 | +0.07% |
+| 16,378+8 cold, 64 B | 1886.994 | 1886.893 | −0.01% |
+
+| Recovery, separate executables | Baseline µs | Candidate µs | Elapsed change |
+| --- | ---: | ---: | ---: |
+| `no_std` 10+4, 64 B | 6.043 | 0.815 | −86.51% |
+| `no_std` 16+8, 64 B | 6.511 | 1.549 | −76.20% |
+| `no_std` 16,378+8 cold, 64 B | 1964.222 | 1939.440 | −1.26% |
+| `std` 16+8, 1 MiB | 6656.404 | 6679.972 | +0.35% |
+
+The paired `std` 16+8, 1 MiB control measured +2.10% elapsed
+and +0.93% thread CPU time.
