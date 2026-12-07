@@ -32,12 +32,10 @@ All notable changes to this project are documented in this file.
 - Use a layout-sized Walsh transform to build GF16 locators outside the sparse
   budget for transform widths up to 8,192 positions. With `std`, share each
   normalized log spectrum across cold plans of the same width.
-- Reuse NEON radix-4 butterflies for the truncated GF16 locator transform on
-  little-endian AArch64 with `std` when the layout exceeds 8,192 positions.
-- Vectorize the full-field GF16 locator multiplication with 32-bit modular
-  reduction on the same AArch64 recovery path.
-- Process eight adjacent radix-4 blocks per NEON iteration in the first stage
-  of each full-field locator transform on little-endian AArch64 with `std`.
+- Use NEON for both full-field GF16 locator transforms on little-endian AArch64
+  when the layout exceeds 8,192 positions, including in `no_std` builds.
+  Process eight adjacent radix-4 blocks per iteration in the first stage and
+  vectorize locator multiplication with 32-bit modular reduction.
 - XOR complete lane groups in the GF16 recovery derivative on AArch64 with
   `std`, using existing workspace storage.
 - Clear each GF16 recovery padding range once before the IFFT on AArch64 with

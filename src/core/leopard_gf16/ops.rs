@@ -328,8 +328,8 @@ pub(super) fn fwht16_mtrunc(data: &mut [u16], m: usize, mtrunc: usize) {
     }
 }
 
-/// Full-field locator transform for the std AArch64 wide-layout fallback.
-#[cfg(all(feature = "std", target_arch = "aarch64", target_endian = "little"))]
+/// Full-field locator transform for the little-endian AArch64 wide-layout fallback.
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[inline(never)]
 pub(super) fn fwht16_wide_neon(data: &mut [u16; ORDER16], active: usize) {
     assert!(active <= ORDER16);

@@ -202,7 +202,7 @@ fn scale_error_locs16(err_locs: &mut [u16; ORDER16], log_walsh: &[u16; ORDER16])
     }
 }
 
-#[cfg(all(feature = "std", target_arch = "aarch64", target_endian = "little"))]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 #[inline(never)]
 fn scale_wide_error_locs16(err_locs: &mut [u16; ORDER16], log_walsh: &[u16; ORDER16]) {
     // Zero needs no special case, so LLVM can vectorize the full product pass.
@@ -221,7 +221,7 @@ fn compute_error_locs16(
 
     mark_locator_erasures(&mut err_locs, missing_parity, missing_data, driver);
 
-    #[cfg(all(feature = "std", target_arch = "aarch64", target_endian = "little"))]
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
     if driver.work_size > MAX_BOUNDED_LOCATOR_ORDER {
         super::ops::fwht16_wide_neon(&mut err_locs, driver.work_size);
         scale_wide_error_locs16(&mut err_locs, &tables.log_walsh);

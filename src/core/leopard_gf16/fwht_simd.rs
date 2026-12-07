@@ -24,7 +24,7 @@
 use super::ops::fwht2_alt16;
 
 /// Unit-stride stage over an integral number of four-element blocks.
-#[cfg(all(feature = "std", target_arch = "aarch64", target_endian = "little"))]
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 pub(super) fn radix4_unit_neon(data: &mut [u16]) {
     let (groups, tail) = data.as_chunks_mut::<32>();
     // SAFETY: NEON is used by the AArch64 backend. Each group contains the
@@ -329,7 +329,6 @@ mod aarch64 {
         )
     }
 
-    #[cfg(feature = "std")]
     #[target_feature(enable = "neon")]
     pub(super) fn radix4_unit_neon(groups: &mut [[u16; 32]]) {
         for group in groups {

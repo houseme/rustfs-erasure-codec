@@ -155,3 +155,33 @@ Each reported ABBA row had at most 3.89% same-side drift.
 
 The 8,190+4 cold and warm cases and the 4,093+4 bounded case exceeded the 5%
 drift limit on their first runs. The table reports their stable repeats.
+
+## Full-field NEON locators in no_std builds
+
+The little-endian AArch64 full-field locator now uses the same NEON
+transforms and vectorized modular product in both build modes. The first
+Walsh transform visits only blocks that intersect the active prefix.
+The second transform covers all 65,536 positions.
+
+The macOS ARM64 probes compared baseline `e41edb68` and the candidate
+with Rust 1.100.1, release settings, and one worker. They alternated ABBA
+and BAAB batches. The locator-only probe compared all 65,536 output
+values for 64 erasure patterns in each layout. The recovery probe
+rotated 64 patterns and compared reconstructed shard contents with
+the originals. Times are mean microseconds per operation. Each row
+passed a 5% same-side drift limit.
+
+| `no_std` workload | Baseline µs | Candidate µs | Elapsed change |
+| --- | ---: | ---: | ---: |
+| Locator, width 16,384 | 151.833 | 73.728 | −51.44% |
+| Locator, width 32,768 | 166.556 | 79.813 | −52.08% |
+| Locator, width 65,536 | 223.469 | 100.716 | −54.93% |
+| 8,190+4 cold recovery, 64 B | 894.158 | 817.447 | −8.58% |
+| 16,378+8 cold recovery, 64 B | 1857.485 | 1765.240 | −4.97% |
+| 32,766+4 cold recovery, 64 B | 3572.897 | 3413.804 | −4.45% |
+
+The 16,378+8 workload recovered two data shards. The other two layouts
+recovered one data shard. Each pattern also marked one parity shard
+missing. In the full-codec controls, the corresponding `std` wide
+workloads varied from −0.77% to +0.99%. The 16+8, 1 MiB encoding controls
+varied from −0.46% to +0.53% across both build modes.
