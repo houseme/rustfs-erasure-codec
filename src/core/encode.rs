@@ -1223,16 +1223,9 @@ impl<F: Field> ReedSolomon<F> {
             return self.encode_leopard_gf8_sep(data, parity);
         }
         if self.is_leopard_gf16_family() {
-            if self.parity_shard_count() == 1 {
-                return self.encode_leopard_sep_inner(data, parity, |_, _, data, parity| {
-                    leopard::leopard_gf16_encode_single_parity_par(
-                        data,
-                        parity[0],
-                        self.options.leopard_parallelism,
-                    )
-                });
-            }
-            return self.encode_leopard_gf16_sep(data, parity);
+            return self.encode_leopard_sep_inner(data, parity, |_, _, data, parity| {
+                leopard::leopard_gf16_encode_par(data, parity, self.options.leopard_parallelism)
+            });
         }
 
         if self.fast_one_parity_enabled() {

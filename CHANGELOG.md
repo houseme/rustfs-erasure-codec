@@ -34,6 +34,8 @@ All notable changes to this project are documented in this file.
   when the job combines eight inputs.
 - Balance the two GF16 single-parity XOR jobs on x86_64 for 8+1
   shards larger than 64 KiB and at most 80 KiB.
+- Parallelize multi-parity GF16 encoding for eligible layouts with
+  up to 64 data shards and 2–16 parity shards.
 - Size GF16 tail-only decode workspaces to the job when the full workspace
   exceeds the per-thread cache budget.
 - Rebalance two-job GF16 FFT recovery when the enlarged second job's

@@ -300,6 +300,51 @@ pub(crate) fn leopard_gf16_encode(
     Ok(())
 }
 
+#[cfg(feature = "std")]
+pub(super) fn leopard_gf16_encode_par(
+    data: &[&[u8]],
+    parity: &mut [&mut [u8]],
+    parallelism: DecodeParallelism,
+) -> Result<(), Error> {
+    use smallvec::SmallVec;
+
+    if let [output] = parity {
+        return leopard_gf16_encode_single_parity_par(data, output, parallelism);
+    }
+
+    let shard_size = data.first().ok_or(Error::TooFewDataShards)?.len();
+    let chunk_bytes = 2 * super::leopard_gf16::WORK_SIZE16;
+    // Limit per-job view storage and keep each full FFT workspace within
+    // the existing per-thread encoder cache budget.
+    if data.len() <= 64
+        && (2..=16).contains(&parity.len())
+        && shard_size > chunk_bytes
+        && parallelism.max_jobs != 1
+    {
+        validate_leopard_shard_len(shard_size)?;
+        let mut outputs: SmallVec<[DecodeOutput<'_>; 16]> = parity
+            .iter_mut()
+            .enumerate()
+            .map(|(index, output)| (data.len() + index, &mut **output))
+            .collect();
+        if let Some(result) = parallelism.reconstruct_in_parallel(
+            shard_size,
+            chunk_bytes,
+            256 * 1024,
+            &mut outputs,
+            |start, end, group| {
+                let inputs: SmallVec<[&[u8]; 64]> =
+                    data.iter().map(|input| &input[start..end]).collect();
+                leopard_gf16_encode(inputs.len(), group.len(), &inputs, group)
+            },
+        ) {
+            return result;
+        }
+    }
+
+    leopard_gf16_encode(data.len(), parity.len(), data, parity)
+}
+
 // Zero thresholds preserve the default GF8 and GF16 FFT scheduling.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct DecodeParallelism {
@@ -678,7 +723,7 @@ fn recover_gf16_single_parity_xor<'a>(
 }
 
 #[cfg(feature = "std")]
-pub(super) fn leopard_gf16_encode_single_parity_par(
+fn leopard_gf16_encode_single_parity_par(
     data: &[&[u8]],
     output: &mut [u8],
     parallelism: DecodeParallelism,

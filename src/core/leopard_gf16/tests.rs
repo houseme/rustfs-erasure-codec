@@ -252,6 +252,54 @@ fn single_parity_matches_original_shard_bytes() {
     }
 }
 
+#[cfg(feature = "std")]
+#[test]
+fn parallel_fft_encoding_matches_serial_with_tails_and_job_limits() {
+    use crate::{CodecFamily, CodecOptions, galois_8::ReedSolomon};
+
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap();
+    for (count, parity, len, jobs, min_shard, min_job) in [
+        (16, 4, 256 * 1024 + 64, 4, 0, 0),
+        (32, 8, 128 * 1024 + 64, 3, 128 * 1024, 64 * 1024),
+        (16, 4, 256 * 1024 + 64, 4, 0, 192 * 1024),
+        (16, 4, 256 * 1024, 1, 0, 0),
+    ] {
+        let codec = ReedSolomon::with_options(
+            count,
+            parity,
+            CodecOptions::builder()
+                .codec_family(CodecFamily::LeopardGF16)
+                .max_parallel_jobs(jobs)
+                .min_parallel_shard_bytes(min_shard)
+                .min_bytes_per_job(min_job)
+                .build(),
+        )
+        .unwrap();
+        let mut expected: Vec<Vec<u8>> = (0..count + parity)
+            .map(|shard| {
+                (0..len)
+                    .map(|offset| (shard * 23 + offset * 17 + shard * offset / 19) as u8)
+                    .collect()
+            })
+            .collect();
+        let mut actual = expected.clone();
+        codec.encode(&mut expected).unwrap();
+        pool.install(|| codec.encode_par(&mut actual)).unwrap();
+        assert_eq!(actual, expected);
+
+        let (data, outputs) = actual.split_at_mut(count);
+        for output in &mut *outputs {
+            output.fill(0xa5);
+        }
+        pool.install(|| codec.encode_sep_par(data, outputs))
+            .unwrap();
+        assert_eq!(actual, expected);
+    }
+}
+
 #[test]
 fn test_leopard_gf16_encode_verify_roundtrip() {
     let data_shards = 3;

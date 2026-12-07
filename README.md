@@ -318,6 +318,12 @@ On x86_64, 8+1 GF16 shards larger than 64 KiB and at most 80 KiB
 use two nearly equal parallel XOR ranges on 64-byte boundaries.
 [GF16 x86_64 short-tail benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#balance-eight-input-xor-tail-jobs-on-x86_64)
 
+With `std`, `encode_par` and `encode_sep_par` also split eligible
+GF16 multi-parity layouts into 64 KiB FFT chunks. This path covers up
+to 64 data shards and 2–16 parity shards, and defaults to a 256 KiB
+minimum shard size. Each job writes its own output ranges.
+[GF16 parallel FFT encoding benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-multi-parity-gf16-encoding)
+
 With all data shards available and at least twice as many data shards as parity
 shards, recovery reuses the Leopard encoder. Multi-chunk recovery follows the
 codec's parallel job limits and minimum sizes. For one destination, the
