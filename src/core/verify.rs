@@ -9,6 +9,8 @@ use crate::errors::Error;
 
 use super::{ReedSolomon, VERIFY_INLINE_SCRATCH_ELEMS, VerifyWorkspace};
 
+const LEOPARD_VERIFY_INLINE_SCRATCH_ELEMS: usize = 1024;
+
 #[cfg(feature = "std")]
 const GF16_VERIFY_STRIPE_BYTES: usize = 1024 * 1024;
 #[cfg(feature = "std")]
@@ -78,8 +80,35 @@ impl<F: Field> ReedSolomon<F> {
         let scratch_len = parity_count
             .checked_mul(slice_len)
             .ok_or(Error::TooManyShards)?;
+        if scratch_len <= LEOPARD_VERIFY_INLINE_SCRATCH_ELEMS {
+            return self.verify_leopard_inline(slices, slice_len, scratch_len);
+        }
+
         let mut scratch = vec![F::zero(); scratch_len];
-        let mut buffer_views: SmallVec<[&mut [F::Elem]; 8]> = SmallVec::with_capacity(parity_count);
+        self.verify_leopard_contiguous(slices, slice_len, &mut scratch)
+    }
+
+    // Keep the stack buffer out of the other verification paths.
+    #[inline(never)]
+    fn verify_leopard_inline<T: AsRef<[F::Elem]>>(
+        &self,
+        slices: &[T],
+        slice_len: usize,
+        scratch_len: usize,
+    ) -> Result<bool, Error> {
+        let mut scratch = [F::zero(); LEOPARD_VERIFY_INLINE_SCRATCH_ELEMS];
+        self.verify_leopard_contiguous(slices, slice_len, &mut scratch[..scratch_len])
+    }
+
+    #[inline]
+    fn verify_leopard_contiguous<T: AsRef<[F::Elem]>>(
+        &self,
+        slices: &[T],
+        slice_len: usize,
+        scratch: &mut [F::Elem],
+    ) -> Result<bool, Error> {
+        let mut buffer_views: SmallVec<[&mut [F::Elem]; 8]> =
+            SmallVec::with_capacity(self.parity_shard_count());
         buffer_views.extend(scratch.chunks_mut(slice_len));
         self.verify_leopard_with_buffer(slices, &mut buffer_views)
     }

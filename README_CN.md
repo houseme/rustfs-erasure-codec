@@ -124,9 +124,10 @@ fn main() {
 如果需要高频校验，优先使用 `verify_with_workspace(...)` 或 `verify_with_buffer(...)` 复用临时缓冲区。
 启用 `std` 后，可用 `verify_with_workspace_par(...)` 在所有支持的有限域（包括 tower GF16）
 上复用校验暂存区并沿用并行策略。每个并发操作使用自己的 workspace，分片布局变化时会自动调整。
-Leopard 的 `verify` 使用连续的校验暂存区。单个 64 字节校验分片的暂存区位于栈上。
+Leopard 的 `verify` 使用连续的校验暂存区。单个 64 字节校验分片或多个校验分片合计不超过 1 KiB 时，校验暂存区位于栈上。
 `verify_par` 走 Leopard GF8 或单校验片 GF16 的整片路径时，也采用这一策略。
 [Leopard 校验分配基准](docs/gf16-fft-final-pairs-2026-12-07.md#reduce-leopard-verify-scratch-allocations)
+[Leopard 小型多校验片基准](docs/gf16-fft-final-pairs-2026-12-07.md#use-stack-scratch-for-small-leopard-multi-parity-verification)
 
 Leopard GF16 多校验布局的并行校验接口复用并行编码器及其任务限制，
 普通 `verify_par` 使用一块连续的校验暂存区。

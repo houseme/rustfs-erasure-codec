@@ -2441,3 +2441,39 @@ from two allocation requests and 88 requested bytes per call to
 zero. GF8 8+2 at 1 KiB went from three requests to one.
 GF16 16+4 at 256 KiB went from five requests to one, with
 requested bytes falling from 1,048,672 to 1,048,576.
+
+## Use stack scratch for small Leopard multi-parity verification
+
+The whole-shard verifier uses a 1 KiB stack buffer for multiple
+parity shards whose combined length is at most 1 KiB. It borrows
+one slice per parity shard and uses the same serial encoder for
+regeneration. The eight inline shard views are separate from
+the parity data buffer.
+
+The native release probes compared against `0a22b169` with SIMD
+enabled. The two builds ran in the same process against the same
+fixture and each rejected a flipped parity byte before timing.
+Linux x86_64 used Rust 1.100.0 and was pinned to one logical CPU.
+macOS ARM64 used Rust 1.100.1. Each sample used the median of five
+35 ms measurement windows. ABBA and BAAB comparisons required
+at most 5% same-side drift in elapsed and process CPU time.
+
+| Valid parity verification | Linux elapsed change | macOS elapsed change |
+| --- | ---: | ---: |
+| GF16 8+4, 256 B | −4.97% to −3.84% | −4.68% to +1.06% |
+| GF8 8+2, 512 B | +1.11% to +3.43% | −1.09% to +6.91% |
+| GF8 8+2, 576 B | −1.15% to +4.36% | −6.89% to +6.90% |
+| GF16 8+1, 64 B | −3.57% to −0.23% | −0.89% |
+| GF16 16+4, 256 KiB | −1.48% to +0.87% | −2.02% to +0.29% (retest) |
+
+Across 64 warmed verifications per case on each platform, GF16
+8+4 at 256 B and GF8 8+2 at 512 B each went from one allocation
+request of 1,024 bytes per operation to zero. The 576-byte GF8
+control requests 1,152 bytes of parity storage, above the stack
+buffer limit.
+
+The initial macOS A/A baseline exceeded the drift limit for
+GF16 16+4 at 256 KiB. All baseline groups and six paired
+comparisons qualified in the macOS retest reported in the table.
+The macOS retest of the GF8 576-byte control measured
++2.39% to +3.84% elapsed.

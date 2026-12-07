@@ -602,7 +602,7 @@ fn leopard_verify_bounds_parity_scratch_allocations() {
             CodecOptions::builder().codec_family(family).build(),
         )
         .unwrap();
-        for len in [64, 1024, 4160] {
+        for len in [64, 128, 256, 320, 512, 576, 1024, 1088, 4160] {
             let mut shards = encoded(&codec, len);
             let mut buffer = vec![vec![0; len]; parity];
             assert!(codec.verify_with_buffer(&shards, &mut buffer).unwrap());
@@ -611,7 +611,7 @@ fn leopard_verify_bounds_parity_scratch_allocations() {
                 measure(|| codec.verify_with_buffer(&shards, &mut buffer));
             assert_eq!(valid, Ok(true));
 
-            let expected = if parity == 1 && len == 64 {
+            let expected = if (parity == 1 && len == 64) || (parity > 1 && parity * len <= 1024) {
                 (calls, bytes)
             } else {
                 (calls + 1, bytes + parity * len)
