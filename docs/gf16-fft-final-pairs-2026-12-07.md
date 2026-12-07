@@ -930,3 +930,43 @@ Linux passed native library, destination, and alignment tests in
 `std` and `no_std`. macOS passed the workspace suite and the
 `no_std` regressions. Both hosts matched published 9.0.0 parity
 bytes and passed bidirectional cross-decoding across 200 configurations.
+
+## Four-input XOR on AArch64
+
+AArch64 now accumulates up to four input shards per pass in the
+Leopard GF16 single-parity chunked XOR. For a 16+1 layout, the
+first write combines four inputs and the remaining twelve inputs
+take three passes. This reduces reads and writes of the destination.
+
+Release probes compared against `e123c0bf` with `simd-accel` and
+one worker. macOS ARM64 used Rust 1.100.1. Linux x86_64 used Rust
+1.100.0 and pinned each process to one logical CPU. The paired
+probes alternated ABBA and BAAB and verified all parity and
+recovered bytes. Each row passed the 5% elapsed and thread CPU
+drift gate on both sides.
+
+| macOS ARM64 16+1 workload | Paired elapsed reduction |
+| --- | ---: |
+| `std` encoding, 1 KiB | 2.33%–2.38% |
+| `std` encoding, 2 KiB | 2.58%–2.66% |
+| `std` encoding, 4 KiB | 2.58%–3.55% |
+| `std` data recovery, 4 KiB | 1.96%–2.03% |
+| `std` data recovery, 1 MiB | 4.42%–5.14% |
+| `no_std` data recovery, 1 MiB | 4.72%–7.20% |
+
+The independent macOS executables measured 0.74%–0.96% lower
+`std` encoding time at 1 KiB and 1.24%–2.03% lower `std` data
+recovery time at 2 KiB. At 2 KiB, `no_std` recovery fell by
+2.94%–4.38% in independent executables, while paired results
+ranged from −2.45% to +2.22%.
+
+The baseline and candidate Linux executables built independently
+had byte-identical `.text` sections with both `std` and `no_std`.
+The paired Linux `std` 2 KiB recovery control ranged from −12.72%
+to +18.90%. Independent executables measured +3.94% to +4.22%
+for the same workload.
+
+Linux passed native library, destination, and alignment tests in
+`std` and `no_std`. macOS passed its workspace and `no_std`
+suites. Both platforms matched published 9.0.0 parity bytes
+and passed bidirectional cross-decoding across 200 configurations.

@@ -56,7 +56,7 @@ All notable changes to this project are documented in this file.
   also accumulates 256-byte outputs this way.
 - Initialize larger GF16 single-parity chunks from the first four inputs
   when available. Later passes accumulate up to four inputs on x86_64 and
-  up to three on other targets.
+  AArch64, and up to three on other targets.
 - Encode 128 B–4032 B Leopard GF16 single-parity shards with two or three
   data shards in one pass, writing parity directly from the input bytes.
 - Recover one missing shard in the same GF16 layouts with a single XOR pass

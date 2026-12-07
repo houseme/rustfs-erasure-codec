@@ -271,6 +271,7 @@ fn xor_shard_chunks<'a>(
     output: &mut [u8],
     start: usize,
 ) {
+    const FOUR_INPUT_BATCHES: bool = cfg!(any(target_arch = "x86_64", target_arch = "aarch64"));
     let chunk_bytes = 2 * super::WORK_SIZE16;
     for (index, chunk) in output.chunks_mut(chunk_bytes).enumerate() {
         let offset = start + index * chunk_bytes;
@@ -292,7 +293,7 @@ fn xor_shard_chunks<'a>(
             chunk.copy_from_slice(initial);
             sources = inputs.clone();
         }
-        // Accumulate up to four inputs per pass on x86_64 and three elsewhere.
+        // Accumulate up to four inputs per pass on x86_64 and AArch64.
         while let Some(first) = sources.next() {
             let first = &first[range.clone()];
             let Some(second) = sources.next() else {
@@ -307,9 +308,7 @@ fn xor_shard_chunks<'a>(
                 break;
             };
             let third = &third[range.clone()];
-            if cfg!(target_arch = "x86_64")
-                && let Some(fourth) = sources.next()
-            {
+            if FOUR_INPUT_BATCHES && let Some(fourth) = sources.next() {
                 for ((((dst, a), b), c), d) in chunk
                     .iter_mut()
                     .zip(first)
@@ -324,7 +323,7 @@ fn xor_shard_chunks<'a>(
             for (((dst, a), b), c) in chunk.iter_mut().zip(first).zip(second).zip(third) {
                 *dst ^= *a ^ *b ^ *c;
             }
-            if cfg!(target_arch = "x86_64") {
+            if FOUR_INPUT_BATCHES {
                 break;
             }
         }
