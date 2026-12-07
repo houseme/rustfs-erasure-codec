@@ -974,3 +974,101 @@ fn decode_fft_reservations_match_scheduled_blocks() {
         }
     }
 }
+
+#[test]
+fn single_parity_recovers_data_and_parity() {
+    use crate::{CodecFamily, CodecOptions, galois_8::ReedSolomon};
+
+    let exercise = || {
+        for (data_shards, shard_len) in [(1, 64), (16, 64), (16, 65_600), (1024, 64)] {
+            let codec = ReedSolomon::with_options(
+                data_shards,
+                1,
+                CodecOptions::builder()
+                    .codec_family(CodecFamily::LeopardGF16)
+                    .max_parallel_jobs(2)
+                    .build(),
+            )
+            .unwrap();
+            let shards: Vec<Vec<u8>> = (0..=data_shards)
+                .map(|i| {
+                    (0..shard_len)
+                        .map(|j| (i * 23 + j * 31 + i * j / 17) as u8)
+                        .collect()
+                })
+                .collect();
+            let mut shards = shards;
+            codec.encode(&mut shards).unwrap();
+            for index in [0, data_shards / 2, data_shards] {
+                let mut missing: Vec<_> = shards.iter().cloned().map(Some).collect();
+                missing[index] = None;
+                if index == data_shards {
+                    codec.reconstruct_data(&mut missing).unwrap();
+                    assert!(missing[index].is_none());
+                }
+                codec.reconstruct(&mut missing).unwrap();
+                assert!(missing.iter().zip(&shards).all(|(restored, original)| {
+                    restored.as_deref() == Some(original.as_slice())
+                }));
+            }
+        }
+    };
+    #[cfg(feature = "std")]
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap()
+        .install(exercise);
+    #[cfg(not(feature = "std"))]
+    exercise();
+}
+
+#[test]
+fn single_parity_recovery_validates_before_writing() {
+    use crate::core::leopard::{DecodeParallelism, leopard_gf16_reconstruct};
+
+    let first = [5; 64];
+    let second = [7; 64];
+    let mut output = [0xa5; 64];
+    let inputs = [Some(first.as_slice()), None, None];
+    assert_eq!(
+        leopard_gf16_reconstruct(
+            &[true, false, false],
+            &mut [(1, &mut output)],
+            &inputs,
+            2,
+            1,
+            DecodeParallelism::default(),
+        ),
+        Err(Error::TooFewShardsPresent)
+    );
+    assert_eq!(output, [0xa5; 64]);
+
+    let inputs = [
+        Some(first.as_slice()),
+        Some(second.as_slice()),
+        Some(&[0xff][..]),
+    ];
+    assert_eq!(
+        leopard_gf16_reconstruct(
+            &[true, true, false],
+            &mut [(2, &mut output[..32])],
+            &inputs,
+            2,
+            1,
+            DecodeParallelism::default(),
+        ),
+        Err(Error::IncorrectShardSize)
+    );
+    assert_eq!(output, [0xa5; 64]);
+    leopard_gf16_reconstruct(
+        &[true, true, false],
+        &mut [(2, &mut output)],
+        &inputs,
+        2,
+        1,
+        DecodeParallelism::default(),
+    )
+    .unwrap();
+    assert_eq!(output, [5 ^ 7; 64]);
+}

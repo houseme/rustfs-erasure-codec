@@ -509,7 +509,7 @@ impl DecodeParallelism {
     }
 }
 
-/// Dispatch reconstruct to the Leopard GF16 Forney decoder.
+/// Recover missing Leopard GF16 shards from byte shard views.
 pub(crate) fn leopard_gf16_reconstruct(
     present: &[bool],
     outputs: &mut [DecodeOutput<'_>],
@@ -518,6 +518,16 @@ pub(crate) fn leopard_gf16_reconstruct(
     parity_shards: usize,
     parallelism: DecodeParallelism,
 ) -> Result<(), Error> {
+    if parity_shards == 1 {
+        return reconstruct_gf16_single_parity(
+            present,
+            outputs,
+            input_data,
+            data_shards,
+            parallelism,
+        );
+    }
+
     let tables = super::leopard_gf16::init_leopard_gf16_tables();
     super::leopard_gf16::decode::reconstruct_with_tables16_with_options(
         present,
@@ -528,6 +538,53 @@ pub(crate) fn leopard_gf16_reconstruct(
         tables,
         parallelism,
     )
+}
+
+fn reconstruct_gf16_single_parity(
+    present: &[bool],
+    outputs: &mut [DecodeOutput<'_>],
+    input_data: &[Option<&[u8]>],
+    data_shards: usize,
+    parallelism: DecodeParallelism,
+) -> Result<(), Error> {
+    #[cfg(feature = "std")]
+    use super::leopard_gf16::WORK_SIZE16;
+    use super::leopard_gf16::ops::xor_shards;
+
+    let shard_size = super::reconstruct::validate_leopard_decode_buffers(
+        present,
+        outputs,
+        input_data,
+        data_shards,
+        1,
+    )?;
+    let Some(&(missing, _)) = outputs.first() else {
+        return Ok(());
+    };
+
+    // Validation guarantees one erasure and a byte view for every survivor.
+    let inputs = input_data[..missing]
+        .iter()
+        .chain(&input_data[missing + 1..])
+        .copied()
+        .flatten();
+    #[cfg(feature = "std")]
+    if let Some(result) = parallelism.reconstruct_in_parallel(
+        shard_size,
+        2 * WORK_SIZE16,
+        0,
+        outputs,
+        |start, _, group| {
+            xor_shards(inputs.clone(), group[0], start);
+            Ok(())
+        },
+    ) {
+        return result;
+    }
+    #[cfg(not(feature = "std"))]
+    let _ = (shard_size, parallelism);
+    xor_shards(inputs, outputs[0].1, 0);
+    Ok(())
 }
 
 #[cfg(test)]

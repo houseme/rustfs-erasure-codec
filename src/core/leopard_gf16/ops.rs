@@ -169,6 +169,24 @@ pub(super) fn slice_xor_bytes(dst_bytes: &mut [u8], src_bytes: &[u8]) {
     slice_xor_u16_u64(dst_bytes, src_bytes);
 }
 
+/// XOR the corresponding bytes of validated Leopard shards into a destination.
+pub(in crate::core) fn xor_shards<'a>(
+    mut inputs: impl Iterator<Item = &'a [u8]> + Clone,
+    output: &mut [u8],
+    start: usize,
+) {
+    let first = inputs.next().expect("at least one surviving shard");
+    let chunk_bytes = 2 * super::WORK_SIZE16;
+    for (index, chunk) in output.chunks_mut(chunk_bytes).enumerate() {
+        let offset = start + index * chunk_bytes;
+        let range = offset..offset + chunk.len();
+        chunk.copy_from_slice(&first[range.clone()]);
+        for input in inputs.clone() {
+            slice_xor_bytes(chunk, &input[range.clone()]);
+        }
+    }
+}
+
 /// AVX2 SIMD XOR for u16 slices (reinterpreted as bytes): 32 bytes per iteration.
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2")]

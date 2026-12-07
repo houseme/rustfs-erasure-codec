@@ -256,9 +256,11 @@ outputs, the decoder follows marked radix-4 blocks and the corresponding
 pairs in the final radix-2 stage.
 [GF16 FFT plan measurements](docs/gf16-fft-final-pairs-2026-12-07.md)
 
-GF16 encodes a single parity shard by XORing the input bytes directly in
-64 KiB chunks.
-[GF16 single-parity benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#direct-single-parity-encoding)
+With one GF16 parity shard, encoding and recovery use direct bytewise XOR
+in 64 KiB chunks. Recovery XORs the surviving shards to reconstruct the
+missing data or parity shard.
+[GF16 single-parity encoding](docs/gf16-fft-final-pairs-2026-12-07.md#direct-single-parity-encoding) ·
+[GF16 single-parity recovery](docs/gf16-fft-final-pairs-2026-12-07.md#direct-single-parity-recovery)
 
 With all data shards available and at least twice as many data shards as parity
 shards, recovery reuses the Leopard encoder. Multi-chunk recovery follows the

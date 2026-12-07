@@ -429,3 +429,34 @@ requests. For 1,024+1 with 64 B shards, `no_std` went from three
 requests totaling 90,168 bytes to one request of 16,384 bytes.
 The 16+8 control used four requests totaling 1,224 bytes in both
 versions and build modes.
+
+## Direct single-parity recovery
+
+With one parity shard, XOR of all data and parity bytes at each offset
+is zero. Recovery reconstructs the missing shard by XORing the other
+shards into its validated destination. Encoding and recovery share the
+same 64 KiB XOR loop. Standard builds use the existing Leopard scheduler
+when a recovery spans multiple eligible chunks.
+
+The macOS ARM64 probe compared the candidate with `b2335c16` using
+Rust 1.100.1, release builds, `simd-accel`, and one worker. It compared the
+recovered shards byte-for-byte with the originals. Separate executables
+used the same source and target paths and ran in ABBA order. The
+short-tail rows used paired ABBA/BAAB batches. All reported rows met
+the 5% same-side drift limit. Timing is mean microseconds per recovery.
+
+| Build | Recovery | Baseline µs | Candidate µs | Elapsed change |
+| --- | --- | ---: | ---: | ---: |
+| `no_std` | 16+1 data, 64 B | 0.900 | 0.122 | −86.44% |
+| `no_std` | 1,024+1 data, 64 B | 63.054 | 4.959 | −92.14% |
+| `no_std` | 16+1 data, 64 KiB + 64 B, paired | 344.066 | 21.842 | −93.65% |
+| `no_std` | 16+1 data, 1 MiB | 5239.431 | 337.443 | −93.56% |
+| `std` | 16+1 data, 64 KiB + 64 B, paired | 328.811 | 21.579 | −93.44% |
+| `std` | 16+1 data, 1 MiB | 5278.068 | 344.600 | −93.47% |
+| `std` | 16+1 parity, 64 B | 0.172 | 0.125 | −27.27% |
+| `std` | 16+8 data, 64 B, control | 1.030 | 1.024 | −0.50% |
+
+The allocation probe measured the first 16+1 data recovery with 64 B
+shards in each build after preparing the source shards. Requests include
+the destination buffer and any first-use initialization. The counts
+went from 14 to 1 with `std` and from 8 to 1 with `no_std`.

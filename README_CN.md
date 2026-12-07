@@ -214,8 +214,9 @@ radix-4 计划使用 32 位分片索引。编码器将所有数据组的逆变�
 在这些宽度下，单输出剪枝直接定位每一级的 radix-4 工作块，多输出剪枝则遍历各级位图中标记的节点，radix-2 末级直接处理对应的分片对。
 [GF16 FFT 计划基准](docs/gf16-fft-final-pairs-2026-12-07.md)
 
-GF16 只有一个校验分片时，编码器以 64 KiB 为单位直接对输入字节执行异或。
-[GF16 单校验分片基准](docs/gf16-fft-final-pairs-2026-12-07.md#direct-single-parity-encoding)
+GF16 只有一个校验分片时，编码和恢复均以 64 KiB 为单位直接执行字节异或。恢复时对所有存活分片异或，可重建缺失的数据或校验分片。
+[GF16 单校验编码基准](docs/gf16-fft-final-pairs-2026-12-07.md#direct-single-parity-encoding) ·
+[GF16 单校验恢复基准](docs/gf16-fft-final-pairs-2026-12-07.md#direct-single-parity-recovery)
 
 数据分片全部可用且数量至少为校验分片的两倍时，校验恢复复用 Leopard 编码器。
 多块恢复遵循编解码器的并行任务上限和最小尺寸。选择性恢复只写入请求的缺失校验分片。
