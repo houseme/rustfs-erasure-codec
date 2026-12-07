@@ -1835,3 +1835,47 @@ matched published 9.0.0 parity bytes and cross-decoded in both
 directions across 200 configurations. macOS passed workspace tests
 with the fuzz package excluded, Clippy and rustdoc. Linux passed
 138 diagnostic unit tests.
+
+## Reuse GF16 work across FFT layouts
+
+The decoder can change both the lane count and the lane stride
+of a cached FFT allocation. The requested layout must occupy
+75%–100% of the backing capacity. When conversion scratch is
+required, its existing length must also cover the new stride.
+The decoder initializes the active layout before reading it.
+The thread cache accounts for the full retained allocation.
+
+Native release probes compared against `58dcedca` with SIMD enabled.
+A serial probe alternated two codecs and shard lengths, recovered
+two data shards per call via `reconstruct_some`, and checked all
+recovered bytes. The two matching-capacity cases alternate 64 and
+128 FFT lanes. Linux x86_64 used Rust 1.100.0 with affinity to eight
+logical CPUs. macOS ARM64 used Rust 1.100.1. Both hosts ran ABBA
+and BAAB with a 5% same-side elapsed and process CPU drift limit.
+
+| Alternating GF16 layouts | Requested bytes per operation, each host | Linux elapsed change | macOS elapsed change |
+| --- | ---: | ---: | ---: |
+| 32+4 at 64 KiB, 64+4 at 32 KiB | 4,293,492 → 99,188 | −66.01% to −65.47% | −2.37% to +2.56% |
+| 32+4 at 48 KiB, 64+4 at 24 KiB | 3,220,340 → 74,612 | −65.66% to −65.23% | −2.21% to −0.75% |
+| 32+4 at 64 KiB, 64+4 at 16 KiB | 3,228,532 → 3,228,532 | −0.40% to +4.01% | −0.39% to +0.13% |
+
+Allocation totals cover 64 warmed operations. Each matching-capacity
+case saved one allocation per call. The 64+4 parallel 88 KiB control
+stayed within 0.93% of baseline elapsed time on both platforms.
+The Linux 4 MiB case had one initial comparison that exceeded the
+drift limit.
+
+Independent retests on both hosts reproduced the 4 MiB allocation
+totals. Of the two Linux comparisons per layout, both qualified at
+4 MiB and one qualified at 3 MiB. Linux elapsed time fell by
+65.57%–66.01% at 4 MiB and 65.66% in the qualifying 3 MiB run.
+The macOS retest changed by −1.61% to −0.13% at 4 MiB and
+by −2.21% to −1.73% at 3 MiB.
+
+Both native builds passed SIMD-enabled `std` and `no_std`
+recovery and alignment regressions. The workspace tests checked
+the same allocation across lane-count changes and exact recovery
+after alternating layouts. Both hosts matched published 9.0.0
+parity bytes and cross-decoded in both directions across 200
+configurations. macOS passed workspace tests with the fuzz package
+excluded, Clippy and rustdoc. Linux passed 138 diagnostic unit tests.

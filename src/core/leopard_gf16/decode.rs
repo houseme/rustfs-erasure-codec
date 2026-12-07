@@ -83,17 +83,18 @@ fn with_decode_buffers<R>(
     // Decide cache eligibility before allocating. An oversized workspace is
     // still needed for this operation, but is never retained after it finishes.
     #[cfg(feature = "std")]
-    let cacheable = cacheable_decode_size(lanes, chunk_len, needs_conversion_scratch());
+    let needs_scratch = needs_conversion_scratch();
+    #[cfg(feature = "std")]
+    let cacheable = cacheable_decode_size(lanes, chunk_len, needs_scratch);
     #[cfg(feature = "std")]
     let mut buffers = if cacheable {
         DECODE_BUFFER_CACHE.with(|cache| {
             cache
                 .take()
                 .and_then(|mut buffers| {
-                    buffers
-                        .work
-                        .repack_decode_lanes(lanes, chunk_len)
-                        .then_some(buffers)
+                    ((!needs_scratch || buffers.scratch.len() >= chunk_len)
+                        && buffers.work.repack_decode_lanes(lanes, chunk_len))
+                    .then_some(buffers)
                 })
                 .unwrap_or_else(|| DecodeBuffers::new(lanes, chunk_len))
         })
@@ -1757,11 +1758,12 @@ mod decode_buffer_tests {
     }
 
     #[test]
-    fn decode_workspace_repacks_nearby_lengths_in_both_directions() {
+    fn decode_workspace_repacks_nearby_layouts_in_both_directions() {
         DECODE_BUFFER_CACHE.with(|cache| *cache.borrow_mut() = None);
         let initial = with_decode_buffers(64, 16 * 1024, |buffers| buffers.work.lane(0).as_ptr());
-        for len in [12 * 1024, 16 * 1024] {
-            with_decode_buffers(64, len, |buffers| {
+        for (lanes, len) in [(64, 12 * 1024), (128, 8 * 1024), (64, 16 * 1024)] {
+            with_decode_buffers(lanes, len, |buffers| {
+                assert_eq!(buffers.work.lanes(), lanes);
                 let first = buffers.work.lane(0);
                 let second = buffers.work.lane(1);
                 assert_eq!(first.as_ptr(), initial);
