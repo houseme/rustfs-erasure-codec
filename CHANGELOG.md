@@ -32,6 +32,8 @@ All notable changes to this project are documented in this file.
   workspace fits the per-thread cache.
 - Use three half-sized GF16 FFT chunks in eligible 128-lane recovery jobs
   when the enlarged two-job tail workspace would exceed the cache budget.
+- Omit GF16 decode conversion scratch on x86_64 CPUs with AVX2 or SSSE3,
+  allowing workspaces at the 4 MiB boundary to be cached.
 - Store multi-destination Leopard recovery slices in one buffer per
   operation. Keep up to four remaining views, four job ranges, and
   sixteen output slices inline. Reserve the buffers from the actual number

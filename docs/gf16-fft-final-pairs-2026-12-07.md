@@ -1746,3 +1746,48 @@ Both hosts matched published 9.0.0 parity bytes and cross-decoded
 in both directions across 200 configurations. macOS passed the
 workspace suite with the fuzz package excluded, Clippy and rustdoc.
 Linux passed 138 diagnostic unit tests.
+
+## Reuse GF16 work at the x86 cache limit
+
+At runtime, x86_64 GF16 decoding with AVX2 or SSSE3 uses fused input
+and output conversion. The work cache now counts just the FFT
+workspace on that path. The portable conversion path still allocates
+scratch and charges it to the cache. The task split remains fixed
+across CPU dispatch choices. A 128-lane workspace for a 32 KiB
+job occupies exactly 4 MiB and can now be reused on fused x86_64
+just as on little-endian ARM64.
+
+Native release probes compared against `b8c82937` with SIMD enabled.
+They recovered two data shards through `reconstruct_some` using
+dedicated Rayon pools and reusable `ShardSlot` destinations, then
+checked the recovered bytes. Linux x86_64 used Rust 1.100.0 with
+affinity to eight logical CPUs. macOS ARM64 used Rust 1.100.1.
+Allocation totals are per call over 64 warmed calls, including all
+worker allocation and reallocation requests.
+
+| GF16 recovery | Linux requested MiB per call | macOS requested MiB per call |
+| --- | ---: | ---: |
+| 64+4, 96 KiB, three workers | 12.28 → 0.19 | 0.19 → 0.19 |
+| 64+4, 88 KiB, three workers | 8.24 → 0.28 | 0.17 → 0.17 (retests) |
+| 64+4, 96 KiB, two workers | 12.28 → 8.19 | 8.19 → 8.19 |
+| 32+4, 64 KiB, serial | 4.19 → 0.13 | 0.13 → 0.13 |
+
+On Linux at 96 KiB with three workers, allocation requests fell
+from nine to three and the requested bytes fell by 98.46%. An
+independent run reproduced both totals. The macOS 88 KiB case had
+one initial sample with higher allocation requests. Three independent
+retests requested 181,380 bytes per call in each build.
+
+ABBA and BAAB elapsed comparisons used a 5% same-side elapsed and
+process CPU drift limit. Across qualifying Linux runs and retests,
+elapsed time fell by 1.12%–3.73% at 96 KiB with three workers and
+by 2.13%–4.56% for the 64 KiB serial case. The 32+4 parallel tail
+control ranged from −0.85% to +4.71%. On macOS, the qualifying
+96 KiB three-worker results ranged from −0.33% to −0.02%.
+
+Both native builds passed SIMD-enabled `std` and `no_std` recovery
+and alignment regressions, including the `std` workspace resource
+regression. They matched published 9.0.0 parity bytes and passed
+bidirectional cross-decoding across 200 configurations. macOS passed
+the workspace suite with the fuzz package excluded, Clippy, and
+rustdoc. Linux passed 138 diagnostic unit tests.

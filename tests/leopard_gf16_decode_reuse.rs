@@ -407,6 +407,13 @@ mod allocations {
             target_arch = "aarch64",
             target_endian = "little"
         )));
+        #[cfg(target_arch = "x86_64")]
+        let scratch_lanes =
+            if std::is_x86_feature_detected!("avx2") || std::is_x86_feature_detected!("ssse3") {
+                0
+            } else {
+                scratch_lanes
+            };
         let mut within_budget = true;
         for repetition in 0..3 {
             for len in [32 * 1024, 64 * 1024, 128 * 1024 + 64] {

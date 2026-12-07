@@ -538,6 +538,10 @@ short tail sizes its workspace to that tail. The shared decode-plan cache has
 a 16-entry limit and an 8 MiB key-and-plan accounting budget.
 [GF16 tail workspace benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#size-uncached-gf16-decode-work-to-the-tail)
 
+With `std` on x86_64, AVX2 and SSSE3 recovery paths fuse byte conversion and
+multiplication. They cache eligible FFT workspaces without conversion scratch.
+[GF16 x86_64 workspace benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-gf16-work-at-the-x86-cache-limit)
+
 For GF16 FFT recovery of shards above 64 KiB and up to 96 KiB, a 48 KiB first
 job leaves more work for the second job when the full workspace exceeds the
 thread cache budget and the enlarged second workspace fits.

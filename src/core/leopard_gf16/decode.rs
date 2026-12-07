@@ -6,7 +6,7 @@ use smallvec::SmallVec;
 
 use crate::errors::Error;
 
-use super::fused::NEEDS_CONVERSION_SCRATCH;
+use super::fused::{MAY_NEED_CONVERSION_SCRATCH, needs_conversion_scratch};
 use super::ops::{
     fft_dit2_16, fft_dit4_16, fwht16_mtrunc, fwht16_variable, ifft_dit2_16, ifft_dit4_16,
     slice_xor_u16,
@@ -24,9 +24,9 @@ use super::{
 const MAX_CACHED_DECODE_BYTES: usize = 4 * 1024 * 1024;
 
 #[cfg(feature = "std")]
-fn cacheable_decode_size(lanes: usize, chunk_len: usize) -> bool {
+fn cacheable_decode_size(lanes: usize, chunk_len: usize, needs_scratch: bool) -> bool {
     lanes
-        .saturating_add(usize::from(NEEDS_CONVERSION_SCRATCH))
+        .saturating_add(usize::from(needs_scratch))
         .saturating_mul(chunk_len)
         .saturating_mul(core::mem::size_of::<u16>())
         <= MAX_CACHED_DECODE_BYTES
@@ -42,7 +42,7 @@ impl DecodeBuffers {
     fn new(lanes: usize, chunk_len: usize) -> Self {
         Self {
             work: FlatWork16::new(lanes, chunk_len),
-            scratch: if NEEDS_CONVERSION_SCRATCH {
+            scratch: if needs_conversion_scratch() {
                 alloc::vec![0; chunk_len]
             } else {
                 Vec::new()
@@ -62,7 +62,7 @@ impl DecodeBuffers {
 
 #[inline(always)]
 fn conversion_scratch(scratch: &mut [u16], size: usize) -> &mut [u16] {
-    if NEEDS_CONVERSION_SCRATCH {
+    if MAY_NEED_CONVERSION_SCRATCH && !scratch.is_empty() {
         &mut scratch[..size]
     } else {
         scratch
@@ -83,7 +83,7 @@ fn with_decode_buffers<R>(
     // Decide cache eligibility before allocating. An oversized workspace is
     // still needed for this operation, but is never retained after it finishes.
     #[cfg(feature = "std")]
-    let cacheable = cacheable_decode_size(lanes, chunk_len);
+    let cacheable = cacheable_decode_size(lanes, chunk_len, needs_conversion_scratch());
     #[cfg(feature = "std")]
     let mut buffers = if cacheable {
         DECODE_BUFFER_CACHE.with(|cache| {
@@ -978,6 +978,8 @@ pub(crate) fn reconstruct_with_tables16_with_options(
     .then(|| FftTargets::new(driver.n, missing.iter().map(|&(lane, _)| lane)));
 
     // GF16 windows can be processed independently at Leopard boundaries.
+    // Keep scheduling stable across CPU dispatch choices. Cache admission
+    // uses the scratch required by the current backend.
     // Move a quarter of the full chunk to a short second job when the full
     // workspace is oversized and the new second workspace still fits the cache.
     // With 128 lanes, use half chunks when the larger second job exceeds the
@@ -988,9 +990,9 @@ pub(crate) fn reconstruct_with_tables16_with_options(
         let split = full - full / 4;
         if shard_u16_len > full
             && shard_u16_len <= 2 * split
-            && !cacheable_decode_size(driver.n, full)
+            && !cacheable_decode_size(driver.n, full, MAY_NEED_CONVERSION_SCRATCH)
         {
-            if cacheable_decode_size(driver.n, shard_u16_len - split) {
+            if cacheable_decode_size(driver.n, shard_u16_len - split, MAY_NEED_CONVERSION_SCRATCH) {
                 2 * split
             } else if driver.n == 128 {
                 full
@@ -1013,12 +1015,13 @@ pub(crate) fn reconstruct_with_tables16_with_options(
             let job_len = group_end - start;
             // A tail-only job does not need a full uncached workspace.
             // Keep the full shape when it can be reused by another job.
-            let job_chunk_cap =
-                if job_len < chunk_cap && !cacheable_decode_size(driver.n, chunk_cap) {
-                    job_len
-                } else {
-                    chunk_cap
-                };
+            let job_chunk_cap = if job_len < chunk_cap
+                && !cacheable_decode_size(driver.n, chunk_cap, MAY_NEED_CONVERSION_SCRATCH)
+            {
+                job_len
+            } else {
+                chunk_cap
+            };
             with_decode_buffers(driver.n, job_chunk_cap, |buffers| {
                 let DecodeBuffers { work, scratch } = buffers;
                 let mut offset = start;
@@ -1118,7 +1121,7 @@ fn compute_reconstruct_chunk(
     tables: &LeopardGf16Tables,
     driver: &LeopardGf16DecodeDriver,
 ) -> Result<(), Error> {
-    if NEEDS_CONVERSION_SCRATCH && scratch.len() < size {
+    if MAY_NEED_CONVERSION_SCRATCH && !scratch.is_empty() && scratch.len() < size {
         scratch.resize(size, 0);
     }
 
@@ -1720,9 +1723,14 @@ mod decode_buffer_tests {
 
     #[test]
     fn decode_workspace_retention_preserves_small_buffers_across_oversized_calls() {
-        assert!(!cacheable_decode_size(usize::MAX, usize::MAX));
-        assert!(!cacheable_decode_size(65, 32 * 1024));
-        let small_bytes = (16 + usize::from(NEEDS_CONVERSION_SCRATCH)) * 64 * 2;
+        let needs_scratch = needs_conversion_scratch();
+        assert!(!cacheable_decode_size(
+            usize::MAX,
+            usize::MAX,
+            needs_scratch
+        ));
+        assert!(!cacheable_decode_size(65, 32 * 1024, needs_scratch));
+        let small_bytes = (16 + usize::from(needs_scratch)) * 64 * 2;
         DECODE_BUFFER_CACHE.with(|cache| *cache.borrow_mut() = None);
         with_decode_buffers(16, 64, |buffers| {
             assert_eq!(buffers.retained_bytes(), small_bytes);
@@ -1747,8 +1755,9 @@ mod decode_buffer_tests {
     fn decode_retention_rechecks_actual_scratch_capacity() {
         DECODE_BUFFER_CACHE.with(|cache| *cache.borrow_mut() = None);
         // Equality is permitted, but any capacity growth must release the pair.
-        let lanes = 32 - usize::from(NEEDS_CONVERSION_SCRATCH);
-        assert!(cacheable_decode_size(lanes, 64 * 1024));
+        let needs_scratch = needs_conversion_scratch();
+        let lanes = 32 - usize::from(needs_scratch);
+        assert!(cacheable_decode_size(lanes, 64 * 1024, needs_scratch));
         with_decode_buffers(lanes, 64 * 1024, |buffers| {
             assert_eq!(buffers.retained_bytes(), MAX_CACHED_DECODE_BYTES);
         });

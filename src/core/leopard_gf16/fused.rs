@@ -3,10 +3,22 @@
 
 use super::{LeopardGf16Tables, MODULUS16, ops};
 
-pub(super) const NEEDS_CONVERSION_SCRATCH: bool = cfg!(all(
+pub(super) const MAY_NEED_CONVERSION_SCRATCH: bool = cfg!(all(
     feature = "std",
     not(all(target_arch = "aarch64", target_endian = "little")),
 ));
+
+#[inline]
+pub(super) fn needs_conversion_scratch() -> bool {
+    #[cfg(all(feature = "std", target_arch = "x86_64", target_endian = "little"))]
+    {
+        !(std::is_x86_feature_detected!("avx2") || std::is_x86_feature_detected!("ssse3"))
+    }
+    #[cfg(not(all(feature = "std", target_arch = "x86_64", target_endian = "little")))]
+    {
+        MAY_NEED_CONVERSION_SCRATCH
+    }
+}
 
 #[cfg(all(
     rse_x86_gfni,
@@ -19,15 +31,12 @@ const GFNI_LAYOUT_MIN_BYTES: usize = 4096;
 pub(super) fn user_to_work_mul(
     user: &[u8],
     out: &mut [u16],
-    scratch: &mut [u16],
+    _scratch: &mut [u16],
     log_m: u16,
     tables: &LeopardGf16Tables,
 ) {
     assert_eq!(user.len(), out.len() * 2);
     assert!(user.len().is_multiple_of(64));
-    if NEEDS_CONVERSION_SCRATCH {
-        assert_eq!(scratch.len(), out.len());
-    }
     if log_m == MODULUS16 as u16 {
         ops::user_bytes_to_work_u16_into(user, out);
         return;
@@ -89,8 +98,9 @@ pub(super) fn user_to_work_mul(
         scalar_user_to_work_mul(user, out, log_m, tables);
         #[cfg(feature = "std")]
         {
-            ops::user_bytes_to_work_u16_into(user, scratch);
-            ops::mulgf16(out, scratch, log_m, tables);
+            assert_eq!(_scratch.len(), out.len());
+            ops::user_bytes_to_work_u16_into(user, _scratch);
+            ops::mulgf16(out, _scratch, log_m, tables);
         }
     }
 }
@@ -98,15 +108,12 @@ pub(super) fn user_to_work_mul(
 pub(super) fn work_mul_to_user(
     work: &[u16],
     user: &mut [u8],
-    scratch: &mut [u16],
+    _scratch: &mut [u16],
     log_m: u16,
     tables: &LeopardGf16Tables,
 ) {
     assert_eq!(user.len(), work.len() * 2);
     assert!(user.len().is_multiple_of(64));
-    if NEEDS_CONVERSION_SCRATCH {
-        assert_eq!(scratch.len(), work.len());
-    }
     if log_m == MODULUS16 as u16 {
         ops::work_u16_to_user_bytes(work, user);
         return;
@@ -168,8 +175,9 @@ pub(super) fn work_mul_to_user(
         scalar_work_mul_to_user(work, user, log_m, tables);
         #[cfg(feature = "std")]
         {
-            ops::mulgf16(scratch, work, log_m, tables);
-            ops::work_u16_to_user_bytes(scratch, user);
+            assert_eq!(_scratch.len(), work.len());
+            ops::mulgf16(_scratch, work, log_m, tables);
+            ops::work_u16_to_user_bytes(_scratch, user);
         }
     }
 }
