@@ -215,14 +215,15 @@ radix-4 计划使用 32 位分片索引。编码器将所有数据组的逆变�
 [GF16 FFT 计划基准](docs/gf16-fft-final-pairs-2026-12-07.md)
 
 GF16 只有一个校验分片时，编码和恢复均以 64 KiB 为单位直接执行字节异或。恢复时对所有存活分片异或，可重建缺失的数据或校验分片。
-共享异或内核在处理 64 B 或 128 B 输出时使用固定长度的局部数组，完成后一次性写回。
+共享异或内核在处理 64 B 或 128 B 输出时使用固定长度的局部数组，完成后一次性写回。AArch64 的 256 B 输出也使用这个方式。
+[GF16 256 B 编解码基准](docs/gf16-fft-final-pairs-2026-12-07.md#256-byte-xor-on-aarch64-and-x86_64) ·
 [GF16 128 B 固定长度异或基准](docs/gf16-fft-final-pairs-2026-12-07.md#fixed-128-byte-xor-accumulation)
 处理其他输出大小时，每块首次写入可合并前四片输入。后续每次遍历在 x86_64 上最多累加四片，其他架构最多累加三片。
 当有两片或三片数据、分片大小为 128 B 至 4032 B 时，编码和单分片恢复均可一次遍历将异或结果直接写入输出。
 [GF16 短分片单路恢复基准](docs/gf16-fft-final-pairs-2026-12-07.md#direct-recovery-for-two-or-three-inputs) ·
 [GF16 两路与三路短分片编码基准](docs/gf16-fft-final-pairs-2026-12-07.md#direct-encoding-for-two-or-three-inputs) ·
 [GF16 x86_64 四路异或基准](docs/gf16-fft-final-pairs-2026-12-07.md#four-input-xor-on-x86_64) ·
-在 x86_64 的 `std` 构建中，至少四片输入的布局从 512 B 起启用 SIMD 分派，所有布局从 4 KiB 起启用。分派优先选择 AVX-512F 与 AVX-512BW，其次是 AVX2，最后使用可移植路径。
+在 x86_64 的 `std` 构建中，至少四片输入的布局从 256 B 起启用 SIMD 分派，所有布局从 4 KiB 起启用。分派优先选择 AVX-512F 与 AVX-512BW，其次是 AVX2，最后使用可移植路径。
 [GF16 短输出 SIMD 基准](docs/gf16-fft-final-pairs-2026-12-07.md#x86_64-simd-for-short-single-parity-outputs) ·
 [GF16 x86_64 AVX-512 基准](docs/gf16-fft-final-pairs-2026-12-07.md#avx-512-single-parity-xor-on-x86_64) ·
 [GF16 x86_64 AVX2 基准](docs/gf16-fft-final-pairs-2026-12-07.md#avx2-single-parity-xor-on-x86_64) ·

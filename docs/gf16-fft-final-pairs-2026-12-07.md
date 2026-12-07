@@ -884,3 +884,49 @@ Linux passed native library, destination, and alignment tests
 in `std` and `no_std`. macOS passed the workspace and `no_std`
 regressions. Both platforms matched published 9.0.0 parity bytes
 and passed bidirectional cross-decoding across 200 configurations.
+
+## 256-byte XOR on AArch64 and x86_64
+
+The shared Leopard GF16 single-parity kernel uses a fixed-size
+accumulator for 256-byte outputs on AArch64. On x86_64 with `std`,
+the existing AVX-512 and AVX2 dispatch starts at 256 B for four or
+more input shards. An all-architecture 256-byte fixed accumulator
+was tested first. It increased Linux `std` 16+1 recovery time by
+7.85%–12.96% in the paired runs, so x86_64 uses the SIMD path.
+
+Release probes compared against `9b285f57` with `simd-accel`
+and one worker. Linux x86_64 used Rust 1.100.0 and pinned the
+process to one logical CPU. The Linux host selected AVX-512.
+macOS ARM64 used Rust 1.100.1. Paired probes alternated ABBA and
+BAAB and checked output bytes. Each row passed the 5% elapsed
+and thread CPU drift gate on both sides.
+
+| 256 B workload | Linux x86_64 elapsed change | macOS ARM64 elapsed change |
+| --- | ---: | ---: |
+| `std` 16+1 encoding | −11.40% to −8.43% | −15.02% to −13.05% |
+| `std` 16+1 data recovery | −10.12% to −9.47% | −2.73% to −2.18% |
+| `std` 4+1 encoding | −1.46% to +2.98% | −7.69% to −6.27% |
+| `std` 4+1 data recovery | −5.40% to −4.21% | −0.70% to −0.06% |
+
+Independent 16+1, 256 B runs with `std` confirmed an 11.28%
+encoding reduction and a 4.80%–6.18% recovery reduction on Linux.
+The qualifying independent macOS runs reduced encoding time by
+10.76% and recovery time by 7.32%. Independent macOS `no_std`
+runs reduced encoding time by 11.14%–13.62% and recovery time by
+4.64%–5.06%. Runs with more than 5% drift were excluded.
+
+The paired Linux `std` 2+1, 256 B recovery control rose by
+10.35%–11.04%. The qualifying independent retest changed by
+−0.42%. The macOS paired `no_std` 16+1, 512 B encoding control
+ranged from −3.11% to +6.04%, and the independent retest measured
+−0.92% to −0.07%.
+
+Paired Linux `no_std` recovery showed increases for the 16+1
+64 B, 128 B, and 256 B controls. Qualified independent retests
+measured −4.87% at 64 B, −2.32% at 128 B, and −8.48% to −0.92%
+at 256 B. The changed dispatch is gated to `std` on x86_64.
+
+Linux passed native library, destination, and alignment tests in
+`std` and `no_std`. macOS passed the workspace suite and the
+`no_std` regressions. Both hosts matched published 9.0.0 parity
+bytes and passed bidirectional cross-decoding across 200 configurations.

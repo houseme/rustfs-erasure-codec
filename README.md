@@ -260,7 +260,9 @@ With one GF16 parity shard, encoding and recovery use direct bytewise XOR
 in 64 KiB chunks. Recovery XORs the surviving shards to reconstruct the
 missing data or parity shard.
 The shared XOR kernel accumulates 64- and 128-byte outputs locally and
-stores each completed block once.
+stores each completed block once. On AArch64 it also handles 256-byte
+outputs this way.
+[GF16 256-byte encoding and recovery benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#256-byte-xor-on-aarch64-and-x86_64) ·
 [GF16 fixed 128-byte XOR benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#fixed-128-byte-xor-accumulation)
 For other output sizes, each chunk can combine the first four input shards
 in its initial store. Later passes accumulate up to four inputs on x86_64
@@ -271,7 +273,7 @@ respective destinations in one pass.
 [GF16 short single-shard recovery benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#direct-recovery-for-two-or-three-inputs) ·
 [GF16 short two- and three-input encoding benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#direct-encoding-for-two-or-three-inputs) ·
 [GF16 x86_64 four-input XOR benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#four-input-xor-on-x86_64) ·
-On x86_64 with `std`, SIMD dispatch starts at 512 bytes when the layout
+On x86_64 with `std`, SIMD dispatch starts at 256 bytes when the layout
 has at least four inputs and at 4 KiB for any layout. The dispatch prefers
 AVX-512F with AVX-512BW, followed by AVX2 and the portable loop.
 [GF16 short-output SIMD benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#x86_64-simd-for-short-single-parity-outputs) ·

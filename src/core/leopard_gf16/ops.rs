@@ -201,9 +201,14 @@ pub(in crate::core) fn xor_shards<'a>(
         xor_fixed_shards(first, inputs, output, start);
         return;
     }
+    #[cfg(target_arch = "aarch64")]
+    if let Ok(output) = <&mut [u8; 256]>::try_from(&mut *output) {
+        xor_fixed_shards(first, inputs, output, start);
+        return;
+    }
     #[cfg(all(feature = "std", target_arch = "x86_64"))]
     if output.len() >= 4096
-        || (output.len() >= 512 && inputs.size_hint().1.is_some_and(|remaining| remaining >= 3))
+        || (output.len() >= 256 && inputs.size_hint().1.is_some_and(|remaining| remaining >= 3))
     {
         if std::is_x86_feature_detected!("avx512f") && std::is_x86_feature_detected!("avx512bw") {
             // SAFETY: Runtime detection confirmed both required AVX-512 features.
