@@ -154,25 +154,26 @@ fn invalid_inputs_do_not_resize_or_overwrite_the_workspace() {
             .unwrap()
     );
     let before = workspace.clone();
+    let mut mismatched = vec![vec![1; 128]; 6];
+    mismatched[5].pop();
     for (invalid, error) in [
         (vec![], Error::TooFewShards),
         (vec![vec![1; 128]; 5], Error::TooFewShards),
         (vec![vec![1; 128]; 7], Error::TooManyShards),
         (vec![vec![]; 6], Error::EmptyShard),
+        (mismatched, Error::IncorrectShardSize),
     ] {
+        assert_eq!(
+            codec.verify_with_workspace(&invalid, &mut workspace),
+            Err(error)
+        );
+        assert_eq!(workspace, before);
         assert_eq!(
             codec.verify_with_workspace_par(&invalid, &mut workspace),
             Err(error)
         );
         assert_eq!(workspace, before);
     }
-    let mut invalid = vec![vec![1; 128]; 6];
-    invalid[5].pop();
-    assert_eq!(
-        codec.verify_with_workspace_par(&invalid, &mut workspace),
-        Err(Error::IncorrectShardSize)
-    );
-    assert_eq!(workspace, before);
 }
 
 #[test]
@@ -234,14 +235,22 @@ fn workspace_follows_the_existing_parallel_and_leopard_dispatch() {
         parallel::<rustfs_erasure_codec::galois_8::Field>();
         parallel::<rustfs_erasure_codec::galois_16::Field>();
     });
-    for family in [CodecFamily::LeopardGF8, CodecFamily::LeopardGF16] {
+    for (family, parity) in [
+        (CodecFamily::LeopardGF8, 1),
+        (CodecFamily::LeopardGF8, 2),
+        (CodecFamily::LeopardGF16, 1),
+        (CodecFamily::LeopardGF16, 2),
+    ] {
         if family == CodecFamily::LeopardGF16 && cfg!(target_endian = "big") {
             continue;
         }
         let codec = rustfs_erasure_codec::galois_8::ReedSolomon::with_options(
             4,
-            2,
-            CodecOptions::builder().codec_family(family).build(),
+            parity,
+            CodecOptions::builder()
+                .codec_family(family)
+                .fast_one_parity(parity == 1)
+                .build(),
         )
         .unwrap();
         let mut shards = encoded(&codec, 128);
@@ -251,7 +260,7 @@ fn workspace_follows_the_existing_parallel_and_leopard_dispatch() {
                 .verify_with_workspace_par(&shards, &mut workspace)
                 .unwrap()
         );
-        shards[5][127] ^= 1;
+        shards.last_mut().unwrap()[127] ^= 1;
         assert!(
             !codec
                 .verify_with_workspace_par(&shards, &mut workspace)

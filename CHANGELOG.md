@@ -10,6 +10,8 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Reuse validated parity buffers in serial `VerifyWorkspace` verification
+  and in parallel Classic single-parity XOR verification.
 - Keep the Leopard multi-parity scratch buffer on the stack when
   serial verification needs at most 1 KiB of combined parity storage.
 - Use one contiguous parity scratch buffer for Leopard verification with the

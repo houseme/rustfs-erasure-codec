@@ -137,6 +137,11 @@ For repeated verification, prefer `verify_with_workspace(...)` or
 `verify_with_workspace_par(...)` to combine the existing parallel policy with
 reusable scratch for any supported field, including tower GF16. Keep one
 workspace per concurrent operation; it resizes for changed shard shapes.
+`verify_with_workspace` validates the supplied shards before preparing and
+using the parity buffers. `verify_with_workspace_par` also uses the prepared
+buffers directly for Classic single-parity XOR verification.
+[Workspace verification benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-validated-workspace-buffers)
+
 Leopard `verify` uses one contiguous parity scratch buffer. For a single
 64-byte parity shard or multiple parity shards totaling at most 1 KiB,
 the parity buffer lives on the stack. The same storage

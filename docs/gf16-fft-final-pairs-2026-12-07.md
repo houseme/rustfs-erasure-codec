@@ -2477,3 +2477,40 @@ GF16 16+4 at 256 KiB. All baseline groups and six paired
 comparisons qualified in the macOS retest reported in the table.
 The macOS retest of the GF8 576-byte control measured
 +2.39% to +3.84% elapsed.
+
+## Reuse validated workspace buffers
+
+`verify_with_workspace` checks the supplied shards before
+preparing parity storage and dispatches directly to the
+verifier. `verify_with_workspace_par` uses the same shortcut
+for Classic single-parity XOR verification. The public
+caller-buffer methods check the supplied scratch shape before
+regenerating parity.
+
+Native release probes compared against `7f53438d` with SIMD
+enabled, one codec job, and warm verification workspaces. Each
+probe validated the fixture and rejected a flipped parity byte
+before timing. Linux x86_64 used Rust 1.100.0 with affinity to one
+logical CPU. macOS ARM64 used Rust 1.100.1. The Linux table uses
+independently built binaries and five 75 ms windows per sample.
+The macOS table uses both builds in one process and five 35 ms
+windows per sample. Samples use the window median, with a 5%
+drift limit for A/A and same-side ABBA or BAAB comparisons.
+
+| Classic, 64 B per shard | Linux elapsed change | macOS process CPU change |
+| --- | ---: | ---: |
+| 8+1, `verify_with_workspace` | −5.81% to −5.64% | −17.53% to −9.57% |
+| 8+1, `verify_with_workspace_par` | −2.97% to −2.58% | −12.14% to −5.34% |
+
+macOS elapsed-time drift exceeded the limit during the final
+run. The CPU-time comparisons above passed their own drift
+checks. The independent Linux probe measured smaller changes
+than the same-process Linux probe, including on the
+caller-buffer control. The table uses the independent Linux
+results.
+
+The Linux Classic 16+4 parallel workspace control changed by
++1.19% to +1.62% elapsed. Independent Linux A/A drift exceeded
+5% in the short Leopard GF8 and GF16 controls. Across 64
+warmed calls on each host, the paired probe recorded zero
+allocation requests for both versions in the reported layouts.

@@ -151,14 +151,8 @@ impl<F: Field> ReedSolomon<F> {
         check_piece_count!(all => self, slices);
         check_slices!(multi => slices);
 
-        let slice_len = slices[0].as_ref().len();
-        if self.is_leopard_gf8_family() || self.is_leopard_gf16_family() {
-            workspace.prepare(self, slice_len);
-            return self.verify_leopard_with_buffer(slices, workspace.as_mut_shards());
-        }
-
-        workspace.prepare(self, slice_len);
-        self.verify_with_buffer(slices, workspace.as_mut_shards())
+        workspace.prepare(self, slices[0].as_ref().len());
+        self.verify_with_validated_buffer(slices, workspace.as_mut_shards())
     }
 
     /// Verify with the parallel policy and reusable parity scratch.
@@ -197,7 +191,12 @@ impl<F: Field> ReedSolomon<F> {
         check_slices!(multi => slices);
 
         workspace.prepare(self, slices[0].as_ref().len());
-        self.verify_with_buffer_par(slices, workspace.as_mut_shards())
+        let buffer = workspace.as_mut_shards();
+        if self.fast_one_parity_enabled() && !self.is_leopard_family() {
+            let (data, to_check) = slices.split_at(self.data_shard_count());
+            return self.check_classic_parity(data, to_check, buffer);
+        }
+        self.verify_with_buffer_par(slices, buffer)
     }
 
     /// Verify using a caller-provided scratch buffer.
@@ -209,7 +208,19 @@ impl<F: Field> ReedSolomon<F> {
         check_piece_count!(all => self, slices);
         check_piece_count!(parity_buf => self, buffer);
         check_slices!(multi => slices, multi => buffer);
+        self.verify_with_validated_buffer(slices, buffer)
+    }
 
+    // Callers validate the input shards and validate or prepare the parity buffer.
+    fn verify_with_validated_buffer<T, U>(
+        &self,
+        slices: &[T],
+        buffer: &mut [U],
+    ) -> Result<bool, Error>
+    where
+        T: AsRef<[F::Elem]>,
+        U: AsRef<[F::Elem]> + AsMut<[F::Elem]>,
+    {
         if self.is_leopard_gf8_family() || self.is_leopard_gf16_family() {
             return self.verify_leopard_with_buffer(slices, buffer);
         }
