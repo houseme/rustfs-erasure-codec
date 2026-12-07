@@ -81,12 +81,24 @@ fn fast_single_parity_uses_one_format_for_all_operations() {
 
 #[test]
 fn large_fast_single_parity_covers_unaligned_shards_and_a_short_tail() {
-    let len = 256 * 1024 + 13;
-    for count in [4, 8, 16] {
+    #[cfg(feature = "std")]
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+
+    for (count, len) in [
+        (4, 256 * 1024 + 13),
+        (8, 4 * 1024 * 1024 + 13),
+        (16, 256 * 1024 + 13),
+    ] {
         let codec = ReedSolomon::with_options(
             count,
             1,
-            CodecOptions::builder().fast_one_parity(true).build(),
+            CodecOptions::builder()
+                .fast_one_parity(true)
+                .max_parallel_jobs(2)
+                .build(),
         )
         .unwrap();
         let backing = data_shards(count, len + 2);
@@ -105,8 +117,7 @@ fn large_fast_single_parity_covers_unaligned_shards_and_a_short_tail() {
         #[cfg(feature = "std")]
         {
             parity[1..=len].fill(0);
-            codec
-                .encode_sep_par(&data, &mut [&mut parity[1..=len]])
+            pool.install(|| codec.encode_sep_par(&data, &mut [&mut parity[1..=len]]))
                 .unwrap();
             assert_eq!(&parity[1..=len], expected.as_slice());
             assert_eq!([parity[0], parity[len + 1]], [0xa5; 2]);

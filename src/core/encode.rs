@@ -911,6 +911,40 @@ impl<F: Field> ReedSolomon<F> {
         true
     }
 
+    #[cfg(feature = "std")]
+    #[inline(never)]
+    fn try_encode_parallel_blocked_xor<T: AsRef<[F::Elem]>, U: AsMut<[F::Elem]>>(
+        &self,
+        data: &[T],
+        parity: &mut [U],
+        shard_len: usize,
+    ) -> bool {
+        use super::leopard_gf16::ops::xor_shards;
+        use rayon::prelude::*;
+
+        let decision = self.parallel_policy(shard_len, 1);
+        if !decision.use_parallel || rayon::current_num_threads() < 2 {
+            return false;
+        }
+        let Ok(mut views) = ByteShardViews::<[&[u8]; 16], [&mut [u8]; 1]>::prepare::<F, _, _>(
+            data, parity, shard_len,
+        ) else {
+            return false;
+        };
+        // Two cache-aligned jobs limit contention on the input streams.
+        let group_len = shard_len
+            .div_ceil(2)
+            .next_multiple_of(CODE_SLICE_DEFAULT_CHUNK_BYTES);
+        let inputs = &views.data;
+        views.parity[0]
+            .par_chunks_mut(group_len)
+            .enumerate()
+            .for_each(|(index, chunk)| {
+                xor_shards(inputs.iter().copied(), chunk, index * group_len);
+            });
+        true
+    }
+
     /// Encode one data shard into all parity shards.
     ///
     /// Not supported for Leopard codec families.
@@ -1282,6 +1316,15 @@ impl<F: Field> ReedSolomon<F> {
         }
 
         if self.fast_one_parity_enabled() {
+            if cfg!(any(target_arch = "aarch64", target_arch = "x86_64")) && F::ORDER == 256 {
+                let shard_len = data[0].as_ref().len();
+                if shard_len >= 4 * 1024 * 1024
+                    && (4..=16).contains(&data.len())
+                    && self.try_encode_parallel_blocked_xor(data, parity, shard_len)
+                {
+                    return Ok(());
+                }
+            }
             self.encode_fast_one_parity(data, parity);
             return Ok(());
         }

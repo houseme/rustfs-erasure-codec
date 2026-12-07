@@ -2650,3 +2650,34 @@ The macOS retest of 4+1 at 1 MiB showed a 46.61% process CPU
 time reduction in the order that passed the CPU drift checks.
 Each platform recorded zero heap allocations per call over
 64 warmed encodes in the reported workloads.
+
+## Parallelize large Classic single-parity XOR
+
+Classic `encode_sep_par` and `encode_par` can split one parity
+output between two Rayon tasks. The path requires the existing
+blocked XOR layout and byte views, a shard of at least 4 MiB,
+and permission for two jobs from both the codec's parallel
+policy and the active pool. Each task runs the blocked kernel
+over a disjoint output range. The encoder rounds the split
+up to 64 KiB and the final range handles the tail.
+
+Native release probes compared against `d43d8005` with SIMD
+enabled. Linux used independently built binaries and macOS
+repeated the 4 MiB cases with both builds in the same process.
+Each probe checked parity against a scalar reference. The
+parallel workloads ran in a four-worker Rayon pool. Linux
+x86_64 used Rust 1.100.0 with affinity to eight logical CPUs.
+macOS ARM64 used Rust 1.100.1. Each sample uses the median of
+five 75 ms windows. The A/A baseline and same-side ABBA or BAAB
+comparisons use a 5% drift limit.
+
+| Classic parallel encoding, 4 MiB per shard | Linux elapsed change | Linux process CPU change | macOS elapsed change | macOS process CPU change |
+| --- | ---: | ---: | ---: | ---: |
+| 8+1 | −43.11% to −42.66% | +23.19% to +24.18% | A/A drift exceeded 5% | A/A drift exceeded 5% |
+| 16+1 | −35.78% to −35.34% | +30.82% to +31.41% | −44.32% to −32.35% | +10.65% to +36.11% |
+
+In the Linux threshold controls, the 8+1 elapsed change was
+−0.66% to +0.03% at 1 MiB and −1.11% to −0.56% at 2 MiB.
+The Linux 8+1 one-worker control at 4 MiB ranged from −3.50%
+to +4.43% elapsed. At 64 B, the Linux 8+1 control increased by
+2.43%–2.48% elapsed.

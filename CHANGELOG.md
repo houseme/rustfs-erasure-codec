@@ -10,6 +10,8 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Split eligible Classic single-parity byte shards of at least 4 MiB
+  across two XOR tasks in the parallel encoder.
 - Reuse the blocked XOR kernel for large Classic single-parity byte shards
   on x86_64 and AArch64.
 - Copy Classic 1+1 parity directly in the serial matrix encoder when

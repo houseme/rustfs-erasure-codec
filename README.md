@@ -584,6 +584,10 @@ On x86_64 and AArch64, Classic `fast_one_parity` uses blocked XOR
 for 4–16 data shards of at least 256 KiB when the field provides
 validated GF8 byte views.
 [Large Classic XOR benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#block-large-classic-single-parity-xor)
+`encode_sep_par` and `encode_par` split eligible parity shards of at
+least 4 MiB across two Rayon tasks when the codec policy and active pool
+both allow two jobs.
+[Parallel Classic XOR benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-large-classic-single-parity-xor)
 
 Classic inverse caches have an 8 MiB default accounting budget per codec in
 addition to their entry limit. `inversion_cache_max_bytes(0)` selects that default;
