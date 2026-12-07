@@ -1499,6 +1499,8 @@ fn dit4_decode_at_16<const FORWARD: bool>(
     // Decode plans include every lane of each butterfly, including initialized padding.
     let lanes = work.lanes_mut(block.r()..block.r() + 4 * block.dist());
     let base = lanes.as_mut_ptr();
+    #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+    let fuse_radix4 = size >= super::mul_simd::MIN_RADIX4_NEON_LANE_LEN && size.is_multiple_of(16);
     for i in 0..block.dist() {
         // SAFETY: The checked block contains four groups of dist lanes. Each
         // slice starts within a different group, and size fits within a lane.
@@ -1512,6 +1514,16 @@ fn dit4_decode_at_16<const FORWARD: bool>(
             )
         };
         if FORWARD {
+            #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+            if fuse_radix4
+                && super::mul_simd::try_radix4_neon::<false>(
+                    [a, b, c, d],
+                    [block.log_m01, block.log_m23, block.log_m02],
+                    tables,
+                )
+            {
+                continue;
+            }
             fft_dit4_16(
                 a,
                 b,
@@ -1523,6 +1535,16 @@ fn dit4_decode_at_16<const FORWARD: bool>(
                 tables,
             );
         } else {
+            #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+            if fuse_radix4
+                && super::mul_simd::try_radix4_neon::<true>(
+                    [a, b, c, d],
+                    [block.log_m01, block.log_m23, block.log_m02],
+                    tables,
+                )
+            {
+                continue;
+            }
             ifft_dit4_16(
                 a,
                 b,

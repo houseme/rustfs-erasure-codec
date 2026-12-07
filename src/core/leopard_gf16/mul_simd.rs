@@ -275,6 +275,29 @@ pub(super) fn try_butterfly_neon<const INVERSE: bool>(
 }
 
 #[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+pub(super) const MIN_RADIX4_NEON_LANE_LEN: usize = 4096; // 8 KiB per lane.
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
+pub(super) fn try_radix4_neon<const INVERSE: bool>(
+    lanes: [&mut [u16]; 4],
+    logs: [u16; 3],
+    tables: &LeopardGf16Tables,
+) -> bool {
+    let n = lanes[0].len();
+    if n < MIN_RADIX4_NEON_LANE_LEN
+        || !n.is_multiple_of(16)
+        || lanes[1..].iter().any(|lane| lane.len() != n)
+    {
+        return false;
+    }
+    let nibble = logs.map(|log| (log != u16::MAX).then(|| NibbleTables16::build_neon(log, tables)));
+    // SAFETY: NEON is baseline on AArch64. The slices are disjoint and
+    // have equal lengths divisible by 16.
+    unsafe { aarch64::radix4_neon::<INVERSE>(lanes, nibble.each_ref().map(Option::as_ref)) };
+    true
+}
+
+#[cfg(all(target_arch = "aarch64", target_endian = "little"))]
 pub(super) fn try_butterfly_pair_neon<const INVERSE: bool>(
     x0: &mut [u16],
     y0: &mut [u16],
@@ -571,9 +594,9 @@ mod aarch64 {
     use super::{LeopardGf16Tables, NibbleTables16, PAIRED_NEON_LEN, mulgf16_tabled_scalar};
     use crate::core::leopard_gf16::ops::add_mod16;
     use core::arch::aarch64::{
-        vandq_u8, vandq_u16, vdupq_n_u8, vdupq_n_u16, veorq_u8, veorq_u16, vld1q_u8, vld1q_u16,
-        vmovn_high_u16, vmovn_u16, vqtbl1q_u8, vshrn_high_n_u16, vshrn_n_u16, vshrq_n_u8, vst1q_u8,
-        vuzp1q_u8, vuzp2q_u8, vzip1q_u8, vzip2q_u8,
+        uint8x16_t, vandq_u8, vandq_u16, vdupq_n_u8, vdupq_n_u16, veorq_u8, veorq_u16, vld1q_u8,
+        vld1q_u16, vmovn_high_u16, vmovn_u16, vqtbl1q_u8, vshrn_high_n_u16, vshrn_n_u16,
+        vshrq_n_u8, vst1q_u8, vuzp1q_u8, vuzp2q_u8, vzip1q_u8, vzip2q_u8,
     };
 
     #[target_feature(enable = "neon")]
@@ -616,6 +639,91 @@ mod aarch64 {
             }
         }
         NibbleTables16 { lo, hi }
+    }
+
+    type Planes = [uint8x16_t; 2];
+
+    #[inline]
+    #[target_feature(enable = "neon")]
+    unsafe fn butterfly_planes<const INVERSE: bool>(
+        x: &mut Planes,
+        y: &mut Planes,
+        table: Option<&NibbleTables16>,
+    ) {
+        if INVERSE {
+            y[0] = veorq_u8(y[0], x[0]);
+            y[1] = veorq_u8(y[1], x[1]);
+        }
+        if let Some(t) = table {
+            let mask = vdupq_n_u8(0x0f);
+            let n0 = vandq_u8(y[0], mask);
+            let n1 = vshrq_n_u8::<4>(y[0]);
+            let n2 = vandq_u8(y[1], mask);
+            let n3 = vshrq_n_u8::<4>(y[1]);
+            for (dst, table) in x.iter_mut().zip([&t.lo, &t.hi]) {
+                // SAFETY: Each entry in table holds a full 16-byte vector.
+                unsafe {
+                    *dst = veorq_u8(
+                        *dst,
+                        veorq_u8(
+                            veorq_u8(
+                                vqtbl1q_u8(vld1q_u8(table[0].as_ptr()), n0),
+                                vqtbl1q_u8(vld1q_u8(table[1].as_ptr()), n1),
+                            ),
+                            veorq_u8(
+                                vqtbl1q_u8(vld1q_u8(table[2].as_ptr()), n2),
+                                vqtbl1q_u8(vld1q_u8(table[3].as_ptr()), n3),
+                            ),
+                        ),
+                    );
+                }
+            }
+        }
+        if !INVERSE {
+            y[0] = veorq_u8(y[0], x[0]);
+            y[1] = veorq_u8(y[1], x[1]);
+        }
+    }
+
+    #[target_feature(enable = "neon")]
+    pub(super) unsafe fn radix4_neon<const INVERSE: bool>(
+        lanes: [&mut [u16]; 4],
+        [t01, t23, t02]: [Option<&NibbleTables16>; 3],
+    ) {
+        let [a, b, c, d] = lanes.map(|lane| lane.as_chunks_mut::<16>().0);
+        for (((a, b), c), d) in a.iter_mut().zip(b).zip(c).zip(d) {
+            // SAFETY: Each block holds exactly 32 bytes. The four blocks
+            // are disjoint, and each pair applies the existing butterfly order.
+            unsafe {
+                let pointers = [
+                    a.as_mut_ptr(),
+                    b.as_mut_ptr(),
+                    c.as_mut_ptr(),
+                    d.as_mut_ptr(),
+                ]
+                .map(|ptr| ptr.cast::<u8>());
+                let [mut a, mut b, mut c, mut d] = pointers.map(|ptr| {
+                    let lo = vld1q_u8(ptr);
+                    let hi = vld1q_u8(ptr.add(16));
+                    [vuzp1q_u8(lo, hi), vuzp2q_u8(lo, hi)]
+                });
+                if INVERSE {
+                    butterfly_planes::<true>(&mut a, &mut b, t01);
+                    butterfly_planes::<true>(&mut c, &mut d, t23);
+                    butterfly_planes::<true>(&mut b, &mut d, t02);
+                    butterfly_planes::<true>(&mut a, &mut c, t02);
+                } else {
+                    butterfly_planes::<false>(&mut a, &mut c, t02);
+                    butterfly_planes::<false>(&mut b, &mut d, t02);
+                    butterfly_planes::<false>(&mut a, &mut b, t01);
+                    butterfly_planes::<false>(&mut c, &mut d, t23);
+                }
+                for (ptr, [lo, hi]) in pointers.into_iter().zip([a, b, c, d]) {
+                    vst1q_u8(ptr, vzip1q_u8(lo, hi));
+                    vst1q_u8(ptr.add(16), vzip2q_u8(lo, hi));
+                }
+            }
+        }
     }
 
     /// NEON kernel: 16 `u16` elements (32 interleaved bytes) per iteration.
@@ -1649,6 +1757,55 @@ fn neon_butterflies_match_scalar_for_every_multiplier() {
             }
             assert_eq!(x, expected_x, "x log={log_m} len={len} inverse={inverse}");
             assert_eq!(y, expected_y, "y log={log_m} len={len} inverse={inverse}");
+        }
+    }
+}
+
+#[cfg(all(test, target_arch = "aarch64", target_endian = "little"))]
+#[test]
+fn neon_radix4_decode_matches_unfused_butterflies() {
+    use super::ops::{fft_dit4_16, ifft_dit4_16};
+
+    let tables = super::init_leopard_gf16_tables();
+    let original: [[u16; 4114]; 4] = core::array::from_fn(|lane| {
+        core::array::from_fn(|i| (11 + lane * 2917 + i * (5309 + lane * 17)) as u16)
+    });
+    for len in [4095usize, 4096, 4097, 4112] {
+        let eligible = len >= 4096 && len.is_multiple_of(16);
+        for mask in 0..8 {
+            let logs = core::array::from_fn(|i| {
+                if mask & (1 << i) == 0 {
+                    [0, 2048, 65534][i]
+                } else {
+                    u16::MAX
+                }
+            });
+            for inverse in [false, true] {
+                let (mut actual, mut expected) = (original, original);
+                let [a, b, c, d] = &mut actual;
+                let lanes = [a, b, c, d].map(|lane| &mut lane[1..1 + len]);
+                let used = if inverse {
+                    try_radix4_neon::<true>(lanes, logs, tables)
+                } else {
+                    try_radix4_neon::<false>(lanes, logs, tables)
+                };
+                assert_eq!(used, eligible);
+
+                if eligible {
+                    let [a, b, c, d] = &mut expected;
+                    let [a, b, c, d] = [a, b, c, d].map(|lane| &mut lane[1..1 + len]);
+                    let [m01, m23, m02] = logs;
+                    if inverse {
+                        ifft_dit4_16(a, b, c, d, m01, m23, m02, tables);
+                    } else {
+                        fft_dit4_16(a, b, c, d, m01, m23, m02, tables);
+                    }
+                }
+                assert!(
+                    actual == expected,
+                    "len={len} logs={logs:?} inverse={inverse}"
+                );
+            }
         }
     }
 }

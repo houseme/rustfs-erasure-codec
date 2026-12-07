@@ -68,6 +68,8 @@ All notable changes to this project are documented in this file.
 - Reuse one GF16 lookup table for the two same-coefficient butterflies in
   each little-endian AArch64 radix-4 block. For 64-byte lanes, load the table
   into NEON registers once for both butterflies.
+- Fuse both radix-4 butterfly layers in little-endian AArch64 GF16
+  recovery for work lanes of at least 8 KiB.
 - Cache the 16 fixed GF16 basis logarithms during little-endian AArch64
   table initialization. Generate each GF16 nibble table with NEON XOR
   and store its two byte planes in full vectors.

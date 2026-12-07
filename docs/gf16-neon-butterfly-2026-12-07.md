@@ -106,3 +106,44 @@ drift gate for both elapsed and thread CPU time.
 | `no_std` | 16+8 recovery, 64 B | 7.963 | 7.893 | −0.87% | −0.84% |
 | `no_std` | 16+8 recovery, 1 MiB | 6736.806 | 6770.746 | +0.50% | +0.50% |
 | `no_std` | 16,378+8 cold recovery, 64 B | 4973.641 | 4586.340 | −7.79% | −7.77% |
+
+## Fused radix-4 recovery for large work lanes
+
+On little-endian AArch64, GF16 recovery processes four work lanes
+through both radix-4 butterfly layers before storing them. Each
+iteration splits 16 elements per lane into low and high bytes,
+applies the butterflies in their existing order, and rejoins the
+bytes for the final store. A modulus sentinel uses the existing XOR
+operation. The fused pass applies to work lanes of at least 8 KiB
+and requires a whole number of 16-element vectors. Shorter and
+partial-vector lanes use the existing butterflies.
+
+The macOS ARM64 probe compared baseline `6949f05a` and the candidate
+using Rust 1.100.1, the ABBA/BAAB procedure above, and one worker.
+Both variants checked the output bytes. Times are mean microseconds
+per operation. Each reported row passed the 5% drift gate for
+elapsed and thread CPU time. The 64 B, 256 B, and 4 KiB recovery cases
+exercise the dispatch below the fused kernel threshold.
+
+| Build | Workload | Baseline µs | Candidate µs | Elapsed change | Thread CPU change |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `std` | 16+8 recovery, 1 MiB | 6481.255 | 5977.483 | −7.77% | −7.75% |
+| `std` | 16+8 recovery, 64 B | 1.031 | 1.044 | +1.25% | +1.25% |
+| `std` | 16+8 recovery, 256 B | 2.041 | 2.066 | +1.21% | +1.24% |
+| `std` | 16+8 recovery, 4 KiB | 21.144 | 21.001 | −0.68% | −0.65% |
+| `std` | 16+8 recovery, 8 KiB | 46.252 | 44.282 | −4.26% | −4.25% |
+| `std` | 16,378+8 cold recovery, 64 B | 1412.247 | 1427.797 | +1.10% | +1.10% |
+| `std` | 40+16 recovery, 64 KiB | 981.550 | 900.807 | −8.23% | −8.19% |
+| `std` | 15+7 recovery, 64 KiB + 64 B | 400.631 | 370.526 | −7.51% | −7.49% |
+| `std` | 16+8 encoding, 1 MiB | 2142.148 | 2139.864 | −0.11% | −0.11% |
+| `std` | 16+8 encoding, 64 B | 0.382 | 0.375 | −1.86% | −1.85% |
+| `no_std` | 16+8 recovery, 1 MiB | 6496.051 | 6028.591 | −7.20% | −7.18% |
+| `no_std` | 16+8 recovery, 64 B | 6.418 | 6.096 | −5.01% | −5.01% |
+| `no_std` | 16+8 recovery, 256 B | 7.396 | 7.130 | −3.60% | −3.61% |
+| `no_std` | 16+8 recovery, 4 KiB | 27.861 | 27.593 | −0.96% | −0.93% |
+| `no_std` | 16+8 recovery, 8 KiB | 53.783 | 52.272 | −2.81% | −2.83% |
+| `no_std` | 16,378+8 cold recovery, 64 B | 2585.027 | 1749.832 | −32.31% | −32.31% |
+| `no_std` | 40+16 recovery, 64 KiB | 997.036 | 916.847 | −8.04% | −8.02% |
+| `no_std` | 15+7 recovery, 64 KiB + 64 B | 418.701 | 389.199 | −7.05% | −7.05% |
+| `no_std` | 16+8 encoding, 1 MiB | 2116.183 | 2110.234 | −0.28% | −0.20% |
+| `no_std` | 16+8 encoding, 64 B | 0.453 | 0.453 | −0.05% | −0.04% |
