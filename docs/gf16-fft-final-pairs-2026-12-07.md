@@ -1430,3 +1430,44 @@ destination, and alignment tests in `std` and `no_std`. macOS
 passed the workspace and `no_std` suites. Both platforms matched
 published 9.0.0 parity bytes and passed bidirectional cross-decoding
 across 200 configurations.
+
+## Inline job storage for multiple destinations
+
+Multi-destination Leopard recovery stores up to four job ranges
+and sixteen output slices inline. A larger job or slice buffer
+uses heap storage. The scheduler keeps the same boundaries
+and destination order.
+
+Release probes compared against `b3ec25be` using GF16,
+`simd-accel`, and dedicated Rayon pools. Linux x86_64 used Rust
+1.100.0 and a process restricted to four logical CPUs. macOS ARM64
+used Rust 1.100.1. Both hosts checked the recovered bytes and
+measured the same allocation counts. The probe counted allocations
+and reallocations across 64 warmed calls, reported per call.
+
+| GF16 multi-destination recovery | Workers | Requests before | Requests after |
+| --- | ---: | ---: | ---: |
+| 8+2, 64 KiB + 64 B, two targets | 2 | 4 | 2 |
+| 16+4, 256 KiB, two targets | 4 | 4 | 2 |
+| 16+4, 256 KiB, four targets | 4 | 6 | 4 |
+| 16+8, 256 KiB, six targets | 4 | 9 | 8 |
+| 16+4, 512 KiB, two targets | 8 | 4 | 3 |
+| 16+4, 576 KiB + 64 B, two targets, 128 KiB minimum per job | 4 | 4 | 2 |
+
+The eight-worker case was measured for allocations. Independent
+timing executables used ABBA and BAAB with a 5% same-side
+elapsed and process CPU drift limit. At four workers with two
+targets and 256 KiB shards, elapsed time fell by 0.23%–0.26%
+on Linux and 0.72%–0.82% on macOS. Across the measured
+multi-destination cases, Linux changes ranged from −2.14% to
++1.26% and macOS changes were within 1%.
+
+The single-destination control used one allocation request per call
+in both builds. The qualifying Linux timing retests for that control
+increased by 0.31%–4.26%. The macOS timing controls ranged from
+−0.88% to −0.44%.
+
+Linux passed the native library, destination, and alignment suites
+with `std` and `no_std`. macOS passed the workspace and `no_std`
+suites. Both hosts matched published 9.0.0 parity bytes and passed
+bidirectional cross-decoding across 200 configurations.

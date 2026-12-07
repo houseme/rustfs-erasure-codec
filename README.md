@@ -309,7 +309,9 @@ shards, recovery reuses the Leopard encoder. Multi-chunk recovery follows the
 codec's parallel job limits and minimum sizes. For one destination, the
 scheduler hands disjoint output slices directly to Rayon, including when a
 minimum job size is configured. With multiple destinations, one buffer
-holds the output slices for all jobs.
+holds the output slices for all jobs. The scheduler stores up to four
+job ranges and sixteen output slices inline.
+[Leopard inline job storage benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#inline-job-storage-for-multiple-destinations) ·
 [Leopard multi-destination benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#shared-slice-storage-for-multiple-destinations) ·
 [Leopard parallel recovery benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#single-destination-recovery-with-a-job-size-minimum)
 Selective recovery writes only

@@ -456,13 +456,16 @@ impl DecodeParallelism {
             );
         }
 
+        const INLINE_JOBS: usize = 4;
+        const INLINE_OUTPUTS: usize = 4;
         let output_count = outputs.len();
-        let mut remaining: SmallVec<[_; 4]> = outputs
+        let mut remaining: SmallVec<[_; INLINE_OUTPUTS]> = outputs
             .iter_mut()
             .map(|(_, output)| &mut **output)
             .collect();
-        let mut groups = Vec::with_capacity(jobs);
-        let mut slices = Vec::with_capacity(jobs.saturating_mul(output_count));
+        let mut groups: SmallVec<[_; INLINE_JOBS]> = SmallVec::with_capacity(jobs);
+        let mut slices: SmallVec<[_; INLINE_JOBS * INLINE_OUTPUTS]> =
+            SmallVec::with_capacity(jobs.saturating_mul(output_count));
         let mut start = 0;
         while start < shard_bytes {
             let index = groups.len();
@@ -484,13 +487,13 @@ impl DecodeParallelism {
         }
         Some(if output_count == 0 {
             groups
-                .into_par_iter()
-                .try_for_each(|(start, end)| run(start, end, &mut []))
+                .par_iter()
+                .try_for_each(|&(start, end)| run(start, end, &mut []))
         } else {
             groups
-                .into_par_iter()
+                .par_iter()
                 .zip(slices.par_chunks_mut(output_count))
-                .try_for_each(|((start, end), outputs)| run(start, end, outputs))
+                .try_for_each(|(&(start, end), outputs)| run(start, end, outputs))
         })
     }
 }
