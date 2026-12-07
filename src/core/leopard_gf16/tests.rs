@@ -1074,23 +1074,31 @@ fn single_parity_recovery_validates_before_writing() {
 }
 
 #[test]
-fn xor_shards_single_block_uses_the_requested_range() {
-    let inputs: [[u8; 192]; 17] = core::array::from_fn(|shard| {
-        core::array::from_fn(|byte| (shard * 37 + byte * 19 + shard * byte / 13) as u8)
-    });
-    for count in [1, 2, 17] {
-        let mut output = [0xa5; 66];
-        super::ops::xor_shards(
-            inputs[..count].iter().map(|input| input.as_slice()),
-            &mut output[1..65],
-            64,
-        );
-        let expected: [u8; 64] = core::array::from_fn(|byte| {
-            inputs[..count]
-                .iter()
-                .fold(0, |sum, input| sum ^ input[64 + byte])
-        });
-        assert_eq!(&output[1..65], &expected);
-        assert_eq!([output[0], output[65]], [0xa5; 2]);
+fn xor_shards_uses_the_requested_range() {
+    let inputs: Vec<Vec<u8>> = (0..17)
+        .map(|shard| {
+            (0..65_664)
+                .map(|byte| (shard * 37 + byte * 19 + shard * byte / 13) as u8)
+                .collect()
+        })
+        .collect();
+    for len in [64, 128, 65_600] {
+        for count in [1, 2, 3, 4, 5, 17] {
+            let mut output = vec![0xa5; len + 2];
+            super::ops::xor_shards(
+                inputs[..count].iter().map(Vec::as_slice),
+                &mut output[1..len + 1],
+                64,
+            );
+            let expected: Vec<u8> = (64..64 + len)
+                .map(|byte| {
+                    inputs[..count]
+                        .iter()
+                        .fold(0, |sum, input| sum ^ input[byte])
+                })
+                .collect();
+            assert_eq!(&output[1..len + 1], expected.as_slice());
+            assert_eq!([output[0], output[len + 1]], [0xa5; 2]);
+        }
     }
 }

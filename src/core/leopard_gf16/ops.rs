@@ -193,8 +193,17 @@ pub(in crate::core) fn xor_shards<'a>(
         let offset = start + index * chunk_bytes;
         let range = offset..offset + chunk.len();
         chunk.copy_from_slice(&first[range.clone()]);
-        for input in inputs.clone() {
-            slice_xor_bytes(chunk, &input[range.clone()]);
+        // Accumulate two inputs with one pass over the destination.
+        let mut sources = inputs.clone();
+        while let Some(first) = sources.next() {
+            let first = &first[range.clone()];
+            if let Some(second) = sources.next() {
+                for ((dst, a), b) in chunk.iter_mut().zip(first).zip(&second[range.clone()]) {
+                    *dst ^= *a ^ *b;
+                }
+            } else {
+                slice_xor_bytes(chunk, first);
+            }
         }
     }
 }

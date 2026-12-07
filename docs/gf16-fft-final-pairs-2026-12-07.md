@@ -491,3 +491,33 @@ Two independent runs of the `std` 1,024+1 encode exceeded the
 drift limit. Its table row uses the paired measurement.
 The separate `std` 16+8 encoding control at 64 B changed by +2.34%.
 The separate `std` 16+1 recovery control at 1 MiB changed by −0.96%.
+
+## Paired input XOR for larger destinations
+
+Single-parity encoding and recovery now update each large destination
+chunk once for every two input shards. The first shard initializes
+the chunk, and an unpaired remaining input uses one final XOR pass.
+Processing stays within 64 KiB chunks, including a short final chunk.
+
+The macOS ARM64 probes compared baseline `b430cca0` and the candidate
+using Rust 1.100.1 release builds with `simd-accel` and one worker.
+The paired probe alternated ABBA and BAAB batches and verified
+parity and recovered bytes. The separate executables used identical
+source and target paths. The table reports mean microseconds per
+operation for runs within the 5% same-side drift gate.
+
+| Build | Workload | Baseline µs | Candidate µs | Elapsed change |
+| --- | --- | ---: | ---: | ---: |
+| `std` | 16+1 encoding, 4 KiB, paired | 0.899 | 0.643 | −28.45% |
+| `std` | 16+1 encoding, 1 MiB, separate | 320.000 | 250.546 | −21.70% |
+| `std` | 32+1 encoding, 1 MiB, paired | 701.292 | 551.893 | −21.30% |
+| `std` | 16+1 recovery, 1 MiB, paired | 393.952 | 330.461 | −16.12% |
+| `std` | 16+1 recovery, 1 MiB, separate | 387.094 | 302.176 | −21.94% |
+| `no_std` | 16+1 encoding, 1 MiB, paired | 341.787 | 270.364 | −20.90% |
+| `no_std` | 16+1 recovery, 1 MiB, separate | 366.788 | 299.850 | −18.25% |
+| `no_std` | 16+1 recovery, 64 KiB + 64 B, paired | 22.792 | 18.059 | −20.76% |
+
+Both independent `no_std` 1 MiB encoding trials exceeded the drift
+gate. A second separate `std` recovery trial also exceeded the gate.
+The `no_std` 16+1, 64 B encoding control changed by +2.75% in the
+paired probe and −0.26% in separate executables.
