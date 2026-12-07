@@ -2582,3 +2582,39 @@ allocation request.
 The Classic 8+1, 64-byte control exceeded the drift limit in
 the initial comparisons and the repeat run. The table uses
 the cases that passed the paired drift checks.
+
+## Copy small Classic parity shards directly
+
+The Classic 1+1 serial matrix encoder copies the data shard
+when the effective parity coefficient is one and the shard
+has at most 16,384 elements. The fast path covers one serial
+coding chunk. Larger shards use the cache-blocked encoder.
+
+Native release probes compared against `5a30a5b9` with SIMD
+enabled and one codec job. Independently built binaries encoded
+the same input and checked the output against scalar matrix
+arithmetic before and after timing. Linux x86_64 used Rust
+1.100.0 and affinity to one logical CPU. macOS ARM64 used Rust
+1.100.1. Each sample uses the median of five 75 ms windows.
+A/A and same-side ABBA or BAAB comparisons use a 5% drift limit.
+
+| Classic encoding workload | Linux elapsed change | macOS process CPU change |
+| --- | ---: | ---: |
+| 1+1, 256 B, serial | −52.17% | −41.60% |
+| 1+1, 16 KiB, serial | −3.95% | −3.92% to −2.79% |
+| 1+1, 4 MiB, serial | −2.29% to +3.73% | A/A CPU drift exceeded 5% |
+| Cauchy 1+3, 256 B, serial control | +5.10% to +8.65% | +3.41% |
+| 8+1, 64 B, parallel API control | −2.85% to −1.03% | −1.55% to +0.72% |
+
+The macOS 256-byte wall-clock comparisons exceeded the drift
+limit. Its qualifying CPU comparison showed the reduction
+above. The macOS 16 KiB elapsed time fell by 2.57%–3.07%.
+The qualifying Linux 256-byte and 16 KiB comparisons each
+came from one order. An earlier full-shard-copy trial at 4 MiB
+increased Linux elapsed time by 15.57%. The final chunk limit
+uses the cache-blocked matrix path at that size.
+
+Both versions made zero heap allocation requests across 64
+warmed calls in the reported layouts. The Linux Cauchy
+control starts at roughly 18–19 ns per call, so the measured
+increase corresponds to roughly 1–2 ns.

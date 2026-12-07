@@ -596,12 +596,21 @@ fn ordinary_verify_reserves_only_the_known_wide_view_count() {
 }
 
 #[test]
-fn classic_verification_compares_only_identity_copies_directly() {
+fn classic_single_data_paths_respect_parity_coefficients() {
     fn check<F: Field>()
     where
         F::Elem: Send + Sync,
     {
-        let identity = ReedSolomon::<F>::new(1, 3).unwrap();
+        let single = ReedSolomon::<F>::new(1, 1).unwrap();
+        let weighted =
+            ReedSolomon::<F>::with_custom_matrix(1, 1, &[vec![F::nth(2)]], CodecOptions::default())
+                .unwrap();
+        let identity = ReedSolomon::<F>::with_options(
+            1,
+            3,
+            CodecOptions::builder().max_parallel_jobs(1).build(),
+        )
+        .unwrap();
         let mixed = ReedSolomon::<F>::with_custom_matrix(
             1,
             3,
@@ -609,11 +618,35 @@ fn classic_verification_compares_only_identity_copies_directly() {
             CodecOptions::builder().max_parallel_jobs(1).build(),
         )
         .unwrap();
-        let len = 64 * 1024 + 3;
-        for (codec, copies) in [(identity, true), (mixed, false)] {
+        let len = 16 * 1024;
+        for (codec, copies) in [
+            (single, true),
+            (weighted, false),
+            (identity, true),
+            (mixed, false),
+        ] {
             let mut shards = encoded(&codec, len);
             let expected_parity = shards[1..].to_vec();
-            assert_eq!(shards[2] == shards[0], copies);
+            for (index, output) in expected_parity.iter().enumerate() {
+                let coefficient = codec.encoding_format().matrix_row(index + 1).unwrap()[0];
+                assert!(
+                    output
+                        .iter()
+                        .copied()
+                        .eq(shards[0].iter().map(|&value| F::mul(coefficient, value)))
+                );
+            }
+            let mut output = vec![vec![F::zero(); len]; codec.parity_shard_count()];
+            codec.encode_sep(&shards[..1], &mut output).unwrap();
+            assert_eq!(output, expected_parity);
+            output.last_mut().unwrap().pop();
+            let before = output.clone();
+            assert_eq!(
+                codec.encode_sep(&shards[..1], &mut output),
+                Err(Error::IncorrectShardSize)
+            );
+            assert_eq!(output, before);
+            assert_eq!(shards[1..].iter().all(|row| row == &shards[0]), copies);
 
             let (serial, serial_allocations) = measure(|| codec.verify(&shards));
             let (parallel, parallel_allocations) = measure(|| codec.verify_par(&shards));
@@ -624,11 +657,12 @@ fn classic_verification_compares_only_identity_copies_directly() {
                 assert_eq!(parallel_allocations, (0, 0));
             }
 
-            shards[2][len - 1] = F::add(shards[2][len - 1], F::one());
+            let last = shards.last_mut().unwrap();
+            last[len - 1] = F::add(last[len - 1], F::one());
             assert_eq!(codec.verify(&shards), Ok(false));
             assert_eq!(codec.verify_par(&shards), Ok(false));
 
-            let mut buffer = vec![vec![F::zero(); len]; 3];
+            let mut buffer = vec![vec![F::zero(); len]; codec.parity_shard_count()];
             assert_eq!(codec.verify_with_buffer(&shards, &mut buffer), Ok(false));
             assert_eq!(buffer, expected_parity);
             shards.last_mut().unwrap().pop();

@@ -1017,7 +1017,19 @@ impl<F: Field> ReedSolomon<F> {
         data: &[T],
         parity: &mut [U],
     ) -> Result<(), Error> {
-        let shard_len = data[0].as_ref().len();
+        let first = data[0].as_ref();
+        let shard_len = first.len();
+        if self.parity_shard_count() == 1
+            && self.data_shard_count() == 1
+            && shard_len <= CODE_SLICE_MIN_CHUNK_BYTES
+            && self.get_parity_rows().get_row(0)[0] == F::one()
+        {
+            #[cfg(feature = "std")]
+            self.runtime_profile_metrics
+                .record_code_some(false, shard_len, 1, 1, shard_len);
+            parity[0].as_mut().copy_from_slice(first);
+            return Ok(());
+        }
         if (!cfg!(all(rse_x86_avx512, not(rse_x86_avx2)))
             || shard_len >= AVX512_CODEGEN_MIN_SHARD_BYTES)
             && let Some(result) =

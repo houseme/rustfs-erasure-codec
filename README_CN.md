@@ -127,6 +127,8 @@ fn main() {
 当 Classic 布局只有一个数据分片，且每个校验行的系数都是乘法单位元时，
 `verify` 和 `verify_par` 直接用数据分片比对各个校验分片。
 [Classic 校验副本比对基准](docs/gf16-fft-final-pairs-2026-12-07.md#compare-classic-parity-copies-directly)
+Classic 1+1 布局的校验系数为 1 且分片不超过 16,384 个元素时，串行矩阵编码器直接复制校验分片。
+[Classic 小分片复制编码基准](docs/gf16-fft-final-pairs-2026-12-07.md#copy-small-classic-parity-shards-directly)
 
 `verify_with_workspace` 先检查传入的分片，再准备并使用校验暂存区。
 Classic 单校验片启用 XOR 快速路径时，`verify_with_workspace_par` 也直接使用准备好的暂存区。

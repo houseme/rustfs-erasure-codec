@@ -141,6 +141,9 @@ For a Classic layout with one data shard and a coefficient of one in every
 parity row, `verify` and `verify_par` compare each parity shard directly with
 the data shard.
 [Classic parity copy verification benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#compare-classic-parity-copies-directly)
+The Classic 1+1 serial matrix encoder copies parity directly when its
+coefficient is one and the shard has at most 16,384 elements.
+[Classic parity copy encoding benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#copy-small-classic-parity-shards-directly)
 
 `verify_with_workspace` validates the supplied shards before preparing and
 using the parity buffers. `verify_with_workspace_par` also uses the prepared

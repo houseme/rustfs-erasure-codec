@@ -10,6 +10,8 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Copy Classic 1+1 parity directly in the serial matrix encoder when
+  its coefficient is one and the shard has at most 16,384 elements.
 - Compare parity copies directly in Classic `verify` and `verify_par` when
   a single data shard has coefficient one in every parity row.
 - Check prepared verification workspace dimensions in constant time in
