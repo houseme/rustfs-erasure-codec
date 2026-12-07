@@ -970,3 +970,44 @@ Linux passed native library, destination, and alignment tests in
 `std` and `no_std`. macOS passed its workspace and `no_std`
 suites. Both platforms matched published 9.0.0 parity bytes
 and passed bidirectional cross-decoding across 200 configurations.
+
+## Five-input initial XOR for short outputs
+
+For Leopard GF16 single-parity outputs of at most 4 KiB, x86_64 and
+AArch64 can combine five input shards in the initial store when a
+four-input batch schedule would leave one trailing shard. The
+first store eliminates a separate output read and write for that
+shard.
+
+The release comparison used `5f702e0b` as baseline, enabled
+`simd-accel`, and used one worker. Linux x86_64 used Rust 1.100.0
+and pinned each process to one logical CPU. macOS ARM64 used Rust
+1.100.1. Paired runs alternated ABBA and BAAB and checked output
+bytes. Independent executables were built from the same source
+path and measured in ABBA and BAAB order. The table reports
+independent results with at most 5% baseline and candidate drift
+in both elapsed and thread CPU time.
+
+| `std` 5+1, 4 KiB workload | Linux x86_64 elapsed reduction | macOS ARM64 elapsed reduction |
+| --- | ---: | ---: |
+| Encoding | 12.45% | 12.69%–12.97% |
+| Data recovery | 5.69%–8.29% | 15.37%–16.38% |
+
+The paired 4 KiB encoding reduction was 11.65%–12.78% on Linux
+and 11.99%–12.52% on macOS. The paired Linux 4 KiB recovery
+measurements increased by 2.36%–2.68%. The paired macOS recovery
+measurements decreased by 16.68%–18.43%. At 1 KiB, paired
+`no_std` encoding for 5+1 took 7.19%–9.36% less time on Linux
+and 2.85%–3.14% less time on macOS.
+
+Linux paired `std` encoding at 1 KiB increased by 12.23%–13.66%
+for 16+1 and 8.39%–13.71% for 17+1. Their separately linked
+same-source controls differed by 8.73%–11.83% and 7.66%–12.78%.
+Independent 16+1 encoding changed by −0.41% to +1.85%. The
+qualifying independent 17+1 retest was 2.63% faster and the three
+other independent 17+1 groups exceeded the candidate drift limit.
+
+Linux passed native library, destination, and alignment regressions
+in `std` and `no_std`. macOS passed its workspace and `no_std`
+suites. Both platforms matched published 9.0.0 parity bytes and
+passed bidirectional cross-decoding across 200 configurations.

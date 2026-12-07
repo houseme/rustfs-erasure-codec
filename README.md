@@ -266,7 +266,9 @@ outputs this way.
 [GF16 fixed 128-byte XOR benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#fixed-128-byte-xor-accumulation)
 For other output sizes, each chunk can combine the first four input shards
 in its initial store. Later passes accumulate up to four inputs on x86_64
-and AArch64, and up to three on other targets.
+and AArch64, and up to three on other targets. For outputs of at most 4 KiB,
+the four-input path can fold a lone trailing input into the initial store.
+[GF16 short five-input XOR benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#five-input-initial-xor-for-short-outputs) ·
 [GF16 AArch64 four-input benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#four-input-xor-on-aarch64)
 For 128-byte through 4032-byte shards with two or three data shards,
 encoding and single-shard recovery write the XOR directly to their

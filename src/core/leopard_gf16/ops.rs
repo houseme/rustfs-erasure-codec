@@ -272,6 +272,13 @@ fn xor_shard_chunks<'a>(
     start: usize,
 ) {
     const FOUR_INPUT_BATCHES: bool = cfg!(any(target_arch = "x86_64", target_arch = "aarch64"));
+    // Fold a lone trailing input into the initial store for short outputs.
+    let seed_with_five = FOUR_INPUT_BATCHES
+        && output.len() <= 4096
+        && inputs
+            .size_hint()
+            .1
+            .is_some_and(|count| count.is_multiple_of(4));
     let chunk_bytes = 2 * super::WORK_SIZE16;
     for (index, chunk) in output.chunks_mut(chunk_bytes).enumerate() {
         let offset = start + index * chunk_bytes;
@@ -279,15 +286,27 @@ fn xor_shard_chunks<'a>(
         let mut sources = inputs.clone();
         let initial = &first[range.clone()];
         if let (Some(a), Some(b), Some(c)) = (sources.next(), sources.next(), sources.next()) {
-            // Initialize the destination with the first four inputs in one pass.
-            for ((((dst, seed), a), b), c) in chunk
-                .iter_mut()
-                .zip(initial)
-                .zip(&a[range.clone()])
-                .zip(&b[range.clone()])
-                .zip(&c[range.clone()])
-            {
-                *dst = *seed ^ *a ^ *b ^ *c;
+            if seed_with_five && let Some(d) = sources.next() {
+                for (((((dst, seed), a), b), c), d) in chunk
+                    .iter_mut()
+                    .zip(initial)
+                    .zip(&a[range.clone()])
+                    .zip(&b[range.clone()])
+                    .zip(&c[range.clone()])
+                    .zip(&d[range.clone()])
+                {
+                    *dst = *seed ^ *a ^ *b ^ *c ^ *d;
+                }
+            } else {
+                for ((((dst, seed), a), b), c) in chunk
+                    .iter_mut()
+                    .zip(initial)
+                    .zip(&a[range.clone()])
+                    .zip(&b[range.clone()])
+                    .zip(&c[range.clone()])
+                {
+                    *dst = *seed ^ *a ^ *b ^ *c;
+                }
             }
         } else {
             chunk.copy_from_slice(initial);

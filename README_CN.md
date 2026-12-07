@@ -218,7 +218,8 @@ GF16 只有一个校验分片时，编码和恢复均以 64 KiB 为单位直接�
 共享异或内核在处理 64 B 或 128 B 输出时使用固定长度的局部数组，完成后一次性写回。AArch64 的 256 B 输出也使用这个方式。
 [GF16 256 B 编解码基准](docs/gf16-fft-final-pairs-2026-12-07.md#256-byte-xor-on-aarch64-and-x86_64) ·
 [GF16 128 B 固定长度异或基准](docs/gf16-fft-final-pairs-2026-12-07.md#fixed-128-byte-xor-accumulation)
-处理其他输出大小时，每块首次写入可合并前四片输入。后续每次遍历在 x86_64 和 AArch64 上最多累加四片，其他架构最多累加三片。
+处理其他输出大小时，每块首次写入可合并前四片输入。后续每次遍历在 x86_64 和 AArch64 上最多累加四片，其他架构最多累加三片。对于不超过 4 KiB 的输出，四路路径可以把末尾单片合并到首次写入。
+[GF16 短分片五路异或基准](docs/gf16-fft-final-pairs-2026-12-07.md#five-input-initial-xor-for-short-outputs) ·
 [GF16 AArch64 四路异或基准](docs/gf16-fft-final-pairs-2026-12-07.md#four-input-xor-on-aarch64)
 当有两片或三片数据、分片大小为 128 B 至 4032 B 时，编码和单分片恢复均可一次遍历将异或结果直接写入输出。
 [GF16 短分片单路恢复基准](docs/gf16-fft-final-pairs-2026-12-07.md#direct-recovery-for-two-or-three-inputs) ·
