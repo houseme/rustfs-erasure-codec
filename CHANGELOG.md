@@ -23,6 +23,8 @@ All notable changes to this project are documented in this file.
 - Split single-destination Leopard recovery directly with Rayon when using
   default job sizing, avoiding temporary output lists. Apply the same
   allocation-free scheduling when a minimum job size is configured.
+- Store multi-destination Leopard recovery slices in one buffer per
+  operation, and keep up to four remaining destination views inline.
 - Reuse the Leopard encoder to rebuild requested parity when all data shards
   are present and outnumber parity shards by at least two to one. Multi-chunk
   recovery follows the configured Leopard parallel job limits.

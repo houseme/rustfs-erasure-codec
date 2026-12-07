@@ -1390,3 +1390,43 @@ native library, destination, and alignment tests in `std` and
 `no_std`. macOS passed the workspace and `no_std` suites. Both
 hosts matched published 9.0.0 parity bytes and passed bidirectional
 cross-decoding across 200 configurations.
+
+## Shared slice storage for multiple destinations
+
+The Leopard parallel scheduler stores disjoint output slices for
+all jobs in one buffer, in job and destination order. Up to four
+remaining destination views are stored inline while the scheduler
+builds the slices. The existing group boundaries determine the
+input offsets and the length of each output slice.
+
+Release probes compared against `3e7692c3` using GF16,
+`simd-accel`, and dedicated Rayon pools. Linux x86_64 used Rust
+1.100.0 and a process restricted to four logical CPUs. macOS ARM64
+used Rust 1.100.1. Both probes checked recovered bytes. Counts
+include allocations and reallocations across 64 warmed calls,
+reported per call. The two hosts measured the same counts.
+
+| GF16 parallel recovery | Workers | Requests before | Requests after |
+| --- | ---: | ---: | ---: |
+| 8+2, 64 KiB + 64 B, two targets | 2 | 6 | 4 |
+| 16+4, 256 KiB, two targets | 4 | 8 | 4 |
+| 16+4, 256 KiB, four targets | 4 | 10 | 6 |
+| 16+8, 256 KiB, six targets | 4 | 12 | 9 |
+| 16+4, 576 KiB + 64 B, two targets, 128 KiB minimum per job | 4 | 8 | 4 |
+
+Independent executables used ABBA and BAAB with a 5% same-side
+drift limit for elapsed and process CPU time. Linux elapsed time
+fell by 0.62%–2.02% for the short-tail two-worker case and by
+0.89%–1.73% for the four-worker job-minimum case. The other Linux
+multi-destination cases changed by less than 1%. All macOS
+multi-destination elapsed changes were within 1%. The
+single-destination allocation control measured one request per
+call in both builds.
+
+The scheduler regression verified job offsets, destination order,
+and full output coverage for zero, one, two, and five destinations
+with unequal groups and a short tail. Linux passed native library,
+destination, and alignment tests in `std` and `no_std`. macOS
+passed the workspace and `no_std` suites. Both platforms matched
+published 9.0.0 parity bytes and passed bidirectional cross-decoding
+across 200 configurations.

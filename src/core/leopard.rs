@@ -371,6 +371,7 @@ impl DecodeParallelism {
         run: impl Fn(usize, usize, &mut [&mut [u8]]) -> Result<(), Error> + Sync + Send,
     ) -> Option<Result<(), Error>> {
         use rayon::prelude::*;
+        use smallvec::SmallVec;
 
         let min_shard_bytes = if self.min_shard_bytes == 0 {
             default_min_shard_bytes
@@ -455,11 +456,13 @@ impl DecodeParallelism {
             );
         }
 
-        let mut remaining: Vec<_> = outputs
+        let output_count = outputs.len();
+        let mut remaining: SmallVec<[_; 4]> = outputs
             .iter_mut()
             .map(|(_, output)| &mut **output)
             .collect();
         let mut groups = Vec::with_capacity(jobs);
+        let mut slices = Vec::with_capacity(jobs.saturating_mul(output_count));
         let mut start = 0;
         while start < shard_bytes {
             let index = groups.len();
@@ -471,22 +474,24 @@ impl DecodeParallelism {
                 let group_chunks = regular_chunks + usize::from(index < larger_jobs);
                 start + group_chunks * chunk_bytes
             };
-            let slices: Vec<_> = remaining
-                .iter_mut()
-                .map(|remaining| {
-                    let (head, tail) = core::mem::take(remaining).split_at_mut(end - start);
-                    *remaining = tail;
-                    head
-                })
-                .collect();
-            groups.push((start, end, slices));
+            slices.extend(remaining.iter_mut().map(|remaining| {
+                let (head, tail) = core::mem::take(remaining).split_at_mut(end - start);
+                *remaining = tail;
+                head
+            }));
+            groups.push((start, end));
             start = end;
         }
-        Some(
+        Some(if output_count == 0 {
             groups
-                .par_iter_mut()
-                .try_for_each(|(start, end, outputs)| run(*start, *end, outputs)),
-        )
+                .into_par_iter()
+                .try_for_each(|(start, end)| run(start, end, &mut []))
+        } else {
+            groups
+                .into_par_iter()
+                .zip(slices.par_chunks_mut(output_count))
+                .try_for_each(|((start, end), outputs)| run(start, end, outputs))
+        })
     }
 }
 
@@ -810,6 +815,8 @@ mod decode_parallelism_tests {
 
     #[test]
     fn fft_groups_respect_thresholds_and_account_for_a_short_tail() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
         let pool = rayon::ThreadPoolBuilder::new()
             .num_threads(4)
             .build()
@@ -824,7 +831,6 @@ mod decode_parallelism_tests {
         pool.install(|| {
             let mut data = vec![0; size];
             let count = |policy: DecodeParallelism, minimum, data: &mut [u8]| {
-                use std::sync::atomic::{AtomicUsize, Ordering};
                 let calls = AtomicUsize::new(0);
                 let result = policy.reconstruct_in_parallel(
                     size,
@@ -898,25 +904,42 @@ mod decode_parallelism_tests {
             assert!(data.iter().all(|&byte| byte == 1));
 
             let size = 9 * chunk + 64;
-            let mut data = vec![0xff; size];
             let policy = DecodeParallelism {
                 min_job_bytes: 2 * chunk,
                 ..policy
             };
-            let result = policy.reconstruct_in_parallel(
-                size,
-                chunk,
-                0,
-                &mut [(0, &mut data)],
-                |start, end, outputs| {
-                    assert!(end - start >= policy.min_job_bytes);
-                    outputs[0].fill((start / chunk) as u8);
-                    Ok(())
-                },
-            );
-            assert_eq!(result, Some(Ok(())));
-            for (tile, expected) in data.chunks(chunk).zip([0, 0, 0, 3, 3, 5, 5, 7, 7, 7]) {
-                assert!(tile.iter().all(|&byte| byte == expected));
+            for output_count in [0, 1, 2, 5] {
+                let mut data = vec![vec![0xff; size]; output_count];
+                let mut outputs: Vec<_> = data
+                    .iter_mut()
+                    .enumerate()
+                    .map(|(index, shard)| (index, shard.as_mut_slice()))
+                    .collect();
+                let calls = AtomicUsize::new(0);
+                let result = policy.reconstruct_in_parallel(
+                    size,
+                    chunk,
+                    0,
+                    &mut outputs,
+                    |start, end, outputs| {
+                        assert!(end - start >= policy.min_job_bytes);
+                        assert_eq!(outputs.len(), output_count);
+                        for (index, output) in outputs.iter_mut().enumerate() {
+                            assert_eq!(output.len(), end - start);
+                            output.fill((start / chunk + index) as u8);
+                        }
+                        calls.fetch_add(1, Ordering::Relaxed);
+                        Ok(())
+                    },
+                );
+                assert_eq!(result, Some(Ok(())));
+                assert_eq!(calls.load(Ordering::Relaxed), 4);
+                for (index, shard) in data.iter().enumerate() {
+                    for (tile, expected) in shard.chunks(chunk).zip([0, 0, 0, 3, 3, 5, 5, 7, 7, 7])
+                    {
+                        assert!(tile.iter().all(|&byte| byte == expected + index as u8));
+                    }
+                }
             }
         });
     }

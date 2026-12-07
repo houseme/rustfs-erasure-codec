@@ -308,7 +308,9 @@ With all data shards available and at least twice as many data shards as parity
 shards, recovery reuses the Leopard encoder. Multi-chunk recovery follows the
 codec's parallel job limits and minimum sizes. For one destination, the
 scheduler hands disjoint output slices directly to Rayon, including when a
-minimum job size is configured.
+minimum job size is configured. With multiple destinations, one buffer
+holds the output slices for all jobs.
+[Leopard multi-destination benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#shared-slice-storage-for-multiple-destinations) ·
 [Leopard parallel recovery benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#single-destination-recovery-with-a-job-size-minimum)
 Selective recovery writes only
 the requested missing parity shards. GF16 recovery can build a sparse error
