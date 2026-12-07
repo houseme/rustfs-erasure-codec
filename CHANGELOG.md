@@ -10,6 +10,8 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Compare parity copies directly in Classic `verify` and `verify_par` when
+  a single data shard has coefficient one in every parity row.
 - Check prepared verification workspace dimensions in constant time in
   release builds and repair the buffers after an interrupted resize.
 - Reuse validated parity buffers in serial `VerifyWorkspace` verification

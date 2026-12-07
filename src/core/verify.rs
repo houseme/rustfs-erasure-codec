@@ -113,12 +113,33 @@ impl<F: Field> ReedSolomon<F> {
         self.verify_leopard_with_buffer(slices, &mut buffer_views)
     }
 
+    fn verify_classic_copies<T: AsRef<[F::Elem]>>(&self, slices: &[T]) -> Option<bool> {
+        if self.is_leopard_family() {
+            return None;
+        }
+        let rows = self.get_parity_rows();
+        let one = F::one();
+        if (0..self.parity_shard_count()).any(|index| rows.get_row(index)[0] != one) {
+            return None;
+        }
+
+        // A single data shard with coefficient one is copied to each parity shard.
+        let data = slices[0].as_ref();
+        Some(slices[1..].iter().all(|parity| parity.as_ref() == data))
+    }
+
     /// Verify that parity shards are consistent with data shards.
     ///
     /// Returns `true` if valid, `false` if corrupted.
     pub fn verify<T: AsRef<[F::Elem]>>(&self, slices: &[T]) -> Result<bool, Error> {
         check_piece_count!(all => self, slices);
         check_slices!(multi => slices);
+
+        if self.data_shard_count() == 1
+            && let Some(valid) = self.verify_classic_copies(slices)
+        {
+            return Ok(valid);
+        }
 
         if self.is_leopard_gf8_family() || self.is_leopard_gf16_family() {
             return self.verify_leopard(slices);
@@ -340,6 +361,12 @@ impl<F: Field> ReedSolomon<F> {
     {
         check_piece_count!(all => self, slices);
         check_slices!(multi => slices);
+
+        if self.data_shard_count() == 1
+            && let Some(valid) = self.verify_classic_copies(slices)
+        {
+            return Ok(valid);
+        }
 
         if self.is_leopard_gf8_family() {
             return self.verify_leopard(slices);

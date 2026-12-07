@@ -124,6 +124,10 @@ fn main() {
 如果需要高频校验，优先使用 `verify_with_workspace(...)` 或 `verify_with_buffer(...)` 复用临时缓冲区。
 启用 `std` 后，可用 `verify_with_workspace_par(...)` 在所有支持的有限域（包括 tower GF16）
 上复用校验暂存区并沿用并行策略。每个并发操作使用自己的 workspace，分片布局变化时会自动调整。
+当 Classic 布局只有一个数据分片，且每个校验行的系数都是乘法单位元时，
+`verify` 和 `verify_par` 直接用数据分片比对各个校验分片。
+[Classic 校验副本比对基准](docs/gf16-fft-final-pairs-2026-12-07.md#compare-classic-parity-copies-directly)
+
 `verify_with_workspace` 先检查传入的分片，再准备并使用校验暂存区。
 Classic 单校验片启用 XOR 快速路径时，`verify_with_workspace_par` 也直接使用准备好的暂存区。
 [工作区校验基准](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-validated-workspace-buffers)

@@ -137,6 +137,11 @@ For repeated verification, prefer `verify_with_workspace(...)` or
 `verify_with_workspace_par(...)` to combine the existing parallel policy with
 reusable scratch for any supported field, including tower GF16. Keep one
 workspace per concurrent operation; it resizes for changed shard shapes.
+For a Classic layout with one data shard and a coefficient of one in every
+parity row, `verify` and `verify_par` compare each parity shard directly with
+the data shard.
+[Classic parity copy verification benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#compare-classic-parity-copies-directly)
+
 `verify_with_workspace` validates the supplied shards before preparing and
 using the parity buffers. `verify_with_workspace_par` also uses the prepared
 buffers directly for Classic single-parity XOR verification.

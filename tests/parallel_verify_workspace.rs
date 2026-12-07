@@ -596,6 +596,52 @@ fn ordinary_verify_reserves_only_the_known_wide_view_count() {
 }
 
 #[test]
+fn classic_verification_compares_only_identity_copies_directly() {
+    fn check<F: Field>()
+    where
+        F::Elem: Send + Sync,
+    {
+        let identity = ReedSolomon::<F>::new(1, 3).unwrap();
+        let mixed = ReedSolomon::<F>::with_custom_matrix(
+            1,
+            3,
+            &[vec![F::one()], vec![F::nth(2)], vec![F::one()]],
+            CodecOptions::builder().max_parallel_jobs(1).build(),
+        )
+        .unwrap();
+        let len = 64 * 1024 + 3;
+        for (codec, copies) in [(identity, true), (mixed, false)] {
+            let mut shards = encoded(&codec, len);
+            let expected_parity = shards[1..].to_vec();
+            assert_eq!(shards[2] == shards[0], copies);
+
+            let (serial, serial_allocations) = measure(|| codec.verify(&shards));
+            let (parallel, parallel_allocations) = measure(|| codec.verify_par(&shards));
+            assert_eq!(serial, Ok(true));
+            assert_eq!(parallel, Ok(true));
+            if copies {
+                assert_eq!(serial_allocations, (0, 0));
+                assert_eq!(parallel_allocations, (0, 0));
+            }
+
+            shards[2][len - 1] = F::add(shards[2][len - 1], F::one());
+            assert_eq!(codec.verify(&shards), Ok(false));
+            assert_eq!(codec.verify_par(&shards), Ok(false));
+
+            let mut buffer = vec![vec![F::zero(); len]; 3];
+            assert_eq!(codec.verify_with_buffer(&shards, &mut buffer), Ok(false));
+            assert_eq!(buffer, expected_parity);
+            shards.last_mut().unwrap().pop();
+            assert_eq!(codec.verify(&shards), Err(Error::IncorrectShardSize));
+            assert_eq!(codec.verify_par(&shards), Err(Error::IncorrectShardSize));
+        }
+    }
+
+    check::<rustfs_erasure_codec::galois_8::Field>();
+    check::<rustfs_erasure_codec::galois_16::Field>();
+}
+
+#[test]
 fn leopard_verify_bounds_parity_scratch_allocations() {
     for (family, parity) in [
         (CodecFamily::LeopardGF8, 2),
