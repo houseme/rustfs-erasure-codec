@@ -185,7 +185,7 @@ pub(in crate::core) fn xor_three_shards(output: &mut [u8], a: &[u8], b: &[u8], c
     }
 }
 
-/// XOR the corresponding bytes of validated Leopard shards into a destination.
+/// XOR the corresponding bytes of validated shard slices into a destination.
 pub(in crate::core) fn xor_shards<'a>(
     mut inputs: impl Iterator<Item = &'a [u8]> + Clone,
     output: &mut [u8],

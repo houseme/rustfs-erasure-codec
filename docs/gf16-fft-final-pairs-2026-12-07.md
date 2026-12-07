@@ -2618,3 +2618,35 @@ Both versions made zero heap allocation requests across 64
 warmed calls in the reported layouts. The Linux Cauchy
 control starts at roughly 18–19 ns per call, so the measured
 increase corresponds to roughly 1–2 ns.
+
+## Block large Classic single-parity XOR
+
+On x86_64 and AArch64, Classic `fast_one_parity` uses the
+blocked XOR kernel for 4–16 data shards of at least 256 KiB
+when the field exposes complete GF8 byte views. The encoder
+checks all views before writing parity. Unavailable or
+inconsistent views use the generic field addition path.
+
+Native release probes compared against `0b22c975` with SIMD
+enabled. Independently built binaries encoded identical input
+and checked every output against a scalar matrix reference
+before and after timing. The parallel API cases used one
+codec job. Linux x86_64 used Rust 1.100.0 with affinity to one
+logical CPU. macOS ARM64 used Rust 1.100.1. Each sample uses
+the median of five 75 ms windows. A/A and same-side ABBA or
+BAAB comparisons use a 5% drift limit.
+
+| Classic encoding workload | Linux elapsed change | macOS elapsed change |
+| --- | ---: | ---: |
+| 4+1, 1 MiB, serial | −41.35% | A/A elapsed drift exceeded 5% |
+| 8+1, 1 MiB, serial | −54.04% to −53.60% | −37.98% to −35.46% |
+| 16+1, 4 MiB, parallel API | −29.84% to −29.46% | A/A elapsed drift exceeded 5% |
+| 8+1, 256 KiB, serial | −39.51% to −38.87% | −46.99% |
+| 8+1, 64 KiB, serial control | −0.16% to +1.24% | −3.95% to +0.65% (retest) |
+| 8+1, 64 B, parallel API control | −0.91% to +1.01% | +2.69% |
+| 16+4, 256 KiB, parallel API control | +3.61% | −2.20% to −0.66% |
+
+The macOS retest of 4+1 at 1 MiB showed a 46.61% process CPU
+time reduction in the order that passed the CPU drift checks.
+Each platform recorded zero heap allocations per call over
+64 warmed encodes in the reported workloads.

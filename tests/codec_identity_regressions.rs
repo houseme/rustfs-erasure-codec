@@ -80,6 +80,41 @@ fn fast_single_parity_uses_one_format_for_all_operations() {
 }
 
 #[test]
+fn large_fast_single_parity_covers_unaligned_shards_and_a_short_tail() {
+    let len = 256 * 1024 + 13;
+    for count in [4, 8, 16] {
+        let codec = ReedSolomon::with_options(
+            count,
+            1,
+            CodecOptions::builder().fast_one_parity(true).build(),
+        )
+        .unwrap();
+        let backing = data_shards(count, len + 2);
+        let data: Vec<_> = backing.iter().map(|shard| &shard[1..=len]).collect();
+        let expected: Vec<u8> = (0..len)
+            .map(|offset| data.iter().fold(0, |sum, shard| sum ^ shard[offset]))
+            .collect();
+        let mut parity = vec![0xa5; len + 2];
+
+        codec
+            .encode_sep(&data, &mut [&mut parity[1..=len]])
+            .unwrap();
+        assert_eq!(&parity[1..=len], expected.as_slice());
+        assert_eq!([parity[0], parity[len + 1]], [0xa5; 2]);
+
+        #[cfg(feature = "std")]
+        {
+            parity[1..=len].fill(0);
+            codec
+                .encode_sep_par(&data, &mut [&mut parity[1..=len]])
+                .unwrap();
+            assert_eq!(&parity[1..=len], expected.as_slice());
+            assert_eq!([parity[0], parity[len + 1]], [0xa5; 2]);
+        }
+    }
+}
+
+#[test]
 fn fast_single_parity_rejects_incompatible_custom_matrix() {
     assert_eq!(
         ReedSolomon::with_custom_matrix(

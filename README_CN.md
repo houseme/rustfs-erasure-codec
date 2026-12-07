@@ -445,6 +445,10 @@ assert!(slots[5].is_present());
 - `max_parallel_jobs`
 - `min_parallel_shard_bytes` / `min_bytes_per_job` / `CodecOptionsBuilder::auto_parallel_for_shard_size(...)`
 
+x86_64 和 AArch64 上，Classic 启用 `fast_one_parity`、布局含 4–16 个数据分片、
+每片至少 256 KiB，且有限域提供通过验证的 GF8 字节视图时，编码器按块计算 XOR。
+[Classic 大分片 XOR 基准](docs/gf16-fft-final-pairs-2026-12-07.md#block-large-classic-single-parity-xor)
+
 Classic 逆矩阵缓存同时受条目数和字节预算限制，每个 codec 默认预算为 8 MiB。
 `inversion_cache_max_bytes(0)` 选择默认预算，正数设置具体字节数。
 `reconstruction_cache_memory()` 返回保留条目数、计费字节数和预算。

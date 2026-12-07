@@ -877,13 +877,38 @@ impl<F: Field> ReedSolomon<F> {
         data: &[T],
         parity: &mut [U],
     ) {
+        let first = data[0].as_ref();
+        if cfg!(any(target_arch = "aarch64", target_arch = "x86_64"))
+            && F::ORDER == 256
+            && first.len() >= CODE_SLICE_LARGE_CHUNK_BYTES
+            && (4..=16).contains(&data.len())
+            && Self::try_encode_blocked_xor(data, parity, first.len())
+        {
+            return;
+        }
+
         let output = parity[0].as_mut();
-        output.copy_from_slice(data[0].as_ref());
+        output.copy_from_slice(first);
         for input in &data[1..] {
             for (out, value) in output.iter_mut().zip(input.as_ref().iter()) {
                 *out = F::add(*out, *value);
             }
         }
+    }
+
+    #[inline(never)]
+    fn try_encode_blocked_xor<T: AsRef<[F::Elem]>, U: AsMut<[F::Elem]>>(
+        data: &[T],
+        parity: &mut [U],
+        shard_len: usize,
+    ) -> bool {
+        let Ok(mut views) = ByteShardViews::<[&[u8]; 16], [&mut [u8]; 1]>::prepare::<F, _, _>(
+            data, parity, shard_len,
+        ) else {
+            return false;
+        };
+        super::leopard_gf16::ops::xor_shards(views.data.iter().copied(), views.parity[0], 0);
+        true
     }
 
     /// Encode one data shard into all parity shards.
@@ -1640,6 +1665,32 @@ mod borrowed_row_tests {
         fn nth_internal(n: usize) -> Self::Elem {
             Self::wrap(crate::galois_8::Field::nth_internal(n))
         }
+    }
+
+    #[test]
+    fn large_fast_single_parity_uses_field_add_without_byte_views() {
+        let codec = ReedSolomon::<ThreeByteField>::with_options(
+            4,
+            1,
+            CodecOptions::builder().fast_one_parity(true).build(),
+        )
+        .unwrap();
+        let len = CODE_SLICE_LARGE_CHUNK_BYTES + 13;
+        let data: Vec<Vec<_>> = (0..4)
+            .map(|row| {
+                (0..len)
+                    .map(|byte| ThreeByteField::wrap((row * 57 + byte * 13 + row * byte / 3) as u8))
+                    .collect()
+            })
+            .collect();
+        let mut parity = [vec![ThreeByteField::zero(); len]];
+        codec.encode_sep(&data, &mut parity).unwrap();
+        let expected = (0..len).map(|index| {
+            data.iter().fold(ThreeByteField::zero(), |sum, shard| {
+                ThreeByteField::add(sum, shard[index])
+            })
+        });
+        assert!(parity[0].iter().copied().eq(expected));
     }
 
     #[test]

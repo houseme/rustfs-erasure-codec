@@ -10,6 +10,8 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Reuse the blocked XOR kernel for large Classic single-parity byte shards
+  on x86_64 and AArch64.
 - Copy Classic 1+1 parity directly in the serial matrix encoder when
   its coefficient is one and the shard has at most 16,384 elements.
 - Compare parity copies directly in Classic `verify` and `verify_par` when

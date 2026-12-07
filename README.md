@@ -580,6 +580,11 @@ Useful `CodecOptions` knobs:
 - `max_parallel_jobs`
 - `min_parallel_shard_bytes` / `min_bytes_per_job` / `CodecOptionsBuilder::auto_parallel_for_shard_size(...)`
 
+On x86_64 and AArch64, Classic `fast_one_parity` uses blocked XOR
+for 4–16 data shards of at least 256 KiB when the field provides
+validated GF8 byte views.
+[Large Classic XOR benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#block-large-classic-single-parity-xor)
+
 Classic inverse caches have an 8 MiB default accounting budget per codec in
 addition to their entry limit. `inversion_cache_max_bytes(0)` selects that default;
 positive values specify a byte budget. `reconstruction_cache_memory()` reports
