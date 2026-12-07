@@ -650,3 +650,43 @@ fn leopard_gf16_parallel_verify_preserves_caller_scratch_and_detects_corruption(
         });
     }
 }
+
+#[cfg(target_endian = "little")]
+#[test]
+fn large_leopard_gf16_verify_par_bounds_scratch_and_checks_last_stripe() {
+    let codec = rustfs_erasure_codec::galois_8::ReedSolomon::with_options(
+        6,
+        2,
+        CodecOptions::builder()
+            .codec_family(CodecFamily::LeopardGF16)
+            .max_parallel_jobs(1)
+            .build(),
+    )
+    .unwrap();
+    let len = 2 * 1024 * 1024 + 64;
+    let mut shards = encoded(&codec, len);
+    assert!(codec.verify_par(&shards).unwrap());
+
+    let (valid, (_, bytes)) = measure(|| codec.verify_par(&shards));
+    assert!(valid.unwrap());
+    // Two parity shards share 1 MiB per stripe plus inline view tables.
+    let stripe_scratch = 2 * 1024 * 1024;
+    assert!(bytes >= stripe_scratch && bytes <= stripe_scratch + 4096);
+
+    let whole = rustfs_erasure_codec::galois_8::ReedSolomon::with_options(
+        6,
+        2,
+        CodecOptions::builder()
+            .codec_family(CodecFamily::LeopardGF16)
+            .max_parallel_jobs(2)
+            .min_parallel_shard_bytes(2 * 1024 * 1024)
+            .build(),
+    )
+    .unwrap();
+    let (valid, (_, bytes)) = measure(|| whole.verify_par(&shards));
+    assert!(valid.unwrap());
+    assert!(bytes >= 2 * len);
+
+    shards.last_mut().unwrap()[len - 1] ^= 1;
+    assert!(!codec.verify_par(&shards).unwrap());
+}

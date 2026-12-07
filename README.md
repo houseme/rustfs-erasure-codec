@@ -144,6 +144,10 @@ parity scratch buffer.
 For multi-parity shards of at least 1 MiB, the same parallel APIs can compare
 parity shards concurrently after regeneration, within the codec's job limits.
 [GF16 parallel parity comparison benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#compare-large-gf16-parity-shards-in-parallel)
+For eligible GF16 multi-parity shards of at least 2 MiB, `verify_par` reuses
+scratch for one 1 MiB stripe at a time when the configured parallel policy
+fits each stripe.
+[GF16 bounded verify scratch benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#bound-gf16-parallel-verify-scratch-by-striping)
 
 For repeated `Option<Vec<u8>>` recovery with a stable missing pattern, prepare a
 workspace once:

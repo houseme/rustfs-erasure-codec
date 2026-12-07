@@ -10,6 +10,9 @@ use crate::errors::Error;
 
 use super::{ReedSolomon, VERIFY_INLINE_SCRATCH_ELEMS, VerifyWorkspace};
 
+#[cfg(feature = "std")]
+const GF16_VERIFY_STRIPE_BYTES: usize = 1024 * 1024;
+
 impl<F: Field> ReedSolomon<F> {
     fn check_classic_parity<T, U>(
         &self,
@@ -231,6 +234,34 @@ impl<F: Field> ReedSolomon<F> {
             .all(|(expected, actual)| expected.as_ref() == actual.as_ref()))
     }
 
+    #[cfg(feature = "std")]
+    fn verify_leopard_gf16_stripes<T>(&self, slices: &[T], shard_len: usize) -> Result<bool, Error>
+    where
+        F::Elem: Send + Sync,
+        T: AsRef<[F::Elem]>,
+    {
+        let shards: SmallVec<[&[F::Elem]; 96]> = slices.iter().map(AsRef::as_ref).collect();
+        if shards.iter().any(|shard| shard.len() != shard_len) {
+            return Err(Error::IncorrectShardSize);
+        }
+
+        let mut scratch = vec![F::zero(); self.parity_shard_count() * GF16_VERIFY_STRIPE_BYTES];
+        let (parity_scratch, _) = scratch.as_chunks_mut::<GF16_VERIFY_STRIPE_BYTES>();
+        let mut valid = true;
+        for start in (0..shard_len).step_by(GF16_VERIFY_STRIPE_BYTES) {
+            let size = GF16_VERIFY_STRIPE_BYTES.min(shard_len - start);
+            let end = start + size;
+            let stripe: SmallVec<[&[F::Elem]; 96]> =
+                shards.iter().map(|shard| &shard[start..end]).collect();
+            let mut outputs: SmallVec<[&mut [F::Elem]; 16]> = parity_scratch
+                .iter_mut()
+                .map(|output| &mut output[..size])
+                .collect();
+            valid &= self.verify_with_buffer_par(&stripe, &mut outputs)?;
+        }
+        Ok(valid)
+    }
+
     /// Parallel version of [`verify`](Self::verify).
     #[cfg(feature = "std")]
     pub fn verify_par<T>(&self, slices: &[T]) -> Result<bool, Error>
@@ -248,6 +279,18 @@ impl<F: Field> ReedSolomon<F> {
         }
 
         let slice_len = slices[0].as_ref().len();
+        if self.is_leopard_gf16_family()
+            && self.data_shard_count() <= 64
+            && (2..=16).contains(&self.parity_shard_count())
+            && slice_len >= 2 * GF16_VERIFY_STRIPE_BYTES
+            && slice_len.is_multiple_of(super::LEOPARD_SHARD_MULTIPLE)
+            && self
+                .options
+                .leopard_parallelism
+                .can_verify_gf16_in_stripes(GF16_VERIFY_STRIPE_BYTES)
+        {
+            return self.verify_leopard_gf16_stripes(slices, slice_len);
+        }
         let scratch_len = self
             .parity_shard_count()
             .checked_mul(slice_len)

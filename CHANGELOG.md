@@ -40,6 +40,8 @@ All notable changes to this project are documented in this file.
   allocate one contiguous parity scratch buffer for ordinary verification.
 - Compare large GF16 parity shards in parallel after regenerating
   all caller-provided scratch outputs.
+- Bound ordinary GF16 parallel verification scratch by reusing one
+  1 MiB stripe of parity storage for eligible large shards.
 - Balance GF16 multi-parity encoding with a short tail when full FFT
   blocks divide evenly across the available jobs.
 - Size GF16 tail-only decode workspaces to the job when the full workspace

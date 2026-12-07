@@ -129,6 +129,9 @@ Leopard GF16 多校验布局的并行校验接口复用并行编码器及其任�
 [GF16 并行校验基准](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-gf16-multi-parity-verification)
 多校验分片达到 1 MiB 时，并行校验接口可在重算完成后并发比对各校验分片，遵循任务限制。
 [GF16 并行校验分片比对基准](docs/gf16-fft-final-pairs-2026-12-07.md#compare-large-gf16-parity-shards-in-parallel)
+对符合布局要求且至少 2 MiB 的 GF16 多校验分片，如果每段能满足并行配置，
+`verify_par` 会按 1 MiB 分段处理并复用校验暂存区。
+[GF16 分段校验暂存区基准](docs/gf16-fft-final-pairs-2026-12-07.md#bound-gf16-parallel-verify-scratch-by-striping)
 
 对于缺失模式稳定的重复 `Option<Vec<u8>>` 恢复，可以先准备 workspace：
 

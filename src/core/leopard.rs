@@ -431,6 +431,15 @@ impl DecodeParallelism {
         }
     }
 
+    pub(super) fn can_verify_gf16_in_stripes(self, stripe_len: usize) -> bool {
+        if self.max_jobs == 1 {
+            return true;
+        }
+        let chunk = 2 * super::leopard_gf16::WORK_SIZE16;
+        let min_chunks = self.min_job_bytes.div_ceil(chunk).max(1);
+        self.min_shard_bytes <= stripe_len && self.job_limit() <= stripe_len / chunk / min_chunks
+    }
+
     pub(super) fn parity_comparison_jobs(self, shard_size: usize) -> usize {
         let minimum = (1024 * 1024)
             .max(self.min_shard_bytes)

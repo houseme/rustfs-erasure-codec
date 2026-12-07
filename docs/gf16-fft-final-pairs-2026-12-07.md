@@ -2292,3 +2292,48 @@ bytes and cross-decoded in both directions across 200
 configurations. macOS passed workspace tests with the fuzz
 package excluded, Clippy and rustdoc. Linux passed 138
 diagnostic unit tests.
+
+## Bound GF16 parallel verify scratch by striping
+
+For GF16 layouts with up to 64 data shards and 2–16 parity shards,
+ordinary `verify_par` can process shards of at least 2 MiB as
+1 MiB stripes. Each stripe uses the same contiguous scratch
+allocation, including for a short final stripe. The path checks
+every stripe before returning a mismatch and uses whole-shard
+verification when striping would constrain the configured jobs or
+violate the shard or job minimum. Caller-supplied scratch APIs
+continue to regenerate complete parity shards.
+
+Native release probes compared `verify_par` against `17c98de3`
+with SIMD enabled. The probes used a four-worker Rayon pool
+and verified both valid and corrupted parity. Linux x86_64
+used Rust 1.100.0 with affinity to eight logical CPUs. macOS
+ARM64 used Rust 1.100.1. ABBA and BAAB comparisons required
+at most 5% same-side drift in elapsed and process CPU time.
+
+| GF16 ordinary verification | Requested scratch per call, both hosts | Linux elapsed change | macOS elapsed change |
+| --- | ---: | ---: | ---: |
+| 16+4, 2 MiB | 8 MiB → 4 MiB | −16.24% to −11.25% | baseline drift |
+| 16+4, 4 MiB | 16 MiB → 4 MiB | −17.22% (one qualifying run) | −4.42% to −2.76% |
+| 10+4, 2 MiB + 64 B | 8,388,864 B → 4,194,304 B | −20.84% to −20.77% | +1.20% (one qualifying run) |
+| 16+4, 1 MiB | 4 MiB → 4 MiB | — | — |
+
+Allocation totals cover 64 warmed calls. The 4 MiB row uses the
+final fixed-width slice implementation. The timings for the 2 MiB
+cases were collected before that slice refactor. The 4 MiB case
+used one allocation per call on both platforms, with the allocation
+size reduced by 75%. In the final comparisons, Linux process CPU
+time fell by 8.10% and macOS ranged from −0.25% to +0.34%. One
+macOS comparison before the slice refactor showed +3.93% elapsed
+and +8.45% CPU time.
+The caller-workspace control made no allocation requests on
+either platform.
+
+Both native builds passed SIMD-enabled `std` and `no_std`
+recovery and alignment regressions. The verification regression
+checked the scratch bound, a configured whole-shard fallback,
+and corruption in the last stripe. Both hosts matched published
+9.0.0 parity bytes and cross-decoded in both directions across
+200 configurations. macOS passed workspace tests with the fuzz
+package excluded, Clippy and rustdoc. Linux passed 138
+diagnostic unit tests.
