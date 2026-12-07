@@ -178,7 +178,17 @@ fn test_leopard_gf16_encode_basic() {
 fn single_parity_matches_original_shard_bytes() {
     use crate::{CodecFamily, CodecOptions, galois_8::ReedSolomon};
 
-    for (data_shards, shard_len) in [(1, 64), (16, 64), (16, 65_600), (1024, 64)] {
+    for (data_shards, shard_len) in [
+        (1, 64),
+        (2, 64),
+        (2, 128),
+        (2, 4032),
+        (2, 4096),
+        (3, 512),
+        (16, 64),
+        (16, 65_600),
+        (1024, 64),
+    ] {
         let codec = ReedSolomon::with_options(
             data_shards,
             1,

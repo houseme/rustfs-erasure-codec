@@ -760,3 +760,44 @@ in both build modes. macOS passed the workspace and `no_std` regression
 suites. Both platforms also verified parity bytes and cross-decoded
 shards in both directions against the published 9.0.0 release across
 200 configurations.
+
+## Direct encoding for two or three inputs
+
+For 128 B through 4032 B shards, the Leopard GF16 single-parity encoder
+writes the XOR of two or three data shards directly into the destination
+in one pass. This removes the initial shard copy. The 64 B accumulator
+and the common chunked XOR remain available through the existing dispatch.
+
+Release builds used `simd-accel` with one worker and compared against
+`b18df039` on Linux x86_64 with Rust 1.100.0 and on macOS ARM64 with
+Rust 1.100.1. Linux benchmark processes were pinned to one logical CPU.
+Each measured workload alternated ABBA and BAAB in two separate starts
+and checked exact parity bytes. Identical-source encoding controls at
+512 B passed on both hosts. The rows below passed the 5% drift gate
+for elapsed and thread CPU time.
+
+| Encoding workload | Linux x86_64 elapsed reduction | macOS ARM64 elapsed reduction |
+| --- | ---: | ---: |
+| `std` 2+1, 512 B | 4.44%–9.92% | 13.22%–15.53% |
+| `std` 2+1, 1 KiB | 9.35%–9.75% | 18.65%–20.04% |
+| `std` 3+1, 512 B | 1.47%–1.81% | 13.94%–13.95% |
+| `no_std` 2+1, 512 B | 6.69%–10.43% | 10.98%–13.88% |
+| `no_std` 3+1, 512 B | 3.83%–4.75% | 13.47%–15.06% |
+
+Independent executable controls for `std` 2+1, 512 B encoding
+measured 5.80% lower elapsed time on Linux and 13.77%–14.43% lower
+on macOS. The second independent Linux encoding run was excluded
+because baseline elapsed drift reached 6.52%.
+
+The Linux `std` 2+1, 256 B `reconstruct_some` control took 7.93%–11.21%
+longer in the paired benchmark. Independent executables measured
++0.33% and +10.46% for the same API and shape, a difference of about
+0.2 ns and 5.3 ns per call. The paired `no_std` 16+1 recovery controls
+also increased by 6.56%–7.01% at 64 B on Linux and 5.09%–5.51% at
+2 KiB on macOS. The independent executable checks did not reproduce
+those two `no_std` increases.
+
+Linux passed native library, destination, and alignment tests with
+`std` and `no_std`. macOS passed the workspace tests and the same
+`no_std` regressions. Both hosts matched published 9.0.0 parity bytes
+and passed bidirectional cross-decoding across 200 configurations.

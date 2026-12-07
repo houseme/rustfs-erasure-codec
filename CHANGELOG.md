@@ -56,6 +56,8 @@ All notable changes to this project are documented in this file.
 - Initialize larger GF16 single-parity chunks from the first four inputs
   when available. Later passes accumulate up to four inputs on x86_64 and
   up to three on other targets.
+- Encode 128 B–4032 B Leopard GF16 single-parity shards with two or three
+  data shards in one pass, writing parity directly from the input bytes.
 - Dispatch x86_64 GF16 single-parity XOR to SIMD in `std` builds from
   512 bytes with at least four inputs and from 4 KiB for any layout. Prefer
   AVX-512F and AVX-512BW, then AVX2, then portable XOR.

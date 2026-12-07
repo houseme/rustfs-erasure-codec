@@ -264,6 +264,9 @@ store the completed block once.
 For larger destinations, each chunk can combine the first four input shards
 in its initial store. Later passes accumulate up to four inputs on x86_64
 and up to three on other targets.
+For 128-byte through 4032-byte shards with two or three data shards,
+encoding writes the XOR directly to parity in one pass.
+[GF16 short two- and three-input encoding benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#direct-encoding-for-two-or-three-inputs) ·
 [GF16 x86_64 four-input XOR benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#four-input-xor-on-x86_64) ·
 On x86_64 with `std`, SIMD dispatch starts at 512 bytes when the layout
 has at least four inputs and at 4 KiB for any layout. The dispatch prefers
