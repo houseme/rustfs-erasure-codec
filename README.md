@@ -314,6 +314,9 @@ shard and job sizes.
 On AArch64, a 64 KiB parallel XOR job with eight inputs uses the
 eight-input kernel on four 16 KiB tiles.
 [GF16 parallel XOR tile benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#tile-eight-input-parallel-xor-on-aarch64)
+On x86_64, 8+1 GF16 shards larger than 64 KiB and at most 80 KiB
+use two nearly equal parallel XOR ranges on 64-byte boundaries.
+[GF16 x86_64 short-tail benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#balance-eight-input-xor-tail-jobs-on-x86_64)
 
 With all data shards available and at least twice as many data shards as parity
 shards, recovery reuses the Leopard encoder. Multi-chunk recovery follows the

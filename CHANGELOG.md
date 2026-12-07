@@ -32,6 +32,8 @@ All notable changes to this project are documented in this file.
   as recovery when using `encode_par` or `encode_sep_par`.
 - Use 16 KiB XOR tiles within 64 KiB parallel GF16 jobs on AArch64
   when the job combines eight inputs.
+- Balance the two GF16 single-parity XOR jobs on x86_64 for 8+1
+  shards larger than 64 KiB and at most 80 KiB.
 - Size GF16 tail-only decode workspaces to the job when the full workspace
   exceeds the per-thread cache budget.
 - Rebalance two-job GF16 FFT recovery when the enlarged second job's

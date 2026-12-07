@@ -2017,3 +2017,46 @@ bytes and completed bidirectional cross-decoding across 200
 configurations. macOS passed workspace tests with the fuzz
 package excluded, Clippy and rustdoc. Linux passed 138
 diagnostic unit tests.
+
+## Balance eight-input XOR tail jobs on x86_64
+
+For 8+1 GF16 shards above 64 KiB and up to 80 KiB on x86_64,
+the shared single-parity scheduler rounds half the shard length
+up to the next 64-byte boundary. With two workers, a 64 KiB + 64 B
+shard is split into 32 KiB + 64 B and 32 KiB. Each job writes its
+own range. The scheduler applies the configured job limit and
+minimum shard and job sizes.
+
+Native release probes compared `encode_par` against `f9109134`
+with SIMD enabled. Both hosts used a dedicated two-worker Rayon
+pool and compared parity bytes against serial encoding. Linux
+x86_64 used Rust 1.100.0 and pinned each process to two logical
+CPUs. macOS ARM64 used Rust 1.100.1. The probes used ABBA and BAAB,
+with a 5% same-side drift limit for elapsed and process CPU time.
+
+An earlier sixteen-input, single-pass XOR candidate increased
+Linux elapsed time by 58.07% in a qualifying 1 MiB comparison.
+A broader eight-input scheduling trial improved the 64 KiB +
+64 B shape but increased elapsed time by 2.10% in a qualifying
+96 KiB comparison. The final scheduler targets tails of at
+most 16 KiB.
+
+| 8+1 GF16 encoding, two workers | Linux elapsed change | Linux process CPU change | macOS elapsed change |
+| --- | ---: | ---: | ---: |
+| 64 KiB + 64 B | −11.20% to −9.86% | −11.20% to −9.87% | −1.02% to +2.85% |
+| 64 KiB + 64 B, 64 B minimum per job | −15.97% to −14.69% | −15.95% to −14.69% | — |
+| 96 KiB control | −1.10% to −0.96% | −1.04% to −1.01% | −0.17% to +0.89% |
+
+Both comparison orders qualified for each reported result with
+the final candidate. The macOS 64 KiB + 64 B control ranged from
+−0.05% to +0.72% in process CPU time.
+Both hosts recorded zero Rust heap allocations per call in the
+64 KiB + 64 B case over 64 warmed operations.
+
+Both native builds passed SIMD-enabled `std` and `no_std`
+recovery and alignment tests. The single-parity regression
+covered parallel encoding and reconstruction at the short-tail
+boundary. Both hosts matched published 9.0.0 parity bytes and
+cross-decoded in both directions across 200 configurations.
+macOS passed workspace tests with the fuzz package excluded,
+Clippy, and rustdoc. Linux passed 138 diagnostic unit tests.

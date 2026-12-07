@@ -709,17 +709,23 @@ fn gf16_single_parity_xor_parallel<'a>(
     use super::leopard_gf16::{WORK_SIZE16, ops::xor_shards};
 
     let fft_chunk_bytes = 2 * WORK_SIZE16;
-    let chunk_bytes =
-        if data_shards == 16 && shard_size > fft_chunk_bytes && shard_size < 2 * fft_chunk_bytes {
-            // Balance a single FFT-sized chunk and its tail without raising
-            // the existing two-job limit for this shard size.
-            if parallelism.max_jobs != 1 {
-                parallelism.max_jobs = 2;
-            }
-            fft_chunk_bytes / 4
-        } else {
-            fft_chunk_bytes
-        };
+    let short_tail = shard_size > fft_chunk_bytes && shard_size < 2 * fft_chunk_bytes;
+    let chunk_bytes = if cfg!(target_arch = "x86_64")
+        && data_shards == 8
+        && (fft_chunk_bytes + 1..=fft_chunk_bytes + fft_chunk_bytes / 4).contains(&shard_size)
+    {
+        // XOR only needs Leopard byte alignment. Use two nearly equal ranges.
+        shard_size.div_ceil(2 * LEOPARD_SHARD_MULTIPLE) * LEOPARD_SHARD_MULTIPLE
+    } else if data_shards == 16 && short_tail {
+        // Balance a single FFT-sized chunk and its tail without raising
+        // the existing two-job limit for this shard size.
+        if parallelism.max_jobs != 1 {
+            parallelism.max_jobs = 2;
+        }
+        fft_chunk_bytes / 4
+    } else {
+        fft_chunk_bytes
+    };
     parallelism.reconstruct_in_parallel(shard_size, chunk_bytes, 0, outputs, |start, _, group| {
         #[cfg(target_arch = "aarch64")]
         if data_shards == 8 && group[0].len() == fft_chunk_bytes {
