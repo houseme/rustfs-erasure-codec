@@ -304,7 +304,7 @@ pub(crate) fn leopard_gf16_encode(
 pub(super) fn leopard_gf16_encode_par(
     data: &[&[u8]],
     parity: &mut [&mut [u8]],
-    parallelism: DecodeParallelism,
+    mut parallelism: DecodeParallelism,
 ) -> Result<(), Error> {
     use smallvec::SmallVec;
 
@@ -314,14 +314,30 @@ pub(super) fn leopard_gf16_encode_par(
 
     let shard_size = data.first().ok_or(Error::TooFewDataShards)?.len();
     let chunk_bytes = 2 * super::leopard_gf16::WORK_SIZE16;
+    const DEFAULT_MIN_SHARD_BYTES: usize = 256 * 1024;
+    let min_shard_bytes = if parallelism.min_shard_bytes == 0 {
+        DEFAULT_MIN_SHARD_BYTES
+    } else {
+        parallelism.min_shard_bytes
+    };
     // Limit per-job view storage and keep each full FFT workspace within
     // the existing per-thread encoder cache budget.
     if data.len() <= 64
         && (2..=16).contains(&parity.len())
         && shard_size > chunk_bytes
+        && shard_size >= min_shard_bytes
         && parallelism.max_jobs != 1
     {
         validate_leopard_shard_len(shard_size)?;
+        let full_chunks = shard_size / chunk_bytes;
+        if full_chunks >= 2
+            && !shard_size.is_multiple_of(chunk_bytes)
+            && parallelism.min_job_bytes < chunk_bytes
+            && full_chunks.is_multiple_of(parallelism.job_limit().min(full_chunks))
+        {
+            // Give the tail job a full chunk when the full chunks divide evenly.
+            parallelism.min_job_bytes = chunk_bytes;
+        }
         let mut outputs: SmallVec<[DecodeOutput<'_>; 16]> = parity
             .iter_mut()
             .enumerate()
@@ -330,7 +346,7 @@ pub(super) fn leopard_gf16_encode_par(
         if let Some(result) = parallelism.reconstruct_in_parallel(
             shard_size,
             chunk_bytes,
-            256 * 1024,
+            DEFAULT_MIN_SHARD_BYTES,
             &mut outputs,
             |start, end, group| {
                 let inputs: SmallVec<[&[u8]; 64]> =
@@ -406,6 +422,15 @@ pub(super) fn indexed_test_outputs<'a>(
 
 #[cfg(feature = "std")]
 impl DecodeParallelism {
+    fn job_limit(self) -> usize {
+        let workers = rayon::current_num_threads();
+        if self.max_jobs == 0 {
+            workers
+        } else {
+            self.max_jobs.min(workers)
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn reconstruct_in_parallel(
         self,
@@ -430,13 +455,7 @@ impl DecodeParallelism {
             return None;
         }
 
-        let workers = rayon::current_num_threads();
-        let max_jobs = if self.max_jobs == 0 {
-            workers
-        } else {
-            self.max_jobs.min(workers)
-        };
-        let mut jobs = max_jobs.min(chunks);
+        let mut jobs = self.job_limit().min(chunks);
         let mut min_full_chunks = 0;
         let mut extra_chunks = 0;
         if min_job_bytes > 1 {

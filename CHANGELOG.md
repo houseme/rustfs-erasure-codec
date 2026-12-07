@@ -36,6 +36,8 @@ All notable changes to this project are documented in this file.
   shards larger than 64 KiB and at most 80 KiB.
 - Parallelize multi-parity GF16 encoding for eligible layouts with
   up to 64 data shards and 2–16 parity shards.
+- Balance GF16 multi-parity encoding with a short tail when full FFT
+  blocks divide evenly across the available jobs.
 - Size GF16 tail-only decode workspaces to the job when the full workspace
   exceeds the per-thread cache budget.
 - Rebalance two-job GF16 FFT recovery when the enlarged second job's

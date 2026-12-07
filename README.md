@@ -323,6 +323,9 @@ GF16 multi-parity layouts into 64 KiB FFT chunks. This path covers up
 to 64 data shards and 2–16 parity shards, and defaults to a 256 KiB
 minimum shard size. Each job writes its own output ranges.
 [GF16 parallel FFT encoding benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-multi-parity-gf16-encoding)
+When the full blocks divide evenly across the available jobs, the last
+job processes its share of full blocks together with the short tail.
+[GF16 FFT tail balancing benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#balance-parallel-gf16-fft-encoding-with-short-tails)
 
 With all data shards available and at least twice as many data shards as parity
 shards, recovery reuses the Leopard encoder. Multi-chunk recovery follows the

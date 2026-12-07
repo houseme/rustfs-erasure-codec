@@ -2104,3 +2104,53 @@ published 9.0.0 parity bytes and cross-decoded in both
 directions across 200 configurations. macOS passed workspace
 tests with the fuzz package excluded, Clippy, and rustdoc.
 Linux passed 138 diagnostic unit tests.
+
+## Balance parallel GF16 FFT encoding with short tails
+
+When a shard contains at least two complete FFT blocks and the
+full blocks divide evenly across the available jobs, the GF16
+multi-parity encoder schedules at least one complete block per
+job. The last job also processes the short tail. At 256 KiB +
+64 B with four workers, the ranges become 64 KiB, 64 KiB,
+64 KiB and 64 KiB + 64 B. Higher configured job minima still
+apply.
+
+Native release probes compared `encode_par` against `24eceb7f`
+with SIMD enabled, using a dedicated four-worker Rayon pool
+and checking the parity bytes against serial encoding. Linux
+x86_64 used Rust 1.100.0 with affinity to eight logical CPUs.
+macOS ARM64 used Rust 1.100.1. ABBA and BAAB comparisons
+required at most 5% same-side drift in elapsed and process CPU
+time.
+
+| 16+4 GF16 encoding | Linux elapsed change | macOS elapsed change |
+| --- | ---: | ---: |
+| 256 KiB + 64 B | −48.64% to −47.55% | −48.71% to −48.49% |
+| 320 KiB + 64 B, uneven full-block control | −0.61% to +0.19% | −0.16% to +0.51% |
+| 512 KiB + 64 B | −33.11% to −28.57% | −33.07% to −32.47% |
+| 1 MiB + 64 B | −20.27% to −18.14% | −17.88% to −16.92% |
+| 256 KiB + 64 B, 128 KiB job minimum | +0.04% to +0.30% | −0.11% to +1.20% |
+
+For the 256 KiB + 64 B case, process CPU time fell
+9.68%–11.26% on Linux and 2.09%–2.14% on macOS. Both hosts
+measured zero Rust allocation requests over 64 warmed calls.
+
+A broader candidate also redistributed uneven full-block counts.
+For 320 KiB + 64 B, Linux process CPU time increased by
+7.28%–9.13% with little elapsed change. The final candidate
+uses the tail-aware grouping when the full blocks divide evenly.
+
+Both orders qualified in the independent Linux retest at
+256 KiB + 64 B and 512 KiB + 64 B. The 256 KiB case fell by
+48.14%–48.68% in elapsed time. On macOS, both orders qualified
+in the 512 KiB and 1 MiB retests after the initial longer-shard
+comparisons exceeded the drift limit.
+
+Both native builds passed SIMD-enabled `std` and `no_std`
+recovery and alignment tests. The parallel encoding regression
+matched serial parity for evenly and unevenly divisible blocks,
+short tails, and configured job limits. Both hosts matched
+published 9.0.0 parity bytes and cross-decoded in both directions
+across 200 configurations. macOS passed workspace tests with the
+fuzz package excluded, Clippy and rustdoc. Linux passed 138
+diagnostic unit tests.
