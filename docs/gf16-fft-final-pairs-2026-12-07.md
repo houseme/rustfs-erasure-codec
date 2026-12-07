@@ -1641,3 +1641,55 @@ allocation test in `std`. Both matched published 9.0.0 parity bytes
 and cross-decoded in both directions across 200 configurations.
 macOS passed workspace tests with the fuzz package excluded, plus
 Clippy and rustdoc. Linux passed 138 diagnostic unit tests.
+
+## Balance wide GF16 FFT tail jobs
+
+For eligible shards just above 64 KiB, parallel GF16 FFT recovery
+moves 16 KiB of work from the first job to the second. The scheduler
+uses the 48 KiB boundary only when the full workspace exceeds the
+thread cache budget and the enlarged second workspace fits it. The
+split maintains the two-job limit and uses the configured minimum
+shard and job sizes. With 128 FFT lanes and a 64 B original tail,
+the first job's lane allocation falls from 8 MiB to 6 MiB, while
+the second job can retain about 2 MiB of lane storage in its cache.
+
+Native release probes compared against `da3090f4` with SIMD enabled,
+using `reconstruct_some` to recover two data shards in reusable
+`ShardSlot` destinations and check the recovered bytes. Both hosts
+used dedicated Rayon pools and ABBA/BAAB ordering with a 5%
+same-side elapsed and process CPU drift limit. Linux x86_64 used
+Rust 1.100.0 with affinity to eight logical CPUs. macOS ARM64 used
+Rust 1.100.1.
+
+| GF16 recovery, two workers | Linux elapsed change | macOS elapsed change |
+| --- | ---: | ---: |
+| 64+4, 64 KiB + 64 B | −24.63% to −22.88% | −24.76% to −24.52% |
+| 64+4, 72 KiB | −25.42% to −22.77% | −23.52% to −23.32% |
+| 64+4, 96 KiB | −0.34% to +0.41% | −0.03% to +0.37% |
+| 32+4, 64 KiB + 64 B | −29.76% to −27.73% | −1.99% to +1.23% |
+
+Across 64 warmed operations at 64+4 and 64 KiB + 64 B, requested
+allocation bytes per call fell from 8.19 to 6.17 MiB on Linux and
+from 8.13 to 6.13 MiB on macOS. At 32+4, Linux's full workspace and
+conversion scratch together exceed the budget. After splitting,
+the workspaces fit and the probe's allocation total fell from
+4.19 to 0.13 MiB per call. macOS ARM64 already fit that layout's
+full workspace and requested 0.13 MiB per call in both builds.
+
+The 64+4 serial control stayed within 0.21% of baseline elapsed time
+on both hosts. With four workers on Linux, the 64 KiB + 64 B case
+improved by 23.63%–24.21%. The macOS four-worker runs exceeded the
+drift limit. With a 64 B minimum per job, qualifying two-worker runs
+improved by 23.61%–23.91% on Linux and 25.13% on macOS.
+
+Independent Linux retests confirmed elapsed reductions of 24.63%
+at 64 KiB + 64 B and 23.00% at 72 KiB. Each retest had one
+qualifying comparison. The other comparisons exceeded the drift limit.
+
+Both native builds passed SIMD-enabled `std` and `no_std` recovery
+and alignment regressions. The `std` workspace regression checked
+the allocation thresholds and every recovered shard. Both hosts
+matched published 9.0.0 parity bytes and cross-decoded in both
+directions across 200 configurations. macOS passed workspace tests
+with the fuzz package excluded, Clippy, and rustdoc. Linux passed
+138 diagnostic unit tests.

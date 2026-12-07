@@ -28,6 +28,8 @@ All notable changes to this project are documented in this file.
   layouts with a shard length between 64 KiB and 128 KiB.
 - Size GF16 tail-only decode workspaces to the job when the full workspace
   exceeds the per-thread cache budget.
+- Rebalance two-job GF16 FFT recovery when the enlarged second job's
+  workspace fits the per-thread cache.
 - Store multi-destination Leopard recovery slices in one buffer per
   operation. Keep up to four remaining views, four job ranges, and
   sixteen output slices inline. Reserve the buffers from the actual number

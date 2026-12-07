@@ -227,29 +227,32 @@ mod allocations {
     static ALLOCATOR: CountingAllocator = CountingAllocator;
 
     #[test]
-    fn tail_only_job_avoids_a_second_large_decode_workspace() {
+    fn balanced_tail_jobs_keep_one_large_decode_workspace() {
         let pool = rayon::ThreadPoolBuilder::new()
-            .num_threads(2)
+            .num_threads(4)
             .build()
             .unwrap();
-        let (codec, expected) = fixture(64, 4, 64 * 1024 + 64, 2, 23);
-        let mut shards: Vec<_> = expected.iter().cloned().map(Some).collect();
-        shards[0] = None;
-        shards[64] = None;
+        let (codec, expected) = fixture(64, 4, 64 * 1024 + 64, 4, 23);
 
-        // The full chunk needs 128 lanes of 64 KiB each. The separate tail
-        // job has the same lane count but needs only 64 bytes per lane.
-        pool.broadcast(|_| MEASURE.with(|state| state.set(Some((4 << 20, 0, 0)))));
-        let result = pool.install(|| codec.reconstruct_opt(&mut shards));
-        let large_requests: usize = pool
-            .broadcast(|_| MEASURE.with(|state| state.replace(None).unwrap().2))
-            .into_iter()
-            .sum();
+        // With 128 lanes, the 48 KiB job uses 6 MiB and the second job
+        // stays within the 4 MiB cache. A full 64 KiB job uses 8 MiB.
+        for (threshold, count) in [(4 << 20, 1), (7 << 20, 0)] {
+            let mut shards: Vec<_> = expected.iter().cloned().map(Some).collect();
+            shards[0] = None;
+            shards[64] = None;
 
-        result.unwrap();
-        assert_eq!(large_requests, 1);
-        for (shard, expected) in shards.iter().zip(&expected) {
-            assert_eq!(shard.as_deref(), Some(expected.as_slice()));
+            pool.broadcast(|_| MEASURE.with(|state| state.set(Some((threshold, 0, 0)))));
+            let result = pool.install(|| codec.reconstruct_opt(&mut shards));
+            let large_requests: usize = pool
+                .broadcast(|_| MEASURE.with(|state| state.replace(None).unwrap().2))
+                .into_iter()
+                .sum();
+
+            result.unwrap();
+            assert_eq!(large_requests, count);
+            for (shard, expected) in shards.iter().zip(&expected) {
+                assert_eq!(shard.as_deref(), Some(expected.as_slice()));
+            }
         }
     }
 

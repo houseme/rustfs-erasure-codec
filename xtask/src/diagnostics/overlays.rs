@@ -376,7 +376,7 @@ mod tests {
         let original = dynamic_source_files(root);
         assert_eq!(
             digest(dynamic::patch(&original, root).unwrap(), root),
-            "7fc972ea1015a82ed089d81bbbdd5eca05cb00fcf8860bcdcb96c4144359d5e5"
+            "b264bc991eff2462bed490a822b332305bcea09a363c693ff535e602c8a056bc"
         );
     }
 }

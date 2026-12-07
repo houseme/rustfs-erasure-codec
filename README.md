@@ -538,6 +538,11 @@ short tail sizes its workspace to that tail. The shared decode-plan cache has
 a 16-entry limit and an 8 MiB key-and-plan accounting budget.
 [GF16 tail workspace benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#size-uncached-gf16-decode-work-to-the-tail)
 
+For GF16 FFT recovery of shards above 64 KiB and up to 96 KiB, a 48 KiB first
+job leaves more work for the second job when the full workspace exceeds the
+thread cache budget and the enlarged second workspace fits.
+[GF16 FFT tail scheduling benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#balance-wide-gf16-fft-tail-jobs)
+
 With `std`, concurrent GF16 decode-plan misses for the same layout and erasure
 mask share one in-flight build. Weak registrations are limited to 16 keys and
 128 KiB of accounted key storage. When either limit is reached, new keys build

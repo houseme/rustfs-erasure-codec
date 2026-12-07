@@ -977,14 +977,27 @@ pub(crate) fn reconstruct_with_tables16_with_options(
         && missing.len() <= (parity_shards / 4).max(1))
     .then(|| FftTargets::new(driver.n, missing.iter().map(|&(lane, _)| lane)));
 
-    // Each `driver.chunk_size` (64 KiB) window is an independent IFFT ->
-    // formal-derivative -> FFT job writing a disjoint output byte range, so shards
-    // larger than one chunk parallelise across the rayon pool. Single-chunk shards
-    // (<= 64 KiB) and `no_std` take the serial path, reusing one set of buffers.
+    // GF16 windows can be processed independently at Leopard boundaries.
+    // Move a quarter of the full chunk to a short second job when the full
+    // workspace is oversized and the new second workspace still fits the cache.
+    #[cfg(feature = "std")]
+    let parallel_chunk_bytes = {
+        let full = driver.chunk_size;
+        let split = full - full / 4;
+        if shard_u16_len > full
+            && shard_u16_len <= 2 * split
+            && !cacheable_decode_size(driver.n, full)
+            && cacheable_decode_size(driver.n, shard_u16_len - split)
+        {
+            2 * split
+        } else {
+            2 * full
+        }
+    };
     #[cfg(feature = "std")]
     if let Some(result) = parallelism.reconstruct_in_parallel(
         driver.shard_size,
-        2 * driver.chunk_size,
+        parallel_chunk_bytes,
         0,
         outputs,
         |start, group_end, group_out| {
