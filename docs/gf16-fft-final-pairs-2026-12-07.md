@@ -2514,3 +2514,33 @@ The Linux Classic 16+4 parallel workspace control changed by
 5% in the short Leopard GF8 and GF16 controls. Across 64
 warmed calls on each host, the paired probe recorded zero
 allocation requests for both versions in the reported layouts.
+
+## Check prepared workspace shape in constant time
+
+`VerifyWorkspace` records whether every parity buffer completed
+the most recent resize. The release-build reuse path checks the
+parity count and first buffer length. If resizing was
+interrupted, the next verification prepares every buffer again
+before writing parity.
+
+Native release probes compared against `23cf12d5` with SIMD
+enabled, one codec job, and a warm workspace. Independently
+built binaries verified the same encoded fixture and checked
+rejection of a flipped parity byte before timing. Linux x86_64
+used Rust 1.100.0 and was pinned to one logical CPU. macOS ARM64
+used Rust 1.100.1. Samples use the median of five 75 ms windows.
+The A/A baseline and same-side ABBA or BAAB comparisons used a
+5% drift limit. Mac elapsed-time drift exceeded that limit, so
+the Mac column uses qualifying process CPU measurements.
+
+| Layout and verification | Linux elapsed change | macOS process CPU change |
+| --- | ---: | ---: |
+| Classic 2+128, 1 B, serial | −8.03% to −7.93% | −2.99% |
+| Classic 4+64, 64 B, parallel API | −3.52% to −2.83% | −3.13% to −1.86% |
+| Classic 2+32, 64 B, serial | −2.65% to +3.87% | −2.08% to −0.74% |
+| Classic 8+1, 64 B, parallel API | −2.21% to −1.01% | +1.44% to +2.31% |
+| Leopard GF8 8+16, 64 B, parallel API | −1.15% to +1.13% | +2.04% |
+| Leopard GF16 8+32, 64 B, serial | −0.97% to +0.87% | A/A CPU drift exceeded 5% |
+
+The qualifying macOS Classic 2+128 and Leopard GF8 8+16
+comparisons each came from one order.

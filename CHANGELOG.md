@@ -10,6 +10,8 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Check prepared verification workspace dimensions in constant time in
+  release builds and repair the buffers after an interrupted resize.
 - Reuse validated parity buffers in serial `VerifyWorkspace` verification
   and in parallel Classic single-parity XOR verification.
 - Keep the Leopard multi-parity scratch buffer on the stack when

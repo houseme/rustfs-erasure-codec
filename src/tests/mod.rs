@@ -3669,6 +3669,82 @@ fn test_verify_with_workspace_resizes_for_new_shard_len() {
     assert_eq!(workspace.parity_shards(), 4);
 }
 
+#[cfg(feature = "std")]
+#[test]
+fn verify_workspace_recovers_after_an_interrupted_resize() {
+    use std::{
+        cell::Cell,
+        panic::{AssertUnwindSafe, catch_unwind},
+    };
+
+    std::thread_local! {
+        static ZERO_CALLS_BEFORE_PANIC: Cell<Option<usize>> = const { Cell::new(None) };
+    }
+
+    #[derive(Clone, Debug, PartialEq)]
+    struct PanickingZero;
+
+    impl crate::Field for PanickingZero {
+        const ORDER: usize = 256;
+        type Elem = u8;
+
+        fn add(a: u8, b: u8) -> u8 {
+            crate::galois_8::add(a, b)
+        }
+        fn mul(a: u8, b: u8) -> u8 {
+            crate::galois_8::mul(a, b)
+        }
+        fn div(a: u8, b: u8) -> u8 {
+            crate::galois_8::div(a, b)
+        }
+        fn exp(a: u8, n: usize) -> u8 {
+            crate::galois_8::exp(a, n)
+        }
+        fn zero() -> u8 {
+            ZERO_CALLS_BEFORE_PANIC.with(|remaining| {
+                if let Some(calls) = remaining.get() {
+                    assert!(calls > 0, "interrupt workspace resize");
+                    remaining.set(Some(calls - 1));
+                }
+            });
+            0
+        }
+        fn one() -> u8 {
+            1
+        }
+        fn nth_internal(n: usize) -> u8 {
+            n as u8
+        }
+    }
+
+    let codec = crate::ReedSolomon::<PanickingZero>::new(2, 2).unwrap();
+    let mut shards = vec![vec![0x6d; 128]; 4];
+    codec.encode(&mut shards).unwrap();
+    let mut workspace = crate::VerifyWorkspace::new(&codec, 64);
+    let original = workspace.clone();
+    for (successful_zero_calls, first_len) in [(0, 64), (1, 128)] {
+        ZERO_CALLS_BEFORE_PANIC.set(Some(successful_zero_calls));
+        let result = catch_unwind(AssertUnwindSafe(|| workspace.resize(&codec, 128)));
+        ZERO_CALLS_BEFORE_PANIC.set(None);
+        assert!(result.is_err());
+        assert_eq!(workspace.parity_buffers()[0].len(), first_len);
+        assert_eq!(workspace.parity_buffers()[1].len(), 64);
+        if successful_zero_calls == 0 {
+            assert_eq!(workspace, original);
+        }
+    }
+    assert_eq!(
+        codec.verify_with_workspace(&shards, &mut workspace),
+        Ok(true)
+    );
+    assert!(
+        workspace
+            .parity_buffers()
+            .iter()
+            .all(|shard| shard.len() == 128)
+    );
+}
+
 #[test]
 fn test_leopard_verify_with_workspace_matches_verify_with_buffer() {
     let r = ReedSolomon::with_options(
@@ -3690,13 +3766,13 @@ fn test_leopard_verify_with_workspace_matches_verify_with_buffer() {
     let actual = r.verify_with_workspace(&shards, &mut workspace).unwrap();
 
     assert_eq!(expected, actual);
-    assert_eq!(expected_buffer, workspace.as_mut_shards());
+    assert_eq!(expected_buffer, workspace.parity_buffers());
 
     shards[47][31] ^= 0xff;
     let expected = r.verify_with_buffer(&shards, &mut expected_buffer).unwrap();
     let actual = r.verify_with_workspace(&shards, &mut workspace).unwrap();
     assert_eq!(expected, actual);
-    assert_eq!(expected_buffer, workspace.as_mut_shards());
+    assert_eq!(expected_buffer, workspace.parity_buffers());
 }
 
 #[cfg(feature = "std")]
@@ -3725,7 +3801,7 @@ fn test_leopard_verify_with_workspace_opt_matches_verify_with_buffer_opt() {
         .unwrap();
 
     assert_eq!(expected, actual);
-    assert_eq!(expected_buffer, workspace.as_mut_shards());
+    assert_eq!(expected_buffer, workspace.parity_buffers());
 }
 
 #[cfg(feature = "std")]

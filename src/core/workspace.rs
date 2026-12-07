@@ -2,6 +2,7 @@ extern crate alloc;
 
 use alloc::vec;
 use alloc::vec::Vec;
+use core::fmt;
 
 use crate::Field;
 
@@ -12,9 +13,24 @@ use super::{ClassicReconstructPlan, EncodingFormat, ReedSolomon};
 /// This helper keeps the parity buffer allocation outside of `verify` so
 /// repeated callers can naturally take the `verify_with_buffer` fast path
 /// without having to manage `Vec<Vec<_>>` details themselves.
-#[derive(PartialEq, Debug, Clone)]
+#[derive(Clone)]
 pub struct VerifyWorkspace<F: Field> {
     parity: Vec<Vec<F::Elem>>,
+    uniform_shard_lengths: bool,
+}
+
+impl<F: Field + PartialEq> PartialEq for VerifyWorkspace<F> {
+    fn eq(&self, other: &Self) -> bool {
+        self.parity == other.parity
+    }
+}
+
+impl<F: Field + fmt::Debug> fmt::Debug for VerifyWorkspace<F> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VerifyWorkspace")
+            .field("parity", &self.parity)
+            .finish()
+    }
 }
 
 impl<F: Field> VerifyWorkspace<F> {
@@ -24,7 +40,10 @@ impl<F: Field> VerifyWorkspace<F> {
         for _ in 0..codec.parity_shard_count() {
             parity.push(vec![F::zero(); shard_len]);
         }
-        Self { parity }
+        Self {
+            parity,
+            uniform_shard_lengths: true,
+        }
     }
 
     /// Returns the number of parity shard buffers.
@@ -39,6 +58,9 @@ impl<F: Field> VerifyWorkspace<F> {
 
     /// Resize parity buffers to match the given codec and shard length.
     pub fn resize(&mut self, codec: &ReedSolomon<F>, shard_len: usize) {
+        // Size is known only after every buffer was resized. A custom field
+        // can panic while producing a zero or cloning an element.
+        self.uniform_shard_lengths = false;
         if self.parity.len() < codec.parity_shard_count() {
             self.parity
                 .reserve(codec.parity_shard_count() - self.parity.len());
@@ -52,19 +74,27 @@ impl<F: Field> VerifyWorkspace<F> {
         for shard in &mut self.parity {
             shard.resize(shard_len, F::zero());
         }
+        self.uniform_shard_lengths = true;
     }
 
-    pub(crate) fn prepare(&mut self, codec: &ReedSolomon<F>, shard_len: usize) {
+    pub(super) fn prepare(&mut self, codec: &ReedSolomon<F>, shard_len: usize) {
         if self.parity.len() != codec.parity_shard_count()
             || self.shard_len() != Some(shard_len)
-            || self.parity.iter().any(|shard| shard.len() != shard_len)
+            || !self.uniform_shard_lengths
         {
             self.resize(codec, shard_len);
         }
+        debug_assert!(self.parity.iter().all(|shard| shard.len() == shard_len));
     }
 
-    pub(crate) fn as_mut_shards(&mut self) -> &mut [Vec<F::Elem>] {
+    // Verification uses these vectors as mutable element slices.
+    pub(super) fn as_mut_shards(&mut self) -> &mut [Vec<F::Elem>] {
         &mut self.parity
+    }
+
+    #[cfg(test)]
+    pub(crate) fn parity_buffers(&self) -> &[Vec<F::Elem>] {
+        &self.parity
     }
 }
 
