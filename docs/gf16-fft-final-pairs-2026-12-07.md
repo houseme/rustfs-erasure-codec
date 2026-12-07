@@ -1505,3 +1505,55 @@ Linux passed native library, destination, and alignment regressions
 in `std` and `no_std`. macOS passed its workspace and `no_std`
 suites. Both hosts matched published 9.0.0 parity bytes and passed
 bidirectional cross-decoding across 200 configurations.
+
+## One staging buffer for generic Leopard recovery
+
+Generic Leopard recovery gives each requested destination a disjoint
+slice of one staging buffer. Decode finishes before publication and
+destinations are published in shard order. The compatibility suite
+covers a short destination after an earlier successful publication
+and verifies that an unrequested missing shard is skipped.
+
+Release probes compared against `7b354465` with GF16,
+`simd-accel`, and dedicated Rayon pools. Linux x86_64 used Rust
+1.100.0 with affinity to eight logical CPUs. macOS ARM64 used Rust
+1.100.1. Both hosts checked recovered bytes and measured the
+same allocation counts for the multi-destination workloads.
+Counts include allocations and reallocations across 64 warmed
+calls, reported per call.
+
+| GF16 recovery workload | Workers | Requests before | Requests after |
+| --- | ---: | ---: | ---: |
+| 16+4, 16 KiB, four targets | 1 | 4 | 1 |
+| 16+4, 256 KiB, two targets | 4 | 2 | 1 |
+| 16+4, 256 KiB, four targets | 4 | 4 | 1 |
+| 16+8, 256 KiB, six targets | 4 | 8 | 3 |
+
+Independent executable runs followed ABBA and BAAB with a 5%
+same-side elapsed and process CPU drift limit. On the Linux
+host, the 256 KiB four-target case reduced elapsed time by
+47.75%–47.89% and process CPU time by 19.82%–19.96%. The
+six-target case reduced elapsed time by 56.50%–57.02% and
+process CPU time by 26.48%–27.11%. The macOS 256 KiB
+four-target elapsed changes ranged from −1.02% to +0.21%,
+and the qualifying six-target run changed by −1.43%.
+
+An independent Linux retest reproduced the 256 KiB four-target
+result, with elapsed time down 48.01%–48.18% and process CPU time
+down 20.11%–20.12%. The Linux two-target case at 256 KiB stayed
+within 1.52% of baseline elapsed time. At 16 KiB on macOS, the
+qualifying serial four-target run took 4.06% longer. In the Linux
+single-target 64 KiB + 64 B control, one run qualified at +6.74%
+elapsed time. The other initial run and both independent retests
+exceeded the drift limit, leaving the change for that control unresolved.
+
+The diagnostic overlay observes each decoded shard's range within
+the shared buffer. Historical diagnostic source digests still bind
+their original fixtures.
+
+Both hosts passed the destination and alignment regressions in
+`std` and `no_std` with SIMD enabled. Both also matched the
+published 9.0.0 parity bytes and cross-decoded in both directions
+across 200 configurations. Linux passed the 138 diagnostic unit
+tests. macOS passed the workspace tests with the fuzz package
+excluded, plus Clippy and rustdoc.

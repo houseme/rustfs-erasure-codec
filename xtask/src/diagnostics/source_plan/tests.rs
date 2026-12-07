@@ -38,7 +38,7 @@ fn complete_plans_bind_generated_bytes_and_every_written_member() {
         (
             // Current production source, including bounded caches and parallel workspaces.
             "dynamic",
-            "b4d56c51b4e141da54835327b392dc5f7b80ea74a741ebea7bc329b1427394e2",
+            "96e27af6385d6630663a20bc2435363a44fc3c78d78397941afd1c24ba7018bb",
         ),
     ] {
         let original = original(root, variant);
@@ -238,7 +238,8 @@ fn observer_source_adapters_leave_other_apis_initialization_and_publication_unch
     assert_eq!(original, source::read(root.join("src/matrix.rs")).unwrap());
     let original = source::read(root.join("src/core/reconstruct.rs")).unwrap();
     let changed = dynamic::decode(&original).unwrap();
-    for marker in ["destination.copy_from_slice(&bytes);", "get_or_initialize("] {
+    for marker in ["destination.copy_from_slice(bytes);", "get_or_initialize("] {
+        assert!(original.contains(marker));
         assert_eq!(
             original.matches(marker).count(),
             changed.matches(marker).count()
@@ -340,6 +341,7 @@ fn leopard_observer_instruments_the_validated_heap_staging_helper() {
         .0;
     assert!(staged.contains("span(\"leopard_decoded\",\"prepared\",*index,bytes.as_ptr()"));
     assert!(staged.contains("span(\"leopard_decoded\",\"decoded\",*index,bytes.as_ptr()"));
+    assert!(staged.contains("recovered_indices.iter().zip(recovered.chunks_exact(shard_len))"));
 }
 
 #[test]

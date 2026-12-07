@@ -146,10 +146,20 @@ pub fn decode(text: &str) -> Result<String> {
             "    fn reconstruct_leopard_impl<"
         };
         text = source::method(&text, staging, |original, edit| {
-            if original.contains("let mut recovered: SmallVec<[(usize, Vec<u8>); 32]>") {
+            let spans = if original.contains("let mut recovered_indices: SmallVec<[usize; 32]>") {
+                Some((
+                    "recovered_indices.iter().zip(recovered.chunks_exact(shard_len))",
+                    "bytes.len()",
+                ))
+            } else if original.contains("let mut recovered: SmallVec<[(usize, Vec<u8>); 32]>") {
+                Some(("&recovered", "bytes.capacity()"))
+            } else {
+                None
+            };
+            if let Some((spans, capacity)) = spans {
                 let observe = |phase| {
                     format!(
-                        "        for (index, bytes) in &recovered {{ {LIB}span(\"leopard_decoded\",\"{phase}\",*index,bytes.as_ptr(),bytes.len(),Some(bytes.capacity()),\"heap\",true); }}"
+                        "        for (index, bytes) in {spans} {{ {LIB}span(\"leopard_decoded\",\"{phase}\",*index,bytes.as_ptr(),bytes.len(),Some({capacity}),\"heap\",true); }}"
                     )
                 };
                 edit.before(

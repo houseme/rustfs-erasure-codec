@@ -18,7 +18,8 @@ All notable changes to this project are documented in this file.
   multi-chunk Leopard GF8 decoding across Rayon workers.
 - Avoid a pruning-mask allocation for single-target Leopard GF16 recovery and
   pack multi-target FFT subtree markers into bits.
-- Stage only requested missing shards in the generic Leopard recovery path.
+- Stage requested missing shards in one buffer in the generic Leopard
+  recovery path, then publish each result in shard order.
 - Pass only requested output views to Leopard decoders and parallel recovery jobs.
 - Split single-destination Leopard recovery directly with Rayon when using
   default job sizing, avoiding temporary output lists. Apply the same

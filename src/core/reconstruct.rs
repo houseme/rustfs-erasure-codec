@@ -936,7 +936,7 @@ impl<F: Field> ReedSolomon<F> {
         let mut input_data: SmallVec<[Option<&[u8]>; 32]> = SmallVec::with_capacity(slices.len());
         // Only requested destinations need staging storage. Preserve their
         // shard indices and ascending publication order for fallible slots.
-        let mut recovered: SmallVec<[(usize, Vec<u8>); 32]> =
+        let mut recovered_indices: SmallVec<[usize; 32]> =
             SmallVec::with_capacity(requested_outputs);
         for (index, shard) in slices.iter_mut().enumerate() {
             let data = shard.get();
@@ -951,13 +951,19 @@ impl<F: Field> ReedSolomon<F> {
             } else {
                 input_data.push(None);
                 if required(index) {
-                    recovered.push((index, vec![0; shard_len]));
+                    recovered_indices.push(index);
                 }
             }
         }
-        let mut outputs: SmallVec<[DecodeOutput<'_>; 32]> = recovered
-            .iter_mut()
-            .map(|(index, bytes)| (*index, bytes.as_mut_slice()))
+        let recovered_len = recovered_indices
+            .len()
+            .checked_mul(shard_len)
+            .ok_or(Error::TooManyShards)?;
+        let mut recovered = vec![0; recovered_len];
+        let mut outputs: SmallVec<[DecodeOutput<'_>; 32]> = recovered_indices
+            .iter()
+            .copied()
+            .zip(recovered.chunks_exact_mut(shard_len))
             .collect();
         reconstruct_fn(
             &present,
@@ -973,7 +979,10 @@ impl<F: Field> ReedSolomon<F> {
         // buffer). Decode first so that every slot marked present during
         // publication immediately receives valid bytes, even if a later slot
         // rejects its buffer. Unrequested shards are never initialized.
-        for (index, bytes) in recovered {
+        for (index, bytes) in recovered_indices
+            .into_iter()
+            .zip(recovered.chunks_exact(shard_len))
+        {
             let data = match slices[index].get_or_initialize(shard_len) {
                 Ok(data) | Err(Ok(data)) => data,
                 Err(Err(error)) => return Err(error),
@@ -985,7 +994,7 @@ impl<F: Field> ReedSolomon<F> {
             if destination.len() != shard_len {
                 return Err(Error::IncorrectShardSize);
             }
-            destination.copy_from_slice(&bytes);
+            destination.copy_from_slice(bytes);
         }
         Ok(())
     }
