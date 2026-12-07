@@ -257,7 +257,17 @@ impl<F: Field> ReedSolomon<F> {
                 .iter_mut()
                 .map(|output| &mut output[..size])
                 .collect();
-            valid &= self.verify_with_buffer_par(&stripe, &mut outputs)?;
+            if valid {
+                valid = self.verify_with_buffer_par(&stripe, &mut outputs)?;
+            } else {
+                // Preserve byte-view validation after a mismatch. The
+                // remaining stripes cannot change the verification result.
+                self.encode_leopard_sep_inner(
+                    &stripe[..self.data_shard_count()],
+                    &mut outputs,
+                    |_, _, _, _| Ok(()),
+                )?;
+            }
         }
         Ok(valid)
     }

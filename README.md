@@ -148,6 +148,9 @@ For eligible GF16 multi-parity shards of at least 2 MiB, `verify_par` reuses
 scratch for one 1 MiB stripe at a time when the configured parallel policy
 fits each stripe.
 [GF16 bounded verify scratch benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#bound-gf16-parallel-verify-scratch-by-striping)
+After a parity mismatch, striped verification validates the remaining
+byte views and skips regenerating their parity.
+[GF16 corrupted-shard verification benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#skip-later-gf16-fft-work-after-a-parity-mismatch)
 
 For repeated `Option<Vec<u8>>` recovery with a stable missing pattern, prepare a
 workspace once:

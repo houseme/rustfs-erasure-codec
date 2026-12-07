@@ -690,3 +690,63 @@ fn large_leopard_gf16_verify_par_bounds_scratch_and_checks_last_stripe() {
     shards.last_mut().unwrap()[len - 1] ^= 1;
     assert!(!codec.verify_par(&shards).unwrap());
 }
+
+#[cfg(target_endian = "little")]
+#[test]
+fn striped_leopard_verify_checks_late_byte_views_after_a_mismatch() {
+    use rustfs_erasure_codec::galois_8;
+
+    struct RejectTailView;
+    impl Field for RejectTailView {
+        const ORDER: usize = 256;
+        type Elem = u8;
+
+        fn add(a: u8, b: u8) -> u8 {
+            galois_8::add(a, b)
+        }
+        fn mul(a: u8, b: u8) -> u8 {
+            galois_8::mul(a, b)
+        }
+        fn div(a: u8, b: u8) -> u8 {
+            galois_8::div(a, b)
+        }
+        fn exp(a: u8, n: usize) -> u8 {
+            galois_8::exp(a, n)
+        }
+        fn zero() -> u8 {
+            0
+        }
+        fn one() -> u8 {
+            1
+        }
+        fn nth_internal(n: usize) -> u8 {
+            n as u8
+        }
+        fn as_gf8_slice(slice: &[u8]) -> Option<&[u8]> {
+            (slice.len() != 64 || slice.first() != Some(&0xa7)).then_some(slice)
+        }
+        fn as_gf8_slice_mut(slice: &mut [u8]) -> Option<&mut [u8]> {
+            Some(slice)
+        }
+    }
+
+    let codec = ReedSolomon::<RejectTailView>::with_options(
+        6,
+        2,
+        CodecOptions::builder()
+            .codec_family(CodecFamily::LeopardGF16)
+            .max_parallel_jobs(1)
+            .build(),
+    )
+    .unwrap();
+    let len = 2 * 1024 * 1024 + 64;
+    let mut shards = encoded(&codec, len);
+    shards[6][0] ^= 1;
+    assert_eq!(codec.verify_par(&shards), Ok(false));
+
+    shards[0][len - 64] = 0xa7;
+    assert_eq!(
+        codec.verify_par(&shards),
+        Err(Error::UnsupportedCodecFamily)
+    );
+}

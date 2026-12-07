@@ -2337,3 +2337,37 @@ and corruption in the last stripe. Both hosts matched published
 200 configurations. macOS passed workspace tests with the fuzz
 package excluded, Clippy and rustdoc. Linux passed 138
 diagnostic unit tests.
+
+## Skip later GF16 FFT work after a parity mismatch
+
+Striped GF16 `verify_par` regenerates parity until it finds a
+mismatch. It validates the remaining stripes' input and scratch
+byte views through the same encoding preparation routine. This
+preserves later validation errors. Verification APIs with
+caller-owned scratch regenerate all parity for the caller.
+
+Native release probes compared against `ddc346f3` with SIMD
+enabled and four Rayon workers. Linux x86_64 used Rust 1.100.0
+with affinity to eight logical CPUs. macOS ARM64 used Rust 1.100.1.
+ABBA and BAAB comparisons required at most 5% same-side drift in
+elapsed and process CPU time. The macOS retest used 1 s of warmup
+and 2 s of measurement per sample.
+
+| 16+4 GF16 verification | Linux elapsed change | macOS elapsed change |
+| --- | ---: | ---: |
+| 4 MiB, first-stripe mismatch | −83.24% to −83.02% | −76.40% (one qualifying run) |
+| 8 MiB, first-stripe mismatch | −92.22% to −92.09% | baseline drift |
+| 4 MiB, last-stripe mismatch | −0.04% to +0.25% | baseline drift |
+| 4 MiB, valid | −0.05% to +0.94% | drift limit exceeded |
+
+The first-stripe 4 MiB case reduced process CPU time by
+83.58%–83.82% on Linux and 77.01% in the qualifying macOS run.
+Both builds requested one 4 MiB scratch allocation per call.
+
+Both native builds passed SIMD-enabled `std` and `no_std`
+regressions. The striped verification test returns the later
+custom-field byte-view error even after an earlier parity
+mismatch. Both hosts matched published 9.0.0 parity bytes and
+cross-decoded in both directions across 200 configurations.
+macOS passed workspace tests with the fuzz package excluded,
+Clippy, and rustdoc. Linux passed 138 diagnostic unit tests.
