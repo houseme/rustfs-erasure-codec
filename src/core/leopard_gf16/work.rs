@@ -103,7 +103,7 @@ impl FlatWork16 {
     }
 
     /// Borrow two adjacent groups of complete lanes on either side of `mid`.
-    #[cfg(all(feature = "std", target_arch = "aarch64"))]
+    #[cfg(target_arch = "aarch64")]
     #[inline]
     pub(super) fn adjacent_lane_groups(
         &mut self,

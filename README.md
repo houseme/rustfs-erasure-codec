@@ -271,9 +271,10 @@ In `no_std` builds, sparse recovery plans store up to 256 locator values inline.
 The bounded Walsh transform shares its locator buffer with spectrum scratch.
 [GF16 locator storage benchmarks](docs/gf16-nostd-scratch-2026-11-01.md#compact-locator-storage)
 
-On AArch64 with `std`, GF16 recovery batches the formal derivative XOR across
-complete workspace lanes. It also clears the unused IFFT input suffix once per
-chunk and zeros complete padding lanes together.
+On AArch64, GF16 recovery batches the formal derivative XOR across complete
+workspace lanes in both `std` and `no_std` builds. With `std`, it also clears
+the unused IFFT input suffix once per chunk and zeros complete padding lanes
+together.
 On little-endian AArch64, GF16 uses the fused recovery conversion path and
 can cache a 64-lane workspace with full 64 KiB chunks.
 The NEON nibble tables expand four basis products for each nibble position

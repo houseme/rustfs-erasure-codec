@@ -1443,7 +1443,7 @@ fn fft_dit_decode16_with_plan(
 }
 
 fn compute_formal_derivative16(work: &mut FlatWork16, n: usize, size: usize) {
-    #[cfg(all(feature = "std", target_arch = "aarch64"))]
+    #[cfg(target_arch = "aarch64")]
     if size == work.lane(0).len() {
         // With power-of-two n, both groups fit around every split. Keep the
         // original split order so each group sees earlier XORs as before.
@@ -1597,7 +1597,7 @@ mod decode_driver_boundary_tests {
         }
     }
 
-    #[cfg(all(feature = "std", target_arch = "aarch64"))]
+    #[cfg(target_arch = "aarch64")]
     #[test]
     fn grouped_derivative_matches_ordered_lane_xor() {
         use super::{FlatWork16, Vec, alloc::vec};
