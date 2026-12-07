@@ -593,7 +593,11 @@ fn leopard_gf16_parallel_verify_preserves_caller_scratch_and_detects_corruption(
         .num_threads(4)
         .build()
         .unwrap();
-    for (data, parity, len) in [(16, 4, 256 * 1024 + 64), (8, 1, 256 * 1024)] {
+    for (data, parity, len) in [
+        (16, 4, 256 * 1024 + 64),
+        (16, 4, 1024 * 1024 + 64),
+        (8, 1, 256 * 1024),
+    ] {
         let codec = rustfs_erasure_codec::galois_8::ReedSolomon::with_options(
             data,
             parity,
@@ -617,7 +621,13 @@ fn leopard_gf16_parallel_verify_preserves_caller_scratch_and_detects_corruption(
             assert!(codec.verify_with_buffer_par(&shards, &mut buffer).unwrap());
             assert_eq!(buffer, expected);
 
-            shards[data + parity - 1][len - 1] ^= 1;
+            // Challenge the first comparison on the large parallel path.
+            let corrupt = if len > 1024 * 1024 {
+                data
+            } else {
+                data + parity - 1
+            };
+            shards[corrupt][len - 1] ^= 1;
             for output in &mut buffer {
                 output.fill(0xa5);
             }

@@ -141,6 +141,9 @@ For Leopard GF16 multi-parity layouts, the parallel verify APIs reuse the
 parallel encoder and its job limits. `verify_par` uses one contiguous
 parity scratch buffer.
 [GF16 parallel verification benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-gf16-multi-parity-verification)
+For multi-parity shards of at least 1 MiB, the same parallel APIs can compare
+parity shards concurrently after regeneration, within the codec's job limits.
+[GF16 parallel parity comparison benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#compare-large-gf16-parity-shards-in-parallel)
 
 For repeated `Option<Vec<u8>>` recovery with a stable missing pattern, prepare a
 workspace once:

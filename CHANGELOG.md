@@ -38,6 +38,8 @@ All notable changes to this project are documented in this file.
   up to 64 data shards and 2–16 parity shards.
 - Use parallel GF16 multi-parity encoding in the parallel verify APIs and
   allocate one contiguous parity scratch buffer for ordinary verification.
+- Compare large GF16 parity shards in parallel after regenerating
+  all caller-provided scratch outputs.
 - Balance GF16 multi-parity encoding with a short tail when full FFT
   blocks divide evenly across the available jobs.
 - Size GF16 tail-only decode workspaces to the job when the full workspace

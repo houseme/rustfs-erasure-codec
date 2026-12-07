@@ -2250,3 +2250,45 @@ or validation error. Both hosts matched published 9.0.0 parity
 bytes and cross-decoded in both directions across 200 configurations.
 macOS passed workspace tests with the fuzz package excluded,
 Clippy and rustdoc. Linux passed 138 diagnostic unit tests.
+
+## Compare large GF16 parity shards in parallel
+
+For GF16 multi-parity shards of at least 1 MiB, the parallel
+verification APIs can compare regenerated parity across Rayon
+jobs. All parity outputs are regenerated before any comparison.
+This preserves the contents written to caller scratch when the
+input parity is corrupt. The comparison respects the configured
+task limit and minimum shard and job sizes.
+
+Native release probes compared `verify_with_workspace_par` against
+`d16a3799` using SIMD, dedicated Rayon pools and preallocated
+workspace. Each probe verified valid parity and rejected a
+corrupted parity shard. Linux x86_64 used Rust 1.100.0 with affinity
+to eight logical CPUs. macOS ARM64 used Rust 1.100.1. ABBA and BAAB
+comparisons required at most 5% same-side drift in elapsed and
+process CPU time.
+
+| Workspace verification, four workers | Linux elapsed change | macOS elapsed change |
+| --- | ---: | ---: |
+| 16+4, 1 MiB | −19.75% to −19.11% | −9.04% to −8.42% |
+| 16+4, 2 MiB | −12.77% to −11.32% | comparisons exceeded drift limit |
+| 32+8, 1 MiB | −5.76% to −5.49% | −6.06% to −5.44% |
+
+For 16+4 at 1 MiB, process CPU time fell by 5.07%–6.40%
+on Linux and rose by 4.59%–5.09% on macOS. The small-shard
+and one-job controls stayed within 1.43% of baseline elapsed
+time in qualifying comparisons. The measured hot workspace
+calls made zero Rust heap allocation requests.
+
+Independent 1 MiB retests reproduced the 16+4 elapsed-time
+reduction on both hosts, with one comparison qualifying per
+host. The macOS 32+8 retest pairs exceeded the drift limit.
+
+Both native builds passed SIMD-enabled `std` and `no_std`
+regressions and the large-shard corruption test. The test
+checks that caller scratch contains all regenerated outputs
+after a mismatch. Both hosts matched published 9.0.0 parity
+bytes and cross-decoded in both directions across 200
+configurations. macOS passed workspace tests with the fuzz
+package excluded, Clippy and rustdoc. Linux passed 138
+diagnostic unit tests.

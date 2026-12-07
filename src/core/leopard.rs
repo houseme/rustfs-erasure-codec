@@ -431,6 +431,17 @@ impl DecodeParallelism {
         }
     }
 
+    pub(super) fn parity_comparison_jobs(self, shard_size: usize) -> usize {
+        let minimum = (1024 * 1024)
+            .max(self.min_shard_bytes)
+            .max(self.min_job_bytes);
+        if self.max_jobs == 1 || shard_size < minimum {
+            1
+        } else {
+            self.job_limit()
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn reconstruct_in_parallel(
         self,

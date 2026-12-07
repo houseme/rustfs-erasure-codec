@@ -200,6 +200,24 @@ impl<F: Field> ReedSolomon<F> {
 
         if self.is_leopard_gf16_family() {
             self.encode_leopard_gf16_sep_par(data, buffer)?;
+            let jobs = self
+                .options
+                .leopard_parallelism
+                .parity_comparison_jobs(data[0].as_ref().len());
+            if jobs > 1 {
+                use rayon::prelude::*;
+
+                let per_job = buffer.len().div_ceil(jobs);
+                return Ok(buffer
+                    .par_chunks_mut(per_job)
+                    .zip(to_check.par_chunks(per_job))
+                    .all(|(buffer, to_check)| {
+                        buffer
+                            .iter()
+                            .zip(to_check)
+                            .all(|(expected, actual)| expected.as_ref() == actual.as_ref())
+                    }));
+            }
         } else if self.fast_one_parity_enabled() {
             self.encode_fast_one_parity(data, buffer);
             return Ok(buffer[0].as_ref() == to_check[0].as_ref());
