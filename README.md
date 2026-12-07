@@ -588,6 +588,9 @@ validated GF8 byte views.
 least 4 MiB across two Rayon tasks when the codec policy and active pool
 both allow two jobs.
 [Parallel Classic XOR benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-large-classic-single-parity-xor)
+The Classic parallel verification APIs use the same path to regenerate
+eligible parity before comparing it with the supplied parity shard.
+[Parallel Classic verification benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-large-classic-single-parity-verification)
 
 Classic inverse caches have an 8 MiB default accounting budget per codec in
 addition to their entry limit. `inversion_cache_max_bytes(0)` selects that default;

@@ -451,6 +451,8 @@ x86_64 和 AArch64 上，Classic 启用 `fast_one_parity`、布局含 4–16 个
 `encode_sep_par` 和 `encode_par` 在分片至少为 4 MiB、满足上述条件且编码器策略与当前 Rayon 池均允许两个任务时，
 将校验分片分成两个区间处理。
 [Classic 并行 XOR 基准](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-large-classic-single-parity-xor)
+Classic 并行校验接口通过同一路径重算符合条件的校验分片，再与传入的校验分片比对。
+[Classic 并行校验基准](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-large-classic-single-parity-verification)
 
 Classic 逆矩阵缓存同时受条目数和字节预算限制，每个 codec 默认预算为 8 MiB。
 `inversion_cache_max_bytes(0)` 选择默认预算，正数设置具体字节数。

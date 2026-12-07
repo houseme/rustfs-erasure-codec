@@ -2681,3 +2681,38 @@ In the Linux threshold controls, the 8+1 elapsed change was
 The Linux 8+1 one-worker control at 4 MiB ranged from −3.50%
 to +4.43% elapsed. At 64 B, the Linux 8+1 control increased by
 2.43%–2.48% elapsed.
+
+## Parallelize large Classic single-parity verification
+
+Classic `verify_par`, `verify_with_buffer_par`, and
+`verify_with_workspace_par` share the two-task encoder for
+eligible `fast_one_parity` shards of at least 4 MiB. The
+verifier regenerates the complete parity shard before it
+compares with the supplied parity, including when the input
+parity is corrupt.
+
+Native release probes compared against `0f12be0a` with SIMD
+enabled. Independently built binaries verified identical valid
+input and checked a flipped parity byte before timing. The
+parallel workloads ran in a four-worker Rayon pool unless
+listed as a one-worker control. Linux x86_64 used Rust
+1.100.0 with affinity to eight logical CPUs. macOS ARM64 used
+Rust 1.100.1. Samples use the median of five 75 ms windows.
+A/A and same-side ABBA or BAAB comparisons use a 5% drift limit.
+
+| Classic verification, 4 MiB per shard | Linux elapsed change | Linux process CPU change | macOS elapsed change | macOS process CPU change |
+| --- | ---: | ---: | ---: | ---: |
+| 8+1, caller buffer | −32.60% to −29.50% | +28.51% to +33.93% | −29.81% | +27.77% |
+| 16+1, reusable workspace | −31.10% to −29.26% | +32.36% to +34.67% | −46.45% | −0.38% |
+
+The macOS caller-buffer result comes from a qualifying retest
+that alternated both builds in one process on the same input
+and output buffers. Each macOS result had one qualifying order.
+The independent `verify_par` results for Classic 8+1 at 4 MiB
+exceeded the drift limit on both platforms.
+
+In 64 warmed calls per case, both builds made zero heap
+allocation requests through the caller-buffer and reusable
+workspace APIs. In the measured Classic 8+1, 4 MiB
+`verify_par` workload, each call allocated one 4 MiB parity
+buffer.

@@ -783,6 +783,55 @@ fn leopard_gf16_parallel_verify_preserves_caller_scratch_and_detects_corruption(
     }
 }
 
+#[test]
+fn parallel_fast_parity_verify_refreshes_scratch_after_corruption() {
+    let data = 8;
+    let len = 4 * 1024 * 1024 + 13;
+    let codec = rustfs_erasure_codec::galois_8::ReedSolomon::with_options(
+        data,
+        1,
+        CodecOptions::builder()
+            .fast_one_parity(true)
+            .max_parallel_jobs(2)
+            .build(),
+    )
+    .unwrap();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    let mut shards = encoded(&codec, len);
+    let expected = shards[data].clone();
+    let mut output = vec![0xa5; len + 2];
+    let mut workspace = VerifyWorkspace::new(&codec, len - 1);
+
+    pool.install(|| {
+        assert_eq!(
+            codec.verify_with_workspace_par(&shards, &mut workspace),
+            Ok(true)
+        );
+        let prepared = workspace.clone();
+        for offset in [0, len - 1] {
+            shards[data][offset] ^= 1;
+            output[1..=len].fill(0);
+            assert_eq!(
+                codec.verify_with_buffer_par(&shards, &mut [&mut output[1..=len]]),
+                Ok(false)
+            );
+            assert_eq!(&output[1..=len], expected.as_slice());
+            assert_eq!([output[0], output[len + 1]], [0xa5; 2]);
+            assert_eq!(
+                codec.verify_with_workspace_par(&shards, &mut workspace),
+                Ok(false)
+            );
+            assert_eq!(workspace, prepared);
+            assert_eq!(codec.verify_par(&shards), Ok(false));
+            shards[data][offset] ^= 1;
+        }
+        assert_eq!(codec.verify_par(&shards), Ok(true));
+    });
+}
+
 #[cfg(target_endian = "little")]
 #[test]
 fn large_leopard_gf16_verify_par_bounds_scratch_and_checks_last_stripe() {

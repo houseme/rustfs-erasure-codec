@@ -215,9 +215,19 @@ impl<F: Field> ReedSolomon<F> {
         let buffer = workspace.as_mut_shards();
         if self.fast_one_parity_enabled() && !self.is_leopard_family() {
             let (data, to_check) = slices.split_at(self.data_shard_count());
-            return self.check_classic_parity(data, to_check, buffer);
+            return Ok(self.check_fast_one_parity_par(data, to_check, buffer));
         }
         self.verify_with_buffer_par(slices, buffer)
+    }
+
+    #[cfg(feature = "std")]
+    fn check_fast_one_parity_par<T, U>(&self, data: &[T], to_check: &[T], buffer: &mut [U]) -> bool
+    where
+        T: AsRef<[F::Elem]>,
+        U: AsRef<[F::Elem]> + AsMut<[F::Elem]>,
+    {
+        self.encode_fast_one_parity_par(data, buffer);
+        buffer[0].as_ref() == to_check[0].as_ref()
     }
 
     /// Verify using a caller-provided scratch buffer.
@@ -298,8 +308,7 @@ impl<F: Field> ReedSolomon<F> {
                     }));
             }
         } else if self.fast_one_parity_enabled() {
-            self.encode_fast_one_parity(data, buffer);
-            return Ok(buffer[0].as_ref() == to_check[0].as_ref());
+            return Ok(self.check_fast_one_parity_par(data, to_check, buffer));
         } else {
             self.encode_sep_par(data, buffer)?;
         }

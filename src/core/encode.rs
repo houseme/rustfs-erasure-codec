@@ -912,6 +912,27 @@ impl<F: Field> ReedSolomon<F> {
     }
 
     #[cfg(feature = "std")]
+    pub(super) fn encode_fast_one_parity_par<
+        T: AsRef<[F::Elem]>,
+        U: AsRef<[F::Elem]> + AsMut<[F::Elem]>,
+    >(
+        &self,
+        data: &[T],
+        parity: &mut [U],
+    ) {
+        if cfg!(any(target_arch = "aarch64", target_arch = "x86_64")) && F::ORDER == 256 {
+            let shard_len = data[0].as_ref().len();
+            if shard_len >= 4 * 1024 * 1024
+                && (4..=16).contains(&data.len())
+                && self.try_encode_parallel_blocked_xor(data, parity, shard_len)
+            {
+                return;
+            }
+        }
+        self.encode_fast_one_parity(data, parity);
+    }
+
+    #[cfg(feature = "std")]
     #[inline(never)]
     fn try_encode_parallel_blocked_xor<T: AsRef<[F::Elem]>, U: AsMut<[F::Elem]>>(
         &self,
@@ -1316,16 +1337,7 @@ impl<F: Field> ReedSolomon<F> {
         }
 
         if self.fast_one_parity_enabled() {
-            if cfg!(any(target_arch = "aarch64", target_arch = "x86_64")) && F::ORDER == 256 {
-                let shard_len = data[0].as_ref().len();
-                if shard_len >= 4 * 1024 * 1024
-                    && (4..=16).contains(&data.len())
-                    && self.try_encode_parallel_blocked_xor(data, parity, shard_len)
-                {
-                    return Ok(());
-                }
-            }
-            self.encode_fast_one_parity(data, parity);
+            self.encode_fast_one_parity_par(data, parity);
             return Ok(());
         }
 

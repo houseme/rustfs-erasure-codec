@@ -10,6 +10,8 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Reuse the two-task XOR encoder when regenerating eligible Classic parity
+  in the parallel verification APIs.
 - Split eligible Classic single-parity byte shards of at least 4 MiB
   across two XOR tasks in the parallel encoder.
 - Reuse the blocked XOR kernel for large Classic single-parity byte shards

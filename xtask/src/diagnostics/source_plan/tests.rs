@@ -29,11 +29,11 @@ fn complete_plans_bind_generated_bytes_and_every_written_member() {
     for (variant, expected) in [
         (
             "verify-scratch",
-            "3ce04b4d7c4e954a6d840616bcfa8206777570b0fa53e660810305114f727a8a",
+            "ab39092192f59f5c5e98bc4a616b501152fbd08c9714b5af095495e5f00fec4b",
         ),
         (
             "stream-core",
-            "78ca913351937ee06926a3ef8235697426a40e7fe75c2c44d8eeb11d73f411d3",
+            "838433d1cc6a9ab2a09485e92b768b8d6b2735c66bfd80991125c2941754d723",
         ),
         (
             // Current production source, including bounded caches and parallel workspaces.
