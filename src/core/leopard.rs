@@ -463,9 +463,15 @@ impl DecodeParallelism {
             .iter_mut()
             .map(|(_, output)| &mut **output)
             .collect();
-        let mut groups: SmallVec<[_; INLINE_JOBS]> = SmallVec::with_capacity(jobs);
+        // The default group width can produce fewer groups than the job limit.
+        let group_count = if min_full_chunks == 0 {
+            shard_bytes.div_ceil(default_group_bytes)
+        } else {
+            jobs
+        };
+        let mut groups: SmallVec<[_; INLINE_JOBS]> = SmallVec::with_capacity(group_count);
         let mut slices: SmallVec<[_; INLINE_JOBS * INLINE_OUTPUTS]> =
-            SmallVec::with_capacity(jobs.saturating_mul(output_count));
+            SmallVec::with_capacity(group_count.saturating_mul(output_count));
         let mut start = 0;
         while start < shard_bytes {
             let index = groups.len();

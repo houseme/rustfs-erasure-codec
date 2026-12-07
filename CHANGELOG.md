@@ -25,7 +25,8 @@ All notable changes to this project are documented in this file.
   allocation-free scheduling when a minimum job size is configured.
 - Store multi-destination Leopard recovery slices in one buffer per
   operation. Keep up to four remaining views, four job ranges, and
-  sixteen output slices inline.
+  sixteen output slices inline. Reserve the buffers from the actual number
+  of groups.
 - Reuse the Leopard encoder to rebuild requested parity when all data shards
   are present and outnumber parity shards by at least two to one. Multi-chunk
   recovery follows the configured Leopard parallel job limits.

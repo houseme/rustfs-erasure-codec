@@ -1471,3 +1471,37 @@ Linux passed the native library, destination, and alignment suites
 with `std` and `no_std`. macOS passed the workspace and `no_std`
 suites. Both hosts matched published 9.0.0 parity bytes and passed
 bidirectional cross-decoding across 200 configurations.
+
+## Reserve storage for actual recovery groups
+
+The Leopard scheduler reserves job ranges and output slices from
+the number of groups it will create. The default group width is a
+whole number of chunks, so grouping can yield fewer groups than
+the worker limit. Reserving fewer entries lets small job and slice
+buffers fit inline. Group boundaries and recovery offsets use the
+existing scheduling rules.
+
+Release probes compared against `85ab21f6` with GF16,
+`simd-accel`, and dedicated Rayon pools. Linux x86_64 used
+Rust 1.100.0 with affinity to eight logical CPUs. macOS ARM64 used
+Rust 1.100.1. Both hosts checked the recovered bytes and counted
+allocations and reallocations across 64 warmed calls. They
+measured the same per-call counts.
+
+| GF16 recovery workload | Workers | Groups | Requests before | Requests after |
+| --- | ---: | ---: | ---: | ---: |
+| 16+4, 384 KiB, four targets | 5 | 3 | 6 | 4 |
+| 16+4, 448 KiB + 64 B, four targets, limit of eight jobs | 5 | 4 | 6 | 4 |
+| 16+4, 576 KiB, three targets | 8 | 5 | 5 | 4 |
+
+Independent runs followed ABBA and BAAB with a 5% same-side
+elapsed and process CPU drift limit. The eight-worker case was
+measured for allocations. At 448 KiB + 64 B, elapsed time fell
+by 0.15%–1.16% on Linux and ranged from −0.20% to +0.10% on
+macOS. At 384 KiB, Linux changed by +0.09% to +0.38% and macOS
+by −1.08% to +0.86%.
+
+Linux passed native library, destination, and alignment regressions
+in `std` and `no_std`. macOS passed its workspace and `no_std`
+suites. Both hosts matched published 9.0.0 parity bytes and passed
+bidirectional cross-decoding across 200 configurations.
