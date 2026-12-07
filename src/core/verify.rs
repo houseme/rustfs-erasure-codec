@@ -1,7 +1,6 @@
 extern crate alloc;
 
 use alloc::vec;
-use alloc::vec::Vec;
 
 use smallvec::SmallVec;
 
@@ -65,10 +64,24 @@ impl<F: Field> ReedSolomon<F> {
     /// Verify Leopard parity shards by re-encoding and comparing.
     fn verify_leopard<T: AsRef<[F::Elem]>>(&self, slices: &[T]) -> Result<bool, Error> {
         let slice_len = slices[0].as_ref().len();
-        let mut parity_bufs: Vec<Vec<F::Elem>> = (0..self.parity_shard_count())
-            .map(|_| vec![F::zero(); slice_len])
-            .collect();
-        self.verify_leopard_with_buffer(slices, &mut parity_bufs)
+        let parity_count = self.parity_shard_count();
+        if parity_count == 1 {
+            if slice_len == super::LEOPARD_SHARD_MULTIPLE {
+                return self.verify_leopard_with_buffer(
+                    slices,
+                    &mut [[F::zero(); super::LEOPARD_SHARD_MULTIPLE]],
+                );
+            }
+            return self.verify_leopard_with_buffer(slices, &mut [vec![F::zero(); slice_len]]);
+        }
+
+        let scratch_len = parity_count
+            .checked_mul(slice_len)
+            .ok_or(Error::TooManyShards)?;
+        let mut scratch = vec![F::zero(); scratch_len];
+        let mut buffer_views: SmallVec<[&mut [F::Elem]; 8]> = SmallVec::with_capacity(parity_count);
+        buffer_views.extend(scratch.chunks_mut(slice_len));
+        self.verify_leopard_with_buffer(slices, &mut buffer_views)
     }
 
     /// Verify that parity shards are consistent with data shards.

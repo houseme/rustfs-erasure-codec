@@ -137,6 +137,12 @@ For repeated verification, prefer `verify_with_workspace(...)` or
 `verify_with_workspace_par(...)` to combine the existing parallel policy with
 reusable scratch for any supported field, including tower GF16. Keep one
 workspace per concurrent operation; it resizes for changed shard shapes.
+Leopard `verify` uses one contiguous parity scratch buffer. For a single
+64-byte parity shard, the buffer lives on the stack. The same storage
+policy applies to `verify_par` when it uses the whole-shard Leopard GF8
+or single-parity GF16 path.
+[Leopard verification allocation benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#reduce-leopard-verify-scratch-allocations)
+
 For Leopard GF16 multi-parity layouts, the parallel verify APIs reuse the
 parallel encoder and its job limits. `verify_par` uses one contiguous
 parity scratch buffer.

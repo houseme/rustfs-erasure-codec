@@ -2403,3 +2403,41 @@ fell by 97.10% on Linux and by 94.78%–94.95% on macOS. For
 16+1, all three verification cases went from two allocations
 and 4,194,328 requested bytes per call to one allocation and
 262,144 bytes across 64 warmed calls on each platform.
+
+## Reduce Leopard verify scratch allocations
+
+Leopard `verify` uses one contiguous buffer for regenerated
+parity. Single-parity verification uses a fixed array for a
+64-byte shard and one heap buffer for larger shards. Multi-parity
+verification stores up to eight mutable shard views inline.
+The same scratch policy applies when `verify_par` uses the
+whole-shard GF8 or single-parity GF16 verifier.
+
+Native release probes compared against `34f132ec` with SIMD
+enabled and one codec job. Linux x86_64 used Rust 1.100.0 and
+affinity to eight logical CPUs. macOS ARM64 used Rust 1.100.1.
+The serial encoder generated the fixtures. Each probe checked
+valid parity and rejection of a flipped final parity byte, then
+warmed up for 400 ms and measured at least 1.2 seconds of valid
+verification. ABBA and BAAB comparisons required at most 5%
+same-side drift in elapsed and process CPU time.
+
+| Family and shard layout | Linux elapsed change | macOS elapsed change |
+| --- | ---: | ---: |
+| GF16 8+1, 64 B | −30.41% | −33.60% to −31.15% |
+| GF16 8+1, 1 KiB, `verify_par` | −8.62% to −6.16% | −4.59% to −2.36% |
+| GF16 8+1, 4 KiB | −5.54% to −2.47% | −2.94% to +1.03% |
+| GF8 8+2, 1 KiB | −6.25% to −0.65% | +0.09% |
+| GF8 8+2, 8 KiB | −3.91% to −2.25% | −2.83% to −2.14% |
+| GF16 8+4, 1 KiB | −2.01% | −2.33% |
+| GF16 8+4, 4 KiB | −2.40% to −0.44% | −8.19% to −1.19% |
+| GF16 16+4, 256 KiB | −52.92% to −50.52% | +0.03% to +2.00% |
+
+The 64-byte case had one qualifying Linux comparison and three
+qualifying macOS comparisons. An independent Linux retest of
+16+4 at 256 KiB reproduced the elapsed and process CPU reductions.
+Across 64 warmed calls on each host, GF16 8+1 at 64 B went
+from two allocation requests and 88 requested bytes per call to
+zero. GF8 8+2 at 1 KiB went from three requests to one.
+GF16 16+4 at 256 KiB went from five requests to one, with
+requested bytes falling from 1,048,672 to 1,048,576.

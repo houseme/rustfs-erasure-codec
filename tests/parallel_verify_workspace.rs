@@ -586,6 +586,49 @@ fn ordinary_verify_reserves_only_the_known_wide_view_count() {
     );
 }
 
+#[test]
+fn leopard_verify_bounds_parity_scratch_allocations() {
+    for (family, parity) in [
+        (CodecFamily::LeopardGF8, 2),
+        (CodecFamily::LeopardGF16, 1),
+        (CodecFamily::LeopardGF16, 4),
+    ] {
+        if family == CodecFamily::LeopardGF16 && cfg!(target_endian = "big") {
+            continue;
+        }
+        let codec = rustfs_erasure_codec::galois_8::ReedSolomon::with_options(
+            8,
+            parity,
+            CodecOptions::builder().codec_family(family).build(),
+        )
+        .unwrap();
+        for len in [64, 1024, 4160] {
+            let mut shards = encoded(&codec, len);
+            let mut buffer = vec![vec![0; len]; parity];
+            assert!(codec.verify_with_buffer(&shards, &mut buffer).unwrap());
+            assert!(codec.verify(&shards).unwrap());
+            let (valid, (calls, bytes)) =
+                measure(|| codec.verify_with_buffer(&shards, &mut buffer));
+            assert_eq!(valid, Ok(true));
+
+            let expected = if parity == 1 && len == 64 {
+                (calls, bytes)
+            } else {
+                (calls + 1, bytes + parity * len)
+            };
+            let (valid, allocation) = measure(|| codec.verify(&shards));
+            assert_eq!(valid, Ok(true));
+            assert_eq!(
+                allocation, expected,
+                "{family:?}, {parity} parity, {len} bytes"
+            );
+            shards[8 + parity - 1][len - 1] ^= 1;
+            assert_eq!(codec.verify(&shards), Ok(false));
+            assert_eq!(codec.verify_par(&shards), Ok(false));
+        }
+    }
+}
+
 #[cfg(target_endian = "little")]
 #[test]
 fn leopard_gf16_parallel_verify_preserves_caller_scratch_and_detects_corruption() {

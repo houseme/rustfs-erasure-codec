@@ -10,6 +10,8 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Use one contiguous parity scratch buffer for Leopard verification with the
+  serial encoder, and keep a single 64-byte parity shard on the stack.
 - Bound Leopard GF16 `verify_par` scratch to 256 KiB for eligible single-parity
   layouts with shards of at least 4 MiB, and skip later XOR after a mismatch.
 - Add Classic `encode_idx` to accumulate data shards into parity in any index order.
