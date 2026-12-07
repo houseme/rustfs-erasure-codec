@@ -115,7 +115,6 @@ pub(super) fn mulgf16_xor(out: &mut [u16], input: &[u16], log_m: u16, tables: &L
 /// XOR two u16 slices: `dst[i] ^= src[i]`.
 /// Matches GF8 `slice_xor(dst, src)` convention: first arg is modified.
 #[inline]
-#[allow(clippy::needless_return)]
 pub(super) fn slice_xor_u16(dst: &mut [u16], src: &[u16]) {
     debug_assert_eq!(dst.len(), src.len());
     // A 32-element lane covers 64 bytes; avoid SIMD dispatch there.
@@ -137,6 +136,14 @@ pub(super) fn slice_xor_u16(dst: &mut [u16], src: &[u16]) {
         unsafe { core::slice::from_raw_parts_mut(dst.as_mut_ptr().cast::<u8>(), byte_len) };
     // SAFETY: src is a valid &[u16] of the same length as dst; the u8 view spans exactly byte_len in-bounds bytes with satisfied alignment.
     let src_bytes = unsafe { core::slice::from_raw_parts(src.as_ptr().cast::<u8>(), byte_len) };
+
+    slice_xor_bytes(dst_bytes, src_bytes);
+}
+
+#[inline]
+#[allow(clippy::needless_return)]
+pub(super) fn slice_xor_bytes(dst_bytes: &mut [u8], src_bytes: &[u8]) {
+    debug_assert_eq!(dst_bytes.len(), src_bytes.len());
 
     #[cfg(all(feature = "std", target_arch = "x86_64"))]
     {

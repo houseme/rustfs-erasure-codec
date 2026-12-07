@@ -8,7 +8,9 @@ use crate::core::leopard::{LEOPARD_MAX_CACHED_WORK_BYTES, leopard_work_cache_fit
 use crate::core::leopard_cache::TwoEntryCache;
 use crate::errors::Error;
 
-use super::ops::{fft_dit2_16, fft_dit4_16, ifft_dit2_16, ifft_dit4_16, slice_xor_u16};
+use super::ops::{
+    fft_dit2_16, fft_dit4_16, ifft_dit2_16, ifft_dit4_16, slice_xor_bytes, slice_xor_u16,
+};
 use super::work::FlatWork16;
 
 use super::{
@@ -254,6 +256,34 @@ pub(crate) fn encode_with_tables16<T: AsRef<[u8]>, U: AsRef<[u8]> + AsMut<[u8]>>
     }
 
     Ok(driver)
+}
+
+pub(in crate::core) fn encode_single_parity(
+    data_shards: usize,
+    data: &[&[u8]],
+    output: &mut [u8],
+) -> Result<(), Error> {
+    if data.len() != data_shards {
+        return Err(Error::TooFewShards);
+    }
+    let (first, remaining) = data.split_first().ok_or(Error::TooFewShards)?;
+    super::super::leopard::validate_leopard_shard_len(first.len())?;
+    if output.is_empty() {
+        return Ok(());
+    }
+
+    // With one parity shard both transforms have width one. XOR commutes
+    // with the byte permutation into and out of the FFT workspace.
+    let chunk_bytes = 2 * super::WORK_SIZE16;
+    for (index, chunk) in output[..first.len()].chunks_mut(chunk_bytes).enumerate() {
+        let offset = index * chunk_bytes;
+        let range = offset..offset + chunk.len();
+        chunk.copy_from_slice(&first[range.clone()]);
+        for input in remaining {
+            slice_xor_bytes(chunk, &input[range.clone()]);
+        }
+    }
+    Ok(())
 }
 
 fn zero_trailing_lanes_16(work: &mut [&mut [u16]], start_lane: usize, count: usize) {

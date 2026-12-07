@@ -392,3 +392,40 @@ The paired 16+8 encoding controls at 1 MiB changed by +0.06% with
 `std` and −0.55% with `no_std`. The corresponding recovery controls
 changed by −0.59% and −1.11%.
 The paired `std` 32+16 encoding control at 64 B changed by +1.35%.
+
+## Direct single-parity encoding
+
+Leopard GF16 uses a transform width of one for a single parity shard.
+Both transform directions have zero butterfly stages. The previous
+encoder accumulated converted input lanes by XOR. Because XOR commutes
+with the layout permutation, the encoder now accumulates directly in
+the parity destination in 64 KiB chunks.
+
+The macOS ARM64 probes used baseline `a4123199`, Rust 1.100.1 release
+builds with `simd-accel`, and one worker. The paired probe alternated
+ABBA and BAAB batches and compared every parity byte. Separate
+executables used the same source and target paths and ran in ABBA
+order. All reported rows passed the 5% same-side drift gate. Times
+are mean microseconds per operation.
+
+| Build | Single-parity encoding | Baseline µs | Candidate µs | Elapsed change |
+| --- | --- | ---: | ---: | ---: |
+| `std` | 16+1, 64 B | 0.183 | 0.092 | −49.70% |
+| `std` | 16+1, 64 KiB + 64 B | 36.754 | 17.680 | −51.90% |
+| `no_std` | 16+1, 64 KiB + 64 B | 38.575 | 17.867 | −53.68% |
+| `no_std` | 1,024+1, 64 B, separate executables | 10.550 | 3.623 | −65.66% |
+| `no_std` | 16+1, 1 MiB, separate executables | 612.109 | 299.195 | −51.12% |
+| `std` | 16+1, 1 MiB, separate executables | 646.710 | 301.808 | −53.33% |
+
+For the `std` 16+8, 64 B encoding control, elapsed time changed by
+−0.11% in the paired probe and +0.01% in separate executables. The
+paired encoding controls at 1 MiB changed by +0.17% with `std` and
++0.20% with `no_std`.
+
+The allocation probe initialized field tables and caller buffers
+before measuring one encode. For 16+1 with 64 B shards, both builds
+went from two allocation requests totaling 1,208 bytes to zero
+requests. For 1,024+1 with 64 B shards, `no_std` went from three
+requests totaling 90,168 bytes to one request of 16,384 bytes.
+The 16+8 control used four requests totaling 1,224 bytes in both
+versions and build modes.

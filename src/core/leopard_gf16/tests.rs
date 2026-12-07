@@ -175,6 +175,45 @@ fn test_leopard_gf16_encode_basic() {
 }
 
 #[test]
+fn single_parity_matches_original_shard_bytes() {
+    use crate::{CodecFamily, CodecOptions, galois_8::ReedSolomon};
+
+    for (data_shards, shard_len) in [(1, 64), (16, 64), (16, 65_600), (1024, 64)] {
+        let codec = ReedSolomon::with_options(
+            data_shards,
+            1,
+            CodecOptions::builder()
+                .codec_family(CodecFamily::LeopardGF16)
+                .max_parallel_jobs(1)
+                .build(),
+        )
+        .unwrap();
+        let data: Vec<Vec<u8>> = (0..data_shards)
+            .map(|i| {
+                (0..shard_len)
+                    .map(|j| (i * 23 + j * 17 + i * j / 11) as u8)
+                    .collect()
+            })
+            .collect();
+        let mut expected = vec![0; shard_len];
+        for input in &data {
+            for (dst, value) in expected.iter_mut().zip(input) {
+                *dst ^= *value;
+            }
+        }
+
+        let mut parity = [vec![0xa5; shard_len]];
+        codec.encode_sep(&data, &mut parity).unwrap();
+        assert_eq!(parity[0], expected);
+
+        let mut shards: Vec<_> = data.into_iter().map(Some).collect();
+        shards.push(None);
+        codec.reconstruct(&mut shards).unwrap();
+        assert_eq!(shards[data_shards].as_deref(), Some(expected.as_slice()));
+    }
+}
+
+#[test]
 fn test_leopard_gf16_encode_verify_roundtrip() {
     let data_shards = 3;
     let parity_shards = 2;

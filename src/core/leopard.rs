@@ -284,13 +284,18 @@ pub(crate) fn leopard_gf8_encode(
     Ok(())
 }
 
-/// Dispatch encode to the Leopard GF16 FFT engine.
+/// Encode Leopard GF16 parity from byte shard views.
 pub(crate) fn leopard_gf16_encode(
     data_shards: usize,
     parity_shards: usize,
     data: &[&[u8]],
     parity: &mut [&mut [u8]],
 ) -> Result<(), Error> {
+    if parity_shards == 1
+        && let [output] = parity
+    {
+        return super::leopard_gf16::encode::encode_single_parity(data_shards, data, output);
+    }
     super::leopard_gf16::encode::encode_with_tables16(data_shards, parity_shards, data, parity)?;
     Ok(())
 }

@@ -49,6 +49,8 @@ All notable changes to this project are documented in this file.
 - Share compact GF16 schedules across `std` and `no_std` builds. Store the
   forward FFT’s final stage as a pair count and visit the required pair
   directly for single-shard recovery.
+- Encode one Leopard GF16 parity shard directly from input bytes using
+  chunked XOR.
 - Use 32-bit lane indexes in GF16 radix-4 plans.
 - Store inverse radix-4 blocks for all GF16 encoder groups in one pre-sized
   buffer and reserve the group-plan list. Reserve the decoder's inverse
