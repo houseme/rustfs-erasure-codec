@@ -582,8 +582,20 @@ fn reconstruct_gf16_single_parity(
     let inputs = input_data[..missing]
         .iter()
         .chain(&input_data[missing + 1..])
-        .copied()
-        .flatten();
+        .copied();
+    #[cfg(all(feature = "std", target_arch = "x86_64"))]
+    if data_shards == 8 && (8192..=2 * WORK_SIZE16).contains(&shard_size) {
+        // Every survivor has a byte view. Preserve the exact count for the
+        // eight-input XOR kernel. This output occupies a single chunk.
+        xor_shards(
+            inputs.map(|input| input.expect("validated surviving shard")),
+            outputs[0].1,
+            0,
+        );
+        return Ok(());
+    }
+
+    let inputs = inputs.flatten();
     #[cfg(feature = "std")]
     if let Some(result) = parallelism.reconstruct_in_parallel(
         shard_size,

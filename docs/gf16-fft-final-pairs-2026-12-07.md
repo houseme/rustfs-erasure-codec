@@ -1138,3 +1138,39 @@ Linux passed native library, destination, and alignment tests in
 `std` and `no_std`. macOS passed its workspace and `no_std`
 suites. Both platforms matched published 9.0.0 parity bytes
 and passed bidirectional cross-decoding across 200 configurations.
+
+## Exact count for eight-input recovery
+
+After validating an 8+1 layout with one erasure, the x86_64 `std`
+decoder supplies exactly eight survivor views to the existing
+single-pass XOR kernel for shards from 8 to 64 KiB. A shard in this
+range fits in one recovery chunk.
+
+Release probes compared against `faac0c7d` with `simd-accel` and
+one worker. Linux x86_64 used Rust 1.100.0 and one pinned logical
+CPU. macOS ARM64 used Rust 1.100.1. Both hosts checked parity and
+recovered bytes. Independent executables used the same source and
+target paths in ABBA and BAAB order. Reported runs passed the 5%
+same-side drift gate in elapsed and thread CPU time.
+
+| `std` Linux x86_64 8+1 data recovery | Independent elapsed reduction |
+| --- | ---: |
+| 8 KiB | 4.28%–6.56% |
+| 16 KiB | 8.04%–9.55% |
+| 64 KiB | 11.46% in one qualifying run |
+
+Paired Linux recovery measured 1.19%–5.56% lower elapsed time at
+16 KiB and 2.45%–3.94% lower at 32 KiB. The paired 64 KiB tests
+increased by 2.14%–7.99%. At 64 KiB, separately linked same-source
+paired controls differed by 1.25%–18.43%, and the second
+independent candidate run exceeded the drift limit.
+
+The independent Linux `std` 16+1, 4 KiB recovery control ranged
+from −1.05% to +3.48%. The equivalent macOS control had one
+qualifying run at +3.41%. The recovery dispatch change is enabled
+for x86_64 `std` builds.
+
+Linux passed native library, destination, and alignment tests
+in `std` and `no_std`. macOS passed its workspace and `no_std`
+suites. Both hosts matched published 9.0.0 parity bytes and passed
+bidirectional cross-decoding across 200 configurations.

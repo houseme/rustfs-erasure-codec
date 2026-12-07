@@ -271,7 +271,10 @@ the four-input path can fold a lone trailing input into the initial store.
 With exactly six or seven inputs, the chunked kernel can write these short
 outputs in one pass on x86_64 and AArch64. For eight inputs, this path
 covers 4–16 KiB outputs on AArch64 and 4–64 KiB on x86_64. The x86_64
-`std` path requires an exact iterator count for seven or eight inputs.
+`std` path requires an exact iterator count for seven or eight inputs. For
+eight-data, single-parity recovery with 8–64 KiB shards, the x86_64 `std`
+decoder passes the validated surviving shards with their exact count.
+[GF16 x86_64 eight-input recovery benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#exact-count-for-eight-input-recovery) ·
 [GF16 larger eight-input XOR benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#larger-eight-input-xor-outputs) ·
 [GF16 six- and seven-input XOR benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#one-pass-xor-for-six-or-seven-inputs) ·
 [GF16 short five-input XOR benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#five-input-initial-xor-for-short-outputs) ·
