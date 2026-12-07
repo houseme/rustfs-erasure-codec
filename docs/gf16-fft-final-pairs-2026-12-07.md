@@ -1879,3 +1879,51 @@ after alternating layouts. Both hosts matched published 9.0.0
 parity bytes and cross-decoded in both directions across 200
 configurations. macOS passed workspace tests with the fuzz package
 excluded, Clippy and rustdoc. Linux passed 138 diagnostic unit tests.
+
+## Reuse Leopard recovery staging on the calling thread
+
+The generic GF8 and GF16 recovery path can reuse one staging
+allocation per calling thread in `std` builds, with a capacity
+limit of 128 KiB. Each operation owns its vector through decoding
+and publication, and clears the requested range before reuse.
+A nested operation receives a separate buffer. Oversized requests
+allocate their own staging, and the existing x86_64 inline paths
+continue to handle eligible small shapes.
+
+Native GF16 release probes compared against `6c147af9` with SIMD
+enabled on Linux x86_64 and macOS ARM64. They used serial
+`reconstruct_some` calls with reusable `ShardSlot` destinations and
+checked restored bytes. Allocation totals cover 64 warmed calls,
+with one allocation removed in each case that previously used a
+heap staging buffer within the limit.
+
+| GF16 recovery | Linux bytes per call | macOS bytes per call |
+| --- | ---: | ---: |
+| 16+4, two targets, 4 KiB | 8,192 → 0 | 8,192 → 0 |
+| 16+4, four targets, 16 KiB | 65,536 → 0 | 65,536 → 0 |
+| 16+4, two targets, 64 KiB | 131,072 → 0 | 131,072 → 0 |
+| 16+4, two targets, 64 KiB + 64 B | 131,200 → 131,200 | 131,200 → 131,200 |
+| 4+2, two targets, 64 B | 0 → 0 | 128 → 0 |
+
+ABBA and BAAB comparisons required at most 5% same-side elapsed
+and process CPU drift. Linux used Rust 1.100.0 with affinity to
+eight logical CPUs. macOS used Rust 1.100.1. In the initial runs
+for 16+4 and four 16 KiB targets, elapsed change ranged from
+−0.53% to −0.11% on Linux and −0.58% to +0.03% on macOS.
+
+Independent retests reproduced the 128 KiB staging allocation
+reduction on both hosts. Across the initial run and retest, elapsed
+change for two 64 KiB targets ranged from −1.16% to +2.94% on
+Linux and +0.01% to +0.48% on macOS. For two 4 KiB targets, it
+ranged from −3.86% to +0.74% on Linux and −0.59% to +2.23% on
+macOS.
+
+Both native builds passed SIMD-enabled `std` and `no_std`
+recovery and alignment regressions. The `std` suites verified
+zeroing and nested leases, fallible destination publication,
+the staging size limit, warm cache retention, and direct
+`Option` recovery. Both hosts matched published 9.0.0 parity
+bytes and passed bidirectional cross-decoding across 200
+configurations. macOS passed workspace tests with the fuzz
+package excluded, Clippy and rustdoc. Linux passed 138
+diagnostic unit tests.

@@ -16,6 +16,50 @@ use crate::{Field, ReconstructShard};
 #[cfg(all(feature = "std", target_arch = "x86_64"))]
 const LEOPARD_INLINE_RECOVERY_BYTES: usize = 2048;
 
+#[cfg(feature = "std")]
+const LEOPARD_STAGING_CACHE_BYTES: usize = 128 * 1024;
+
+#[cfg(feature = "std")]
+std::thread_local! {
+    static LEOPARD_STAGING_CACHE: core::cell::Cell<Vec<u8>> =
+        const { core::cell::Cell::new(Vec::new()) };
+}
+
+// Own the buffer across decode and publication so user-defined shard methods
+// can perform a nested reconstruction without borrowing the thread cache.
+struct LeopardStaging(Vec<u8>);
+
+impl LeopardStaging {
+    fn new(len: usize) -> Self {
+        #[cfg(feature = "std")]
+        if len <= LEOPARD_STAGING_CACHE_BYTES
+            && let Ok(mut bytes) = LEOPARD_STAGING_CACHE.try_with(core::cell::Cell::take)
+            && bytes.capacity() >= len
+        {
+            bytes.clear();
+            bytes.resize(len, 0);
+            return Self(bytes);
+        }
+        Self(vec![0; len])
+    }
+}
+
+#[cfg(feature = "std")]
+impl Drop for LeopardStaging {
+    fn drop(&mut self) {
+        if self.0.capacity() > LEOPARD_STAGING_CACHE_BYTES {
+            return;
+        }
+        let _ = LEOPARD_STAGING_CACHE.try_with(|cache| {
+            let mut retained = cache.take();
+            if retained.capacity() < self.0.capacity() {
+                core::mem::swap(&mut retained, &mut self.0);
+            }
+            cache.set(retained);
+        });
+    }
+}
+
 // Keep publication and its error ordering identical for both stack layouts.
 #[cfg(all(feature = "std", target_arch = "x86_64"))]
 macro_rules! publish_leopard_staged_shard {
@@ -959,7 +1003,8 @@ impl<F: Field> ReedSolomon<F> {
             .len()
             .checked_mul(shard_len)
             .ok_or(Error::TooManyShards)?;
-        let mut recovered = vec![0; recovered_len];
+        let mut staging = LeopardStaging::new(recovered_len);
+        let recovered = &mut staging.0;
         let mut outputs: SmallVec<[DecodeOutput<'_>; 32]> = recovered_indices
             .iter()
             .copied()

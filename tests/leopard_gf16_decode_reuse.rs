@@ -349,7 +349,12 @@ mod allocations {
             return;
         }
 
-        for len in [32 * 1024, 2 * 1024 * 1024 + 64] {
+        for (len, allocate_staging) in [
+            (32 * 1024, false),
+            (128 * 1024, false),
+            (128 * 1024 + 64, true),
+            (2 * 1024 * 1024 + 64, true),
+        ] {
             let (codec, expected) = fixture(10, 4, len, 1, 11);
             let mut slots: Vec<_> = expected
                 .iter()
@@ -366,14 +371,14 @@ mod allocations {
             let (_, bytes, large_allocations) = MEASURE.with(|state| state.replace(None).unwrap());
             result.unwrap();
 
-            // The core intentionally decodes requested outputs into temporary
-            // storage before publishing them to caller-owned shard containers.
+            // Oversized requested outputs still need fresh temporary storage.
             assert_eq!(
-                large_allocations, 1,
+                large_allocations,
+                usize::from(allocate_staging),
                 "{len}-byte shards: {bytes} allocated bytes"
             );
             assert!(
-                bytes <= len + 4096,
+                bytes <= usize::from(allocate_staging) * len + 4096,
                 "unexpected scratch/input allocation: {bytes} bytes"
             );
             assert_eq!(slots[0].as_inner(), &expected[0]);

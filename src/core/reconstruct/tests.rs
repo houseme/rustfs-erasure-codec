@@ -932,3 +932,23 @@ fn leopard_compact_outputs_reject_duplicate_or_present_shard_indices() {
         Ok(64)
     );
 }
+
+#[cfg(feature = "std")]
+#[test]
+fn reused_leopard_staging_is_zeroed_and_nested_leases_own_distinct_buffers() {
+    LEOPARD_STAGING_CACHE.with(|cache| cache.set(Vec::new()));
+    let mut outer = LeopardStaging::new(128);
+    outer.0.fill(0xaa);
+    let mut nested = LeopardStaging::new(256);
+    let cached = nested.0.as_ptr();
+    assert_ne!(outer.0.as_ptr(), cached);
+    nested.0.fill(0xbb);
+    assert_eq!(outer.0, [0xaa; 128]);
+    drop(nested);
+    drop(outer);
+
+    drop(LeopardStaging::new(LEOPARD_STAGING_CACHE_BYTES + 64));
+    let staging = LeopardStaging::new(192);
+    assert_eq!(staging.0.as_ptr(), cached);
+    assert_eq!(staging.0, [0; 192]);
+}

@@ -78,8 +78,15 @@ fn direct_option_recovery_avoids_temporary_output_allocations() {
                     .all(|(actual, expected)| actual.as_ref() == Some(expected))
             );
             assert_eq!(old, new);
+            let staging_bytes = (missing_data + missing_parity) * len;
+            // The generic path can reuse warmed staging within its cache limit.
+            let saved_bytes = if staging_bytes > 128 * 1024 {
+                staging_bytes
+            } else {
+                0
+            };
             assert!(
-                old_bytes >= new_bytes + (missing_data + missing_parity) * len,
+                old_bytes >= new_bytes + saved_bytes,
                 "{family:?} {data}+{parity} len={len} old={old_bytes} new={new_bytes}"
             );
             println!(

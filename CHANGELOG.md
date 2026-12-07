@@ -20,6 +20,8 @@ All notable changes to this project are documented in this file.
   pack multi-target FFT subtree markers into bits.
 - Stage requested missing shards in one buffer in the generic Leopard
   recovery path, then publish each result in shard order.
+- Reuse one Leopard staging allocation up to 128 KiB per calling thread
+  in `std` builds.
 - Pass only requested output views to Leopard decoders and parallel recovery jobs.
 - Split single-destination Leopard recovery directly with Rayon when using
   default job sizing, avoiding temporary output lists. Apply the same

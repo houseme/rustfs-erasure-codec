@@ -317,6 +317,9 @@ holds the output slices for all jobs. The scheduler stores up to four
 job ranges and sixteen output slices inline, reserving space for the
 groups it will create. The generic recovery path stages requested
 destinations in one buffer and publishes them in shard order after decoding.
+With `std`, the generic path reuses one staging allocation of up to 128 KiB
+per calling thread.
+[Leopard staging cache benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-leopard-recovery-staging-on-the-calling-thread) ·
 [Leopard staging buffer benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#one-staging-buffer-for-generic-leopard-recovery) ·
 [Leopard recovery group sizing benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#reserve-storage-for-actual-recovery-groups) ·
 [Leopard inline job storage benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#inline-job-storage-for-multiple-destinations) ·

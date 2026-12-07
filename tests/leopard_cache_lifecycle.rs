@@ -292,6 +292,13 @@ fn alternating_cache_sizes_report_live_retention_and_concurrent_peaks() {
     let small = Arc::new(Encoded::new(10, 4));
     let large = Arc::new(Encoded::new(80, 16));
     let scratch_lanes = usize::from(!cfg!(target_arch = "aarch64"));
+    #[cfg(target_arch = "x86_64")]
+    let scratch_lanes =
+        if std::is_x86_feature_detected!("avx2") || std::is_x86_feature_detected!("ssse3") {
+            0
+        } else {
+            scratch_lanes
+        };
     // Populate both process-wide immutable decode plans before the workers;
     // workers only warm the small mutable workspace in their own TLS cache.
     let (warm_small, warm_large) = (small.clone(), large.clone());
@@ -375,11 +382,12 @@ fn alternating_cache_sizes_report_live_retention_and_concurrent_peaks() {
                 // process-wide peak target that depends on worker overlap.
                 valid &= (sample.retained_delta() - retained).abs() <= 4096;
                 valid &= sample.peak >= sample.before.max(sample.after);
+                // The single staged output fits in the warmed thread cache
+                // even when the transform workspace is oversized.
                 let payload = if oversized {
-                    // Transform lanes, conversion scratch when needed and one output.
-                    threads * (128 + scratch_lanes + 1) * LEN
+                    threads * (128 + scratch_lanes) * LEN
                 } else {
-                    threads * LEN
+                    0
                 };
                 valid &= sample.requested >= payload;
                 valid &= sample.requested <= payload + threads * 4096;

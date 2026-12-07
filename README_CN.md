@@ -245,6 +245,8 @@ GF16 只有一个校验分片时，编码和恢复均以 64 KiB 为单位直接�
 
 数据分片全部可用且数量至少为校验分片的两倍时，校验恢复复用 Leopard 编码器。
 多块恢复遵循编解码器的并行任务上限和最小尺寸。只有一个恢复目标时，调度器直接把互不重叠的输出切片交给 Rayon，设置每任务最小字节数时也适用。有多个恢复目标时，所有任务的输出切片集中存放在一个缓冲区中。调度器根据实际分组数预留空间，可内联存放最多四个任务范围和十六个输出切片。通用恢复路径将请求的缺失分片暂存在同一块缓冲区内，解码完成后按分片顺序写回。选择性恢复只写入请求的缺失校验分片。
+启用 `std` 时，通用路径在每个调用线程复用一块最多 128 KiB 的暂存区。
+[Leopard 暂存区缓存基准](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-leopard-recovery-staging-on-the-calling-thread) ·
 [Leopard 恢复暂存缓冲基准](docs/gf16-fft-final-pairs-2026-12-07.md#one-staging-buffer-for-generic-leopard-recovery) ·
 [Leopard 实际分组容量基准](docs/gf16-fft-final-pairs-2026-12-07.md#reserve-storage-for-actual-recovery-groups) ·
 [Leopard 内联任务存储基准](docs/gf16-fft-final-pairs-2026-12-07.md#inline-job-storage-for-multiple-destinations) ·
