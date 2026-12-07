@@ -1312,8 +1312,8 @@ A single Leopard recovery destination with default job sizing is
 split directly into disjoint Rayon chunks. The scheduler computes
 the same chunk-aligned group size from the configured worker limit
 and minimum shard size. The last group keeps the short tail. The
-generic job builder handles multiple destinations and minimums
-greater than one byte per job.
+generic job builder in this revision handled multiple destinations
+and minimums greater than one byte per job.
 
 The release probes compared against `0a10a796` with GF16 and
 `simd-accel`. Linux x86_64 used Rust 1.100.0 with the process
@@ -1352,3 +1352,41 @@ suites. The scheduling test checked full output coverage under
 a four-worker limit with a short tail. Both hosts matched
 published 9.0.0 parity bytes and passed bidirectional cross-decoding
 across 200 configurations.
+
+## Single-destination recovery with a job size minimum
+
+With a minimum number of bytes per job, Leopard computes the same
+chunk-aligned boundaries as the previous scheduler. A single
+destination is divided into the larger groups, the regular groups,
+and the final group with any short tail. Rayon receives the disjoint
+output slices directly. Multi-destination recovery uses the generic
+job builder and shares the same group-width calculation.
+
+Release probes compared against `2618a4cb` using GF16,
+`simd-accel`, and dedicated Rayon pools. Linux x86_64 used Rust
+1.100.0 and a process restricted to four logical CPUs. macOS ARM64
+used Rust 1.100.1. Each probe verified the recovered bytes.
+Allocation measurements counted allocations and reallocations
+over 64 warmed public recovery calls. Both hosts measured the
+same counts.
+
+| Single-destination GF16 recovery | Workers | Requests per call before | Requests per call after |
+| --- | ---: | ---: | ---: |
+| 8+1, 64 KiB + 64 B, 64 B minimum per job | 2 | 5 | 1 |
+| 8+1, 576 KiB + 64 B, 128 KiB minimum per job | 4 | 7 | 1 |
+| 16+1, 1 MiB, 128 KiB minimum per job | 4 | 7 | 1 |
+
+Independent runs followed ABBA and BAAB order and used a 5% drift
+limit for elapsed and process CPU time. At 1 MiB, qualifying
+elapsed measurements fell by 4.16%–4.61% on Linux and by 1.52%
+in one macOS run. At 64 KiB + 64 B, elapsed changes ranged from
+−0.27% to +1.50% on Linux and −1.00% to +0.15% on macOS.
+The default two-worker control used one allocation request per
+call in both builds, and the two-destination control used eight.
+
+The scheduler regression verified exact group offsets and full
+coverage for unequal groups with a short tail. Linux passed the
+native library, destination, and alignment tests in `std` and
+`no_std`. macOS passed the workspace and `no_std` suites. Both
+hosts matched published 9.0.0 parity bytes and passed bidirectional
+cross-decoding across 200 configurations.

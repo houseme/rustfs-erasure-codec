@@ -424,6 +424,37 @@ impl DecodeParallelism {
             );
         }
 
+        let (regular_chunks, larger_jobs) = if min_full_chunks == 0 {
+            (0, 0)
+        } else {
+            (min_full_chunks + extra_chunks / jobs, extra_chunks % jobs)
+        };
+        if let [(_, output)] = outputs {
+            let regular_bytes = regular_chunks * chunk_bytes;
+            let larger_bytes = regular_bytes.saturating_add(chunk_bytes);
+            let larger_span = larger_jobs * larger_bytes;
+            let regular_span = (jobs - 1 - larger_jobs) * regular_bytes;
+            let (larger, remaining) = output.split_at_mut(larger_span);
+            let (regular, tail) = remaining.split_at_mut(regular_span);
+            let larger = larger
+                .par_chunks_mut(larger_bytes)
+                .enumerate()
+                .map(|(index, output)| (index * larger_bytes, output));
+            let regular = regular
+                .par_chunks_mut(regular_bytes)
+                .enumerate()
+                .map(|(index, output)| (larger_span + index * regular_bytes, output));
+            let tail = rayon::iter::once((larger_span + regular_span, tail));
+            return Some(
+                larger
+                    .chain(regular)
+                    .chain(tail)
+                    .try_for_each(|(start, output)| {
+                        run(start, start + output.len(), &mut [output])
+                    }),
+            );
+        }
+
         let mut remaining: Vec<_> = outputs
             .iter_mut()
             .map(|(_, output)| &mut **output)
@@ -437,9 +468,7 @@ impl DecodeParallelism {
             } else if index + 1 == jobs {
                 shard_bytes
             } else {
-                let group_chunks = min_full_chunks
-                    + extra_chunks / jobs
-                    + usize::from(index < extra_chunks % jobs);
+                let group_chunks = regular_chunks + usize::from(index < larger_jobs);
                 start + group_chunks * chunk_bytes
             };
             let slices: Vec<_> = remaining
@@ -867,6 +896,28 @@ mod decode_parallelism_tests {
                 Some(4)
             );
             assert!(data.iter().all(|&byte| byte == 1));
+
+            let size = 9 * chunk + 64;
+            let mut data = vec![0xff; size];
+            let policy = DecodeParallelism {
+                min_job_bytes: 2 * chunk,
+                ..policy
+            };
+            let result = policy.reconstruct_in_parallel(
+                size,
+                chunk,
+                0,
+                &mut [(0, &mut data)],
+                |start, end, outputs| {
+                    assert!(end - start >= policy.min_job_bytes);
+                    outputs[0].fill((start / chunk) as u8);
+                    Ok(())
+                },
+            );
+            assert_eq!(result, Some(Ok(())));
+            for (tile, expected) in data.chunks(chunk).zip([0, 0, 0, 3, 3, 5, 5, 7, 7, 7]) {
+                assert!(tile.iter().all(|&byte| byte == expected));
+            }
         });
     }
 }
