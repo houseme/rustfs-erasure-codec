@@ -216,8 +216,8 @@ radix-4 计划使用 32 位分片索引。编码器将所有数据组的逆变�
 
 GF16 只有一个校验分片时，编码和恢复均以 64 KiB 为单位直接执行字节异或。恢复时对所有存活分片异或，可重建缺失的数据或校验分片。
 输出为 64 字节时，编码和恢复都会在固定长度的局部数组中累加，完成后一次性写回。
-输出超过 64 字节时，每次遍历输出块最多累加三片输入。
-[GF16 批量异或基准](docs/gf16-fft-final-pairs-2026-12-07.md#three-input-xor-for-larger-destinations) ·
+输出超过 64 字节时，每块首次写入可合并前四片输入，随后每次遍历最多累加三片。
+[GF16 双平台异或基准](docs/gf16-fft-final-pairs-2026-12-07.md#fused-initial-xor-on-linux-and-macos) ·
 [GF16 单校验编码基准](docs/gf16-fft-final-pairs-2026-12-07.md#direct-single-parity-encoding) ·
 [GF16 单校验恢复基准](docs/gf16-fft-final-pairs-2026-12-07.md#direct-single-parity-recovery)
 

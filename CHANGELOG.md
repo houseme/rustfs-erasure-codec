@@ -53,8 +53,8 @@ All notable changes to this project are documented in this file.
   recover a single missing data or parity shard in that layout.
 - Accumulate 64-byte GF16 single-parity outputs in a fixed array and
   write each completed block once.
-- Accumulate up to three GF16 single-parity inputs per pass over larger
-  output chunks.
+- Initialize larger GF16 single-parity chunks from the first four inputs
+  when available, then accumulate up to three inputs per pass.
 - Use 32-bit lane indexes in GF16 radix-4 plans.
 - Store inverse radix-4 blocks for all GF16 encoder groups in one pre-sized
   buffer and reserve the group-plan list. Reserve the decoder's inverse

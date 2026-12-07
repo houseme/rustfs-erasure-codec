@@ -552,3 +552,49 @@ The paired control changed by +6.75%, about four nanoseconds per
 operation. Separate runs of the `std` short-tail encode, the `std`
 1 MiB recovery and the `no_std` 1 MiB encode exceeded the drift
 gate. Their rows use paired measurements.
+
+## Fused initial XOR on Linux and macOS
+
+With at least four input shards, each large destination chunk starts
+with the XOR of the first four shards in one write pass. A shorter
+input list starts with a copy of its first shard. Further inputs are
+processed in groups of up to three.
+
+The probes compared the same candidate source with baseline `f7ddf2f0`
+using one worker, release builds, and `simd-accel`. Linux x86_64 used
+Rust 1.100.0 and pinned each benchmark process to one logical CPU.
+macOS ARM64 used Rust 1.100.1. Each platform used the default target
+code generation options for both variants. The probes checked every
+output byte.
+
+Both platforms ran an identical-source baseline control first. Its
+largest elapsed difference between the two builds was 0.97% on
+Linux and 0.16% on macOS. Candidate runs alternated ABBA and BAAB
+and were repeated in a separate process. Each table row passed
+the 5% same-side elapsed and thread-CPU drift limits on both runs.
+The ranges below compare each candidate with its baseline on the
+same platform.
+
+| Platform | Build | 16+1 workload | Elapsed reduction across two runs |
+| --- | --- | --- | ---: |
+| Linux x86_64 | `std` | Encoding, 64 KiB + 64 B | 4.63%–5.57% |
+| macOS ARM64 | `std` | Encoding, 64 KiB + 64 B | 6.60%–7.79% |
+| Linux x86_64 | `std` | Encoding, 1 MiB | 2.34%–3.58% |
+| macOS ARM64 | `std` | Encoding, 1 MiB | 3.87%–4.58% |
+| Linux x86_64 | `no_std` | Encoding, 1 MiB | 3.49%–3.74% |
+| macOS ARM64 | `no_std` | Encoding, 1 MiB | 4.44%–4.49% |
+| Linux x86_64 | `std` | Data recovery, 1 MiB | 1.04%–3.22% |
+| macOS ARM64 | `std` | Data recovery, 1 MiB | 5.43%–6.50% |
+| Linux x86_64 | `no_std` | Data recovery, 1 MiB | 2.23%–2.97% |
+| macOS ARM64 | `no_std` | Data recovery, 1 MiB | 3.28%–6.04% |
+
+For the `std` 16+1 encoding control at 64 B, elapsed change ranged
+from −1.74% to +4.16% on Linux and +0.97% to +4.64% on macOS.
+The Linux `std` 16+8 recovery control at 64 B increased by 2.06%–2.14%.
+
+Native Linux validation passed the library, destination compatibility
+and klauspost alignment tests under both build modes. The standard
+library test run reported 511 passed and 5 ignored. macOS passed the
+workspace suite and the separate no-std regression suite. Both
+platforms passed the published 9.0.0 parity and bidirectional
+cross-decoding probe.

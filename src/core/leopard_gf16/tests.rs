@@ -1083,7 +1083,7 @@ fn xor_shards_uses_the_requested_range() {
         })
         .collect();
     for len in [64, 128, 65_600] {
-        for count in [1, 2, 3, 4, 5, 6, 7, 17] {
+        for count in [1, 2, 3, 4, 5, 6, 7, 16, 17] {
             let mut output = vec![0xa5; len + 2];
             super::ops::xor_shards(
                 inputs[..count].iter().map(Vec::as_slice),
