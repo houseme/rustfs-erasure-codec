@@ -547,11 +547,7 @@ fn reconstruct_gf16_single_parity(
     data_shards: usize,
     parallelism: DecodeParallelism,
 ) -> Result<(), Error> {
-    #[cfg(feature = "std")]
-    use super::leopard_gf16::WORK_SIZE16;
-    use super::leopard_gf16::ops::{
-        SHORT_XOR_SHARD_BYTES, xor_shards, xor_three_shards, xor_two_shards,
-    };
+    use super::leopard_gf16::ops::{SHORT_XOR_SHARD_BYTES, xor_three_shards, xor_two_shards};
 
     let shard_size = super::reconstruct::validate_leopard_decode_buffers(
         present,
@@ -584,18 +580,30 @@ fn reconstruct_gf16_single_parity(
         .chain(&input_data[missing + 1..])
         .copied();
     #[cfg(all(feature = "std", target_arch = "x86_64"))]
-    if data_shards == 8 && (8192..=2 * WORK_SIZE16).contains(&shard_size) {
+    if data_shards == 8 && shard_size >= 8192 {
         // Every survivor has a byte view. Preserve the exact count for the
-        // eight-input XOR kernel. This output occupies a single chunk.
-        xor_shards(
+        // eight-input XOR kernel in each recovery job.
+        return recover_gf16_single_parity_xor(
             inputs.map(|input| input.expect("validated surviving shard")),
-            outputs[0].1,
-            0,
+            outputs,
+            shard_size,
+            parallelism,
         );
-        return Ok(());
     }
 
-    let inputs = inputs.flatten();
+    recover_gf16_single_parity_xor(inputs.flatten(), outputs, shard_size, parallelism)
+}
+
+fn recover_gf16_single_parity_xor<'a>(
+    inputs: impl Iterator<Item = &'a [u8]> + Clone + Send + Sync,
+    outputs: &mut [DecodeOutput<'_>],
+    shard_size: usize,
+    parallelism: DecodeParallelism,
+) -> Result<(), Error> {
+    #[cfg(feature = "std")]
+    use super::leopard_gf16::WORK_SIZE16;
+    use super::leopard_gf16::ops::xor_shards;
+
     #[cfg(feature = "std")]
     if let Some(result) = parallelism.reconstruct_in_parallel(
         shard_size,

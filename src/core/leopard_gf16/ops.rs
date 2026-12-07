@@ -212,7 +212,9 @@ pub(in crate::core) fn xor_shards<'a>(
         2 * super::WORK_SIZE16
     };
     if cfg!(any(target_arch = "x86_64", target_arch = "aarch64"))
-        && (4096..=EIGHT_SHARD_MAX_BYTES).contains(&output.len())
+        && output.len() >= 4096
+        && (output.len() <= EIGHT_SHARD_MAX_BYTES
+            || cfg!(all(feature = "std", target_arch = "x86_64")))
     {
         let (lower, upper) = inputs.size_hint();
         let exact_required = cfg!(all(feature = "std", target_arch = "x86_64"));
@@ -265,6 +267,9 @@ fn try_xor_eight_shards<'a>(
             unsafe { xor_eight_shards_avx512(output, shards, start) };
             return true;
         }
+        if output.len() > 2 * super::WORK_SIZE16 {
+            return false;
+        }
         if std::is_x86_feature_detected!("avx2") {
             // SAFETY: Runtime detection confirmed AVX2 support.
             unsafe { xor_eight_shards_avx2(output, shards, start) };
@@ -278,13 +283,22 @@ fn try_xor_eight_shards<'a>(
 #[cfg(all(feature = "std", target_arch = "x86_64"))]
 #[target_feature(enable = "avx2")]
 fn xor_eight_shards_avx2(output: &mut [u8], inputs: [&[u8]; 8], start: usize) {
-    xor_eight_shards(output, inputs, start);
+    xor_eight_shards_tiled(output, inputs, start);
 }
 
 #[cfg(all(feature = "std", target_arch = "x86_64"))]
 #[target_feature(enable = "avx512f,avx512bw")]
 fn xor_eight_shards_avx512(output: &mut [u8], inputs: [&[u8]; 8], start: usize) {
-    xor_eight_shards(output, inputs, start);
+    xor_eight_shards_tiled(output, inputs, start);
+}
+
+#[cfg(all(feature = "std", target_arch = "x86_64"))]
+#[inline(always)]
+fn xor_eight_shards_tiled(output: &mut [u8], inputs: [&[u8]; 8], start: usize) {
+    const TILE_BYTES: usize = 2 * super::WORK_SIZE16;
+    for (index, tile) in output.chunks_mut(TILE_BYTES).enumerate() {
+        xor_eight_shards(tile, inputs, start + index * TILE_BYTES);
+    }
 }
 
 #[inline(always)]

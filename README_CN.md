@@ -218,7 +218,8 @@ GF16 只有一个校验分片时，编码和恢复均以 64 KiB 为单位直接�
 共享异或内核在处理 64 B 或 128 B 输出时使用固定长度的局部数组，完成后一次性写回。AArch64 的 256 B 输出也使用这个方式。
 [GF16 256 B 编解码基准](docs/gf16-fft-final-pairs-2026-12-07.md#256-byte-xor-on-aarch64-and-x86_64) ·
 [GF16 128 B 固定长度异或基准](docs/gf16-fft-final-pairs-2026-12-07.md#fixed-128-byte-xor-accumulation)
-处理其他输出大小时，每块首次写入可合并前四片输入。后续每次遍历在 x86_64 和 AArch64 上最多累加四片，其他架构最多累加三片。对于不超过 4 KiB 的输出，四路路径可以把末尾单片合并到首次写入。x86_64 和 AArch64 的分块内核还可以一次遍历写出恰好六片或七片输入的异或结果。八片输入也可一次遍历写出结果，覆盖 AArch64 上的 4–16 KiB 和 x86_64 上的 4–64 KiB 输出。x86_64 的 `std` 七片与八片路径要求迭代器提供精确片数。对八片数据、单校验且分片大小为 8–64 KiB 的布局，x86_64 的 `std` 恢复路径会传入验证过的存活分片及精确片数。
+处理其他输出大小时，每块首次写入可合并前四片输入。后续每次遍历在 x86_64 和 AArch64 上最多累加四片，其他架构最多累加三片。对于不超过 4 KiB 的输出，四路路径可以把末尾单片合并到首次写入。x86_64 和 AArch64 的分块内核还可以一次遍历写出恰好六片或七片输入的异或结果。八片输入也可一次遍历写出结果，覆盖 AArch64 上的 4–16 KiB 和 x86_64 上的 4–64 KiB 输出。x86_64 的 `std` 七片与八片路径要求迭代器提供精确片数。当分片至少为 8 KiB 时，x86_64 的 `std` 八片单校验恢复路径会传入验证过的存活分片及精确片数。支持 AVX2 或 AVX-512 时，超过 64 KiB 的八片输出按 64 KiB 分块写入，恢复遵循配置的并行策略。
+[GF16 x86_64 分块异或基准](docs/gf16-fft-final-pairs-2026-12-07.md#tiled-eight-input-xor-on-x86_64) ·
 [GF16 x86_64 八片恢复基准](docs/gf16-fft-final-pairs-2026-12-07.md#exact-count-for-eight-input-recovery) ·
 [GF16 大分片八路异或基准](docs/gf16-fft-final-pairs-2026-12-07.md#larger-eight-input-xor-outputs) ·
 [GF16 六路与七路异或基准](docs/gf16-fft-final-pairs-2026-12-07.md#one-pass-xor-for-six-or-seven-inputs) ·

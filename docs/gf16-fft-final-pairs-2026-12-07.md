@@ -1174,3 +1174,42 @@ Linux passed native library, destination, and alignment tests
 in `std` and `no_std`. macOS passed its workspace and `no_std`
 suites. Both hosts matched published 9.0.0 parity bytes and passed
 bidirectional cross-decoding across 200 configurations.
+
+## Tiled eight-input XOR on x86_64
+
+The x86_64 `std` AVX2 and AVX-512 kernels can write eight-input
+outputs larger than 64 KiB in 64 KiB tiles. Each tile combines
+the eight inputs in one output write pass. The single-parity
+decoder supplies an exact survivor count to each recovery job
+and uses the existing recovery scheduling policy.
+
+The release comparison used `8520dd91` as baseline, enabled
+`simd-accel`, and used one worker. Linux x86_64 used Rust 1.100.0
+and pinned each process to one logical CPU. macOS ARM64 used Rust
+1.100.1. Paired probes alternated ABBA and BAAB and checked
+every parity and recovered byte. The following rows passed
+the 5% same-side drift limit for elapsed and thread CPU time.
+
+| `std` 8+1 workload | Linux x86_64 elapsed change | macOS ARM64 elapsed change |
+| --- | ---: | ---: |
+| Encoding, 64 KiB + 64 B | −15.32% to −12.48% | −0.44% to 0.00% |
+| Data recovery, 64 KiB + 64 B | −4.73% to −3.89% | −0.58% to −0.24% |
+| Encoding, 1 MiB | −8.57% to −8.51% | −0.16% to −0.08% |
+| Data recovery, 1 MiB | −7.08% to −6.87% | +1.02% to +1.72% |
+
+Independent Linux `std` executables measured 7.79%–7.99% lower
+encoding time and 7.44%–8.11% lower recovery time at 1 MiB.
+Independent Linux recovery for 64 KiB + 64 B took
+19.13%–19.68% less time. Independent macOS `std` 1 MiB
+encoding increased by 0.41%–0.55%. The qualifying macOS
+1 MiB recovery run increased by 1.24%.
+
+The paired Linux `std` 64 KiB recovery control increased by
+10.39%–18.39%. The two qualifying independent retests for that
+same size ranged from −1.28% to +0.23%. The independent Linux
+`std` 16+1, 4 KiB recovery control increased by 1.61%–2.22%.
+
+Linux passed native library, destination, and alignment tests in
+`std` and `no_std`. macOS passed its workspace and `no_std`
+suites. Both platforms matched published 9.0.0 parity bytes and
+passed bidirectional cross-decoding across 200 configurations.
