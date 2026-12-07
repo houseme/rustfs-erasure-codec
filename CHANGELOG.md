@@ -20,6 +20,8 @@ All notable changes to this project are documented in this file.
   pack multi-target FFT subtree markers into bits.
 - Stage only requested missing shards in the generic Leopard recovery path.
 - Pass only requested output views to Leopard decoders and parallel recovery jobs.
+- Split single-destination Leopard recovery directly with Rayon when using
+  default job sizing, avoiding temporary output lists.
 - Reuse the Leopard encoder to rebuild requested parity when all data shards
   are present and outnumber parity shards by at least two to one. Multi-chunk
   recovery follows the configured Leopard parallel job limits.

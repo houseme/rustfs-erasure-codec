@@ -306,7 +306,9 @@ AVX-512F with AVX-512BW, followed by AVX2 and the portable loop.
 
 With all data shards available and at least twice as many data shards as parity
 shards, recovery reuses the Leopard encoder. Multi-chunk recovery follows the
-codec's parallel job limits and minimum sizes. Selective recovery writes only
+codec's parallel job limits and minimum sizes. With one destination and
+default job sizing, the scheduler gives Rayon disjoint output slices directly.
+Selective recovery writes only
 the requested missing parity shards. GF16 recovery can build a sparse error
 locator for wider layouts with up to 16 erased or padded positions and at most
 4,096 table lookups. Other GF16 cold recovery plans use a layout-sized Walsh

@@ -1305,3 +1305,50 @@ Linux passed native library, destination, and alignment tests in
 `std` and `no_std`. macOS passed its workspace and `no_std`
 suites. Both hosts matched published 9.0.0 parity bytes and
 passed bidirectional cross-decoding across 200 configurations.
+
+## Direct splitting for one parallel recovery destination
+
+A single Leopard recovery destination with default job sizing is
+split directly into disjoint Rayon chunks. The scheduler computes
+the same chunk-aligned group size from the configured worker limit
+and minimum shard size. The last group keeps the short tail. The
+generic job builder handles multiple destinations and minimums
+greater than one byte per job.
+
+The release probes compared against `0a10a796` with GF16 and
+`simd-accel`. Linux x86_64 used Rust 1.100.0 with the process
+restricted to four logical CPUs. macOS ARM64 used Rust 1.100.1.
+The probes used dedicated Rayon pools and checked every recovered
+byte. Independent executables ran in ABBA and BAAB order.
+Process CPU time includes the worker threads. Timing comparisons
+used a 5% baseline and candidate drift limit for both elapsed
+and process CPU time.
+
+The allocation probe warmed both codecs, counted allocations and
+reallocations across 64 public recovery calls, and checked the
+recovered bytes. Linux and macOS measured the same counts.
+
+| `std` GF16 recovery | Workers | Requests per call before | Requests per call after |
+| --- | ---: | ---: | ---: |
+| 8+1, 64 KiB + 64 B, one target | 2 | 5 | 1 |
+| 8+1, 256 KiB, one target | 4 | 7 | 1 |
+| 16+1, 1 MiB, one target | 4 | 7 | 1 |
+| 16+4, 256 KiB, two targets | 4 | 8 | 8 |
+| 8+1, 256 KiB, 64 KiB minimum per job | 4 | 7 | 7 |
+
+At 64 KiB + 64 B, qualifying elapsed runs fell by 2.97% on Linux
+and 1.11%–1.68% on macOS. The qualifying four-worker 256 KiB
+Linux measurements increased by 0.29%–1.82%, and the macOS
+measurements exceeded the drift limit in process CPU or elapsed
+time. At 1 MiB, Linux elapsed time increased by 0.11%–4.23%.
+The qualifying macOS run fell by 4.45%. The allocation reduction
+held across both hosts even where elapsed changes were small or
+could not be measured consistently.
+
+After the workspace dependency refresh in `efe583f2`, Linux
+passed the native library, destination, and alignment suites with
+`std` and `no_std`. macOS passed the workspace and `no_std`
+suites. The scheduling test checked full output coverage under
+a four-worker limit with a short tail. Both hosts matched
+published 9.0.0 parity bytes and passed bidirectional cross-decoding
+across 200 configurations.

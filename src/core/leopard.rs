@@ -410,6 +410,20 @@ impl DecodeParallelism {
         }
         let default_group_bytes = chunks.div_ceil(jobs).saturating_mul(chunk_bytes);
 
+        if min_full_chunks == 0
+            && let [(_, output)] = outputs
+        {
+            return Some(
+                output
+                    .par_chunks_mut(default_group_bytes)
+                    .enumerate()
+                    .try_for_each(|(index, output)| {
+                        let start = index * default_group_bytes;
+                        run(start, start + output.len(), &mut [output])
+                    }),
+            );
+        }
+
         let mut remaining: Vec<_> = outputs
             .iter_mut()
             .map(|(_, output)| &mut **output)
@@ -804,6 +818,9 @@ mod decode_parallelism_tests {
                     .map(|()| calls.load(Ordering::Relaxed))
             };
             assert_eq!(count(policy, size + 1, &mut data), None);
+            assert_eq!(count(policy, 0, &mut data), Some(3));
+            assert!(data.iter().all(|&byte| byte == 1));
+            data.fill(0);
             assert_eq!(
                 count(
                     DecodeParallelism {
