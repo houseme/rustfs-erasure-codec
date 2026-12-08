@@ -81,6 +81,27 @@ macro_rules! publish_leopard_staged_shard {
 
 #[cfg(feature = "std")]
 impl ReedSolomon<crate::galois_8::Field> {
+    /// Restore the only missing parity shard of a validated Classic layout.
+    #[inline(never)]
+    pub(crate) fn execute_short_option_parity_recovery(&self, shards: &mut [Option<Vec<u8>>]) {
+        let (parity, data) = shards.split_last_mut().unwrap();
+        let (first, rest) = data.split_first().unwrap();
+        let mut output = first.as_ref().unwrap().clone();
+        for input in rest {
+            for (dst, src) in output.iter_mut().zip(input.as_deref().unwrap()) {
+                *dst ^= *src;
+            }
+        }
+        let shard_len = output.len();
+        *parity = Some(output);
+        self.runtime_profile_metrics
+            .record_reconstruct(false, 0, 1, false);
+        self.runtime_profile_metrics
+            .record_reconstruct_parity_stage(shard_len, 1);
+        self.runtime_profile_metrics
+            .record_code_some(false, shard_len, data.len(), 1, shard_len);
+    }
+
     // Concrete Vec destinations cannot reject initialization. Keep the generic
     // ReconstructShard path unchanged, including its sequential publication
     // behavior for fallible user-defined containers.

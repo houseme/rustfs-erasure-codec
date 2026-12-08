@@ -539,6 +539,10 @@ impl crate::ReedSolomon<super::Field> {
                     self.record_reconstruct_opt_fallback_serial_path();
                 }
                 if self.fast_one_parity_enabled() && has_outputs {
+                    if plan.data_targets().is_empty() && plan.shape.shard_len <= 256 {
+                        self.execute_short_option_parity_recovery(shards);
+                        return Ok(());
+                    }
                     return self.execute_classic_plan_serial(shards, plan);
                 }
                 self.execute_classic_option_plan_serial(shards, plan)

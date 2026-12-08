@@ -624,6 +624,9 @@ When the policy selects serial execution, Classic `fast_one_parity`
 calls to `reconstruct_opt` and `reconstruct_data_opt` can recover a
 missing first data shard directly after layout validation.
 [Unprepared Classic Option recovery benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#recover-a-serial-classic-option-erasure-without-building-a-plan)
+Serial Classic `fast_one_parity` calls to `reconstruct_opt` can initialize
+a missing final parity shard of at most 256 B from the first data shard.
+[Final-parity Option recovery benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#recover-a-final-classic-option-parity-shard-directly)
 `encode_sep_par` and `encode_par` split eligible parity shards of at
 least 4 MiB across two Rayon tasks when the codec policy and active pool
 both allow two jobs.

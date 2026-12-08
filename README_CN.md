@@ -474,6 +474,8 @@ Classic 重建先验证首个分片的长度，再用该长度检查首个缺片
 重建策略选用串行执行时，Classic `fast_one_parity` 的 `reconstruct_opt` 和 `reconstruct_data_opt`
 在验证布局后可直接恢复缺失的首个数据分片。
 [Classic 无工作区 Option 重建基准](docs/gf16-fft-final-pairs-2026-12-07.md#recover-a-serial-classic-option-erasure-without-building-a-plan)
+Classic `fast_one_parity` 串行 `reconstruct_opt` 可用首个数据分片初始化不超过 256 B 的缺失校验分片。
+[Classic 末尾校验分片恢复基准](docs/gf16-fft-final-pairs-2026-12-07.md#recover-a-final-classic-option-parity-shard-directly)
 `encode_sep_par` 和 `encode_par` 在分片至少为 4 MiB、满足上述条件且编码器策略与当前 Rayon 池均允许两个任务时，
 将校验分片分成两个区间处理。
 [Classic 并行 XOR 基准](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-large-classic-single-parity-xor)

@@ -3140,3 +3140,33 @@ qualifying A/A groups and three to four qualifying comparisons.
 The macOS parallel control reports CPU time from a retest with five
 110 ms windows. That retest met CPU drift checks but its elapsed
 A/A groups exceeded the 5% limit.
+
+## Recover a final Classic Option parity shard directly
+
+After validating a serial Classic `fast_one_parity` reconstruction
+plan for a missing parity shard of at most 256 bytes, `reconstruct_opt`
+copies the first data shard into the destination allocation and XORs
+the remaining data into it. This avoids zero-initializing the destination
+and collecting another table of borrowed input slices.
+
+Paired native release probes compared against `1a14d446` with SIMD
+enabled. Each test cleared the missing slot and included destination
+allocation. Both builds checked the restored bytes before timing.
+Linux x86_64 used Rust 1.100.0 with affinity to four logical CPUs.
+macOS ARM64 used Rust 1.100.1. Both builds used a four-thread Rayon
+pool. Each sample is the median of five 65 ms windows. The A/A and
+same-side ABBA or BAAB drift limit was 5%.
+
+| Classic Option tail recovery and controls | Linux elapsed change | Linux CPU change | macOS elapsed change | macOS CPU change |
+| --- | ---: | ---: | ---: | ---: |
+| 8+1, 128 B, final parity shard missing | −48.62% to −43.46% | −48.62% to −43.46% | −24.19% to −21.23% | −23.98% to −21.25% |
+| 16+1, 128 B, final parity shard missing | −40.12% to −36.91% | −40.12% to −36.91% | −26.16% to −21.26% | −26.08% to −21.25% |
+| 8+1, 128 B, first data shard missing | +10.34% to +15.68% | +10.34% to +15.68% | −3.75% to −1.69% | −3.32% to −1.68% |
+| 8+1, 128 B, all shards present | +5.69% to +8.25% | +5.69% to +8.26% | −0.06% to +2.11% | −0.05% to +2.09% |
+| 8+1, 128 B, ordinary matrix, final parity control | +0.52% to +2.52% | +0.23% to +2.52% | −2.87% to −1.29% | −2.68% to −1.19% |
+
+An independent Linux run built separate baseline and candidate
+executables and pinned each to one logical CPU. At 8+1 and 128 B,
+qualified paired timings showed 38.60%–41.92% lower elapsed time for
+final parity recovery. The first-data-shard control ranged from a
+0.96% decrease to a 2.25% increase in that run.

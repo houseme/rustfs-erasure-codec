@@ -164,6 +164,14 @@ fn option_single_parity_workspaces_only_restore_the_requested_destination() {
             let stats = codec.runtime_profile_stats();
             assert_eq!(stats.reconstruct_entry_serial_calls, 1);
             assert_eq!(stats.reconstruct_opt_fallback_serial_calls, 1);
+            assert_eq!(
+                stats.reconstruct_data_stage_calls,
+                usize::from(missing != 8)
+            );
+            assert_eq!(
+                stats.reconstruct_parity_stage_calls,
+                usize::from(missing == 8)
+            );
         }
         let mut data_only = erased.clone();
         #[cfg(feature = "benchmark-metrics")]
@@ -206,23 +214,25 @@ fn option_single_parity_workspaces_only_restore_the_requested_destination() {
 }
 
 #[test]
-fn leading_fast_option_recovery_validates_the_suffix_before_initializing() {
+fn fast_option_recovery_validates_survivors_before_initializing_either_end() {
     let codec =
         ReedSolomon::with_options(4, 1, CodecOptions::builder().fast_one_parity(true).build())
             .unwrap();
-    for (last_len, expected) in [
-        (0, Error::EmptyShard),
-        (127, Error::IncorrectShardSize),
-        (128, Error::TooFewShardsPresent),
-    ] {
-        let mut shards = encoded(&codec, 128);
-        shards[0] = None;
-        shards[2] = None;
-        shards[4].as_mut().unwrap().truncate(last_len);
-        let before = shards.clone();
-        assert_eq!(codec.reconstruct_opt(&mut shards), Err(expected));
-        assert_eq!(codec.reconstruct_data_opt(&mut shards), Err(expected));
-        assert_eq!(shards, before);
+    for (missing, last_survivor) in [(0, 4), (4, 3)] {
+        for (last_len, expected) in [
+            (0, Error::EmptyShard),
+            (127, Error::IncorrectShardSize),
+            (128, Error::TooFewShardsPresent),
+        ] {
+            let mut shards = encoded(&codec, 128);
+            shards[missing] = None;
+            shards[2] = None;
+            shards[last_survivor].as_mut().unwrap().truncate(last_len);
+            let before = shards.clone();
+            assert_eq!(codec.reconstruct_opt(&mut shards), Err(expected));
+            assert_eq!(codec.reconstruct_data_opt(&mut shards), Err(expected));
+            assert_eq!(shards, before);
+        }
     }
 }
 

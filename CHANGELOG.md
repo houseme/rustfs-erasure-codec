@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Initialize small missing parity shards from the first data shard in serial Classic fast single-parity Option recovery.
 - Recover a missing first data shard directly in serial Classic fast single-parity Option recovery.
 - Bind the single missing shard directly in serial Classic fast single-parity Option recovery.
 - Reuse the serial Classic single-parity kernels when a parallel reconstruction call selects one job.
