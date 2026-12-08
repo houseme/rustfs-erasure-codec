@@ -214,6 +214,26 @@ fn option_single_parity_workspaces_only_restore_the_requested_destination() {
 }
 
 #[test]
+fn fast_option_recovery_matches_encoded_bytes_at_the_short_shard_boundary() {
+    let codec =
+        ReedSolomon::with_options(8, 1, CodecOptions::builder().fast_one_parity(true).build())
+            .unwrap();
+
+    for len in [1, 255, 256, 257] {
+        let complete = encoded(&codec, len);
+        for recover in [
+            ReedSolomon::reconstruct_opt,
+            ReedSolomon::reconstruct_data_opt,
+        ] {
+            let mut shards = complete.clone();
+            shards[0] = None;
+            recover(&codec, &mut shards).unwrap();
+            assert_eq!(shards, complete, "shard length {len}");
+        }
+    }
+}
+
+#[test]
 fn fast_option_recovery_validates_survivors_before_initializing_either_end() {
     let codec =
         ReedSolomon::with_options(4, 1, CodecOptions::builder().fast_one_parity(true).build())

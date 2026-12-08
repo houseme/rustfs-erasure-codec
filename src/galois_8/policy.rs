@@ -2,6 +2,8 @@
 use crate::core::{ClassicReconstructPlan, ReconstructionGoal, RuntimeParallelPolicyCache};
 
 #[cfg(feature = "std")]
+const SHORT_OPTION_RECOVERY_MAX_SHARD_BYTES: usize = 256;
+#[cfg(feature = "std")]
 const RECONSTRUCT_DATA_MIN_PARALLEL_SHARD_BYTES: usize = 512 * 1024;
 #[cfg(feature = "std")]
 const RECONSTRUCT_FULL_MIN_PARALLEL_SHARD_BYTES: usize = 256 * 1024;
@@ -499,12 +501,22 @@ impl crate::ReedSolomon<super::Field> {
         {
             return self.reconstruct_classic_opt(shards, data_only);
         }
-        // The generic serial path validates the layout before recovering the
-        // first data shard directly.
-        if data_only {
+        // Fall back to full serial validation for unusual layouts, where a
+        // length error takes precedence over insufficient survivors.
+        if (1..=SHORT_OPTION_RECOVERY_MAX_SHARD_BYTES).contains(&shard_len)
+            && shards.len() == self.total_shard_count()
+            && let [destination, survivors @ ..] = shards
+            && survivors
+                .iter()
+                .all(|shard| shard.as_ref().is_some_and(|shard| shard.len() == shard_len))
+        {
+            self.execute_short_option_recovery(destination, survivors, true, data_only);
+        } else if data_only {
             self.reconstruct_data(shards)?;
         } else {
             self.reconstruct(shards)?;
+        }
+        if !data_only {
             self.record_reconstruct_opt_fallback_serial_path();
         }
         self.record_reconstruct_entry_path(false);
@@ -539,8 +551,11 @@ impl crate::ReedSolomon<super::Field> {
                     self.record_reconstruct_opt_fallback_serial_path();
                 }
                 if self.fast_one_parity_enabled() && has_outputs {
-                    if plan.data_targets().is_empty() && plan.shape.shard_len <= 256 {
-                        self.execute_short_option_parity_recovery(shards);
+                    if plan.data_targets().is_empty()
+                        && plan.shape.shard_len <= SHORT_OPTION_RECOVERY_MAX_SHARD_BYTES
+                    {
+                        let (destination, survivors) = shards.split_last_mut().unwrap();
+                        self.execute_short_option_recovery(destination, survivors, false, false);
                         return Ok(());
                     }
                     return self.execute_classic_plan_serial(shards, plan);

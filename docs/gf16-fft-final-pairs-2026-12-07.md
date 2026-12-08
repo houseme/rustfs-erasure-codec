@@ -3001,8 +3001,8 @@ length established by the matching prefix. Malformed shard lengths
 still take precedence over a changed erasure pattern, and no shard
 length is read twice.
 
-Native paired release probes compared against `c7ba8404` with SIMD
-enabled. Each build used reusable `ShardSlot` destinations and
+Native paired release probes used SIMD and compared against the
+[baseline commit](https://github.com/houseme/rustfs-erasure-codec/commit/c7ba8404b3d71fb26d974d268fdb9516765b4fa5). Each build used reusable `ShardSlot` destinations and
 checked the restored bytes before timing. Linux x86_64 used Rust
 1.100.0 and pinned timing to one logical CPU. macOS ARM64 used Rust
 1.100.1. Each sample is the median of five 65 ms windows. The A/A and
@@ -3170,3 +3170,39 @@ executables and pinned each to one logical CPU. At 8+1 and 128 B,
 qualified paired timings showed 38.60%–41.92% lower elapsed time for
 final parity recovery. The first-data-shard control ranged from a
 0.96% decrease to a 2.25% increase in that run.
+
+## Accelerate short Classic Option erasure recovery
+
+With Classic GF8 `fast_one_parity` and serial policy, unprepared
+`reconstruct_opt` and `reconstruct_data_opt` recover the first data
+shard directly from the surviving Option slots when each shard is
+at most 256 bytes. The full count and the survivor lengths are checked
+before allocation. Both the leading-data and final-parity solvers
+accumulate 64 B and 128 B shards in a fixed-width local array and copy
+the result into the destination allocation once. AArch64 also uses a
+fixed-width array for 256 B.
+
+The release comparison used separately compiled binaries from
+`b6b1a513` and the candidate, with independent Cargo target directories
+and SIMD enabled. Linux x86_64 used Rust 1.100.0 and one pinned logical
+CPU. macOS ARM64 used Rust 1.100.1. The probe checked recovered bytes
+before timing and included clearing and allocating the missing shard
+on each call. Each sample is the median of five 75 ms windows.
+Each case required at least one stable A/A group. The table includes
+only ABBA or BAAB groups within 5% same-side elapsed and CPU drift.
+
+| Classic GF8 Option recovery | Linux x86_64 elapsed change | macOS ARM64 elapsed change |
+| --- | ---: | ---: |
+| 8+1, 128 B, first data shard missing | −63.41% to −62.35% | −61.20% to −60.72% |
+| 16+1, 128 B, first data shard missing | −65.10% to −64.14% | −67.15% to −65.21% |
+| 8+1, 128 B, first data shard missing, data-only API | −62.98% to −62.11% | −61.22% to −60.21% |
+| 8+1, 128 B, final parity shard missing | −27.40% to −24.07% | −28.64% to −25.67% |
+| 8+1, 128 B, all shards present | −17.26% to −16.11% | −0.68% |
+| 8+1, 128 B, middle data shard missing | +0.34% to +1.97% | −1.30% to +2.14% |
+| 8+1, 128 B, ordinary matrix, first data shard missing | −2.12% to +3.10% | −1.03% to +3.11% |
+| 8+1, 257 B, first data shard missing | +0.14% to +1.54% | −2.54% to +2.62% |
+
+The macOS final-parity A/A gate passed on a dedicated rerun with the
+same binaries. The macOS all-present result has one qualifying
+comparison. The larger all-present difference on Linux is an
+observation for these builds, with no attribution to the XOR kernel.

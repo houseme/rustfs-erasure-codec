@@ -627,6 +627,11 @@ missing first data shard directly after layout validation.
 Serial Classic `fast_one_parity` calls to `reconstruct_opt` can initialize
 a missing final parity shard of at most 256 B from the first data shard.
 [Final-parity Option recovery benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#recover-a-final-classic-option-parity-shard-directly)
+Serial Classic GF8 single-parity Option recovery also uses the short XOR
+path when only the first data shard is missing and shards are at most
+256 B. The first-data and final-parity paths share fixed-width XOR
+accumulation for 64 B and 128 B shards, and for 256 B on AArch64.
+[Short Option recovery benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#accelerate-short-classic-option-erasure-recovery)
 `encode_sep_par` and `encode_par` split eligible parity shards of at
 least 4 MiB across two Rayon tasks when the codec policy and active pool
 both allow two jobs.
