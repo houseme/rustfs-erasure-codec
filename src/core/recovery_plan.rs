@@ -278,18 +278,26 @@ impl<F: Field> ReedSolomon<F> {
         goal: ReconstructionGoal<'_>,
         execute: impl FnOnce(&mut [T], &ClassicReconstructPlan<F>) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        self.with_classic_reconstruction(shards, goal, false, execute)
+        self.with_classic_reconstruction(
+            shards,
+            goal,
+            |_, _| None::<fn(&mut [T], usize) -> Result<(), Error>>,
+            execute,
+        )
     }
 
     /// Keep the validated all-present path free of shape and matrix planning.
     #[inline]
-    pub(super) fn with_classic_reconstruction<T: ReconstructShard<F>>(
+    pub(crate) fn with_classic_reconstruction<T: ReconstructShard<F>, Direct>(
         &self,
         shards: &mut [T],
         goal: ReconstructionGoal<'_>,
-        allow_direct_single_parity: bool,
+        select_single_parity: impl FnOnce(usize, usize) -> Option<Direct>,
         execute: impl FnOnce(&mut [T], &ClassicReconstructPlan<F>) -> Result<(), Error>,
-    ) -> Result<(), Error> {
+    ) -> Result<(), Error>
+    where
+        Direct: FnOnce(&mut [T], usize) -> Result<(), Error>,
+    {
         if let ReconstructionGoal::Required(required) = goal
             && required.len() != self.data_shard_count()
             && required.len() != self.total_shard_count()
@@ -309,9 +317,9 @@ impl<F: Field> ReedSolomon<F> {
             );
             return Ok(());
         };
-        if allow_direct_single_parity
-            && self.fast_one_parity_enabled()
+        if self.fast_one_parity_enabled()
             && F::ORDER.is_power_of_two()
+            && let Some(direct) = select_single_parity(first_missing, state.shard_len)
         {
             for (_, length) in lengths {
                 state.observe(length)?;
@@ -319,12 +327,7 @@ impl<F: Field> ReedSolomon<F> {
             if state.number_present < self.data_shard_count() {
                 return Err(Error::TooFewShardsPresent);
             }
-            return self.execute_classic_single_parity_erasure(
-                shards,
-                goal,
-                first_missing,
-                state.shard_len,
-            );
+            return direct(shards, state.shard_len);
         }
         // Build the scoped plan in its final storage. Returning large owned
         // shapes/plans through Result needlessly moves their inline metadata.

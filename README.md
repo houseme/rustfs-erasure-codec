@@ -645,6 +645,10 @@ With Classic GF8 `fast_one_parity`, `reconstruct_opt_with_workspace_par`
 and `reconstruct_some_opt` also use short XOR for a single requested
 erasure up to 256 B when its recovery stage selects serial execution.
 [Serial fallback benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-short-xor-in-parallel-option-entry-points)
+When the serial policy is selected for a Classic GF8 single-parity
+interior erasure, the unprepared Option entries recover the missing
+data shard directly after validating shard lengths.
+[Interior erasure benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#skip-interior-classic-option-recovery-plans)
 `encode_sep_par` and `encode_par` split eligible parity shards of at
 least 4 MiB across two Rayon tasks when the codec policy and active pool
 both allow two jobs.
