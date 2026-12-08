@@ -610,6 +610,10 @@ Classic reconstruction workspaces compare each reused shard with its
 prepared length or erasure, and validate the remaining lengths in order
 if a shard differs.
 [Classic workspace validation benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#match-prepared-classic-workspace-layouts-directly)
+Workspaces can be reused across independently constructed codecs with the
+same effective format. Format comparison checks their matrix coefficients
+as one row-major slice.
+[Workspace format comparison benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#compare-workspace-format-coefficients-contiguously)
 `encode_sep_par` and `encode_par` split eligible parity shards of at
 least 4 MiB across two Rayon tasks when the codec policy and active pool
 both allow two jobs.

@@ -105,6 +105,13 @@ fn calc_matrix_row_start_end(col_count: usize, row: usize) -> (usize, usize) {
 }
 
 impl<F: Field> Matrix<F> {
+    #[inline(never)]
+    pub(crate) fn same_coefficients(&self, other: &Self) -> bool {
+        self.row_count == other.row_count
+            && self.col_count == other.col_count
+            && self.data.as_slice() == other.data.as_slice()
+    }
+
     /// Storage charged while the matrix value is retained behind an Arc.
     /// Inline elements are part of Self even when the backing array spills.
     pub(crate) fn retained_bytes(&self) -> usize {

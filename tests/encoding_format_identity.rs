@@ -1,5 +1,5 @@
 use rustfs_erasure_codec::{
-    CodecFamily, CodecOptions, ENCODING_FORMAT_VERSION, Field, LeopardMode, MatrixMode,
+    CodecFamily, CodecOptions, ENCODING_FORMAT_VERSION, Error, Field, LeopardMode, MatrixMode,
     ReedSolomon, galois_8, galois_16,
 };
 use std::cell::Cell;
@@ -382,6 +382,40 @@ fn reconstruction_workspace_uses_the_same_shared_effective_format() {
         missing.into_iter().map(Option::unwrap).collect::<Vec<_>>(),
         complete
     );
+}
+
+#[test]
+fn reconstruction_workspace_reports_format_errors_before_touching_shards() {
+    let source = galois_8::ReedSolomon::new(4, 2).unwrap();
+    let mut complete: Vec<_> = encoded(&source).into_iter().map(Some).collect();
+    complete[0] = None;
+    let workspace = source.prepare_reconstruct_workspace(&complete).unwrap();
+    for (data, parity, expected) in [
+        (5, 1, Error::TooFewDataShards),
+        (3, 3, Error::TooManyDataShards),
+        (4, 3, Error::TooFewParityShards),
+        (4, 1, Error::TooManyParityShards),
+    ] {
+        let codec = galois_8::ReedSolomon::new(data, parity).unwrap();
+        let mut shards = vec![None::<Vec<u8>>; data + parity];
+        assert_eq!(
+            codec.reconstruct_with_workspace(&mut shards, &workspace),
+            Err(expected)
+        );
+        assert!(shards.iter().all(Option::is_none));
+    }
+
+    let mut rows = parity_rows(&source);
+    rows[1][3] ^= 1;
+    let changed =
+        galois_8::ReedSolomon::with_custom_matrix(4, 2, &rows, CodecOptions::default()).unwrap();
+    let original = complete.clone();
+    assert_ne!(changed.encoding_format(), workspace.encoding_format());
+    assert_eq!(
+        changed.reconstruct_with_workspace(&mut complete, &workspace),
+        Err(Error::InvalidCustomMatrix)
+    );
+    assert_eq!(complete, original);
 }
 
 #[test]

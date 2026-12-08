@@ -3020,3 +3020,32 @@ same-side ABBA or BAAB drift limit was 5%.
 The Linux cases had three to four qualifying A/A groups and five to
 six qualifying candidate comparisons. The macOS cases had one to four
 qualifying A/A groups and two to six qualifying candidate comparisons.
+
+## Compare workspace format coefficients contiguously
+
+Equivalent codecs can reuse the same Classic reconstruction workspace.
+When their encoding matrices are independently allocated, format equality
+checks the matrix dimensions and compares the row-major coefficients as
+one slice. Shared matrices still use pointer identity. The workspace
+reports dimension-specific errors before checking coefficients.
+
+Native paired release probes compared against `9b7d710c` with SIMD enabled.
+Each build used reusable `ShardSlot` buffers and verified the recovered
+bytes before timing. For independently built codecs, a separate codec with
+the same settings prepared the workspace. Linux x86_64 used Rust 1.100.0
+with one logical CPU pinned. macOS ARM64 used Rust 1.100.1. Samples are the
+median of five 65 ms windows. A/A and same-side ABBA or BAAB drift must
+remain within 5%.
+
+| Classic serial reconstruction | Linux elapsed change | Linux CPU change | macOS elapsed change | macOS CPU change |
+| --- | ---: | ---: | ---: | ---: |
+| 32+1, independent equivalent codec, all present, 128 B | −62.74% to −59.87% | −62.74% to −59.87% | −49.63% to −43.84% | −49.64% to −43.88% |
+| 8+1, independent equivalent codec, data missing, 128 B | −6.32% to −4.40% | −6.31% to −4.40% | −22.88% to −19.04% | −22.85% to −19.00% |
+| 128+1, independent equivalent codec, data missing, 128 B | −12.96% to −11.04% | −12.96% to −11.04% | −9.41% to −7.66% | −9.51% to −8.06% |
+| 8+1, shared format, data missing, 128 B | +0.45% to +2.89% | +0.45% to +2.89% | −0.84% to +1.47% | −0.85% to +0.76% |
+| 32+1, shared format, data missing, 128 B | −6.28% to −4.84% | −6.28% to −4.84% | +1.78% to +7.08% | +2.03% to +8.06% |
+| 8+1, no workspace, data missing, 64 B | −2.50% to −1.60% | −2.50% to −1.60% | −2.04% to +1.04% | −2.14% to +0.97% |
+
+Linux had two to four qualifying A/A groups per case, and all six
+candidate comparisons qualified for each case. On macOS, two to four
+A/A groups and three to six candidate comparisons qualified per case.

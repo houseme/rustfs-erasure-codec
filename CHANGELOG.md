@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Compare independently constructed Classic workspace formats using one contiguous coefficient slice.
 - Validate matching Classic workspace layouts directly against their prepared lengths and erasures.
 - Validate the first Classic shard length once before scanning the present prefix.
 - Recover one Classic fast single-parity erasure after layout validation without building a scoped plan.

@@ -56,10 +56,7 @@ impl<F: Field> PartialEq for EncodingFormat<F> {
             && self.parity_shards == other.parity_shards
             && self.family == other.family
             && (Arc::ptr_eq(&self.matrix, &other.matrix)
-                || (self.matrix.row_count() == other.matrix.row_count()
-                    && self.matrix.col_count() == other.matrix.col_count()
-                    && (0..self.matrix.row_count())
-                        .all(|row| self.matrix.get_row(row) == other.matrix.get_row(row))))
+                || self.matrix.same_coefficients(&other.matrix))
     }
 }
 
