@@ -181,9 +181,7 @@ impl ReedSolomon<crate::galois_8::Field> {
             return Ok(());
         }
 
-        if self.fast_one_parity_enabled()
-            && plan.shape.shard_len <= SHORT_OPTION_RECOVERY_MAX_SHARD_BYTES
-        {
+        if self.fast_one_parity_enabled() {
             let policy = if plan.data_targets().is_empty() {
                 parity_policy
             } else {

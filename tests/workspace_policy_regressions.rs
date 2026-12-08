@@ -264,12 +264,12 @@ fn option_single_parity_workspaces_only_restore_the_requested_destination() {
 }
 
 #[test]
-fn fast_option_recovery_matches_encoded_bytes_at_the_short_shard_boundary() {
+fn fast_option_recovery_matches_encoded_bytes_across_serial_fallback_sizes() {
     let codec =
         ReedSolomon::with_options(8, 1, CodecOptions::builder().fast_one_parity(true).build())
             .unwrap();
 
-    for len in [1, 255, 256, 257] {
+    for len in [1, 255, 256, 257, 4 * 1024] {
         let complete = encoded(&codec, len);
         for missing in [0, 4, codec.data_shard_count()] {
             let mut erased = complete.clone();
