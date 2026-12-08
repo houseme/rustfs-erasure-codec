@@ -783,7 +783,7 @@ name = "rse-release-compatibility"
 version = "0.0.0"
 dependencies = [
  "rustfs-erasure-codec 9.0.0",
- "rustfs-erasure-codec 9.1.0",
+ "rustfs-erasure-codec 9.2.0",
 ]
 
 [[package]]
@@ -803,7 +803,7 @@ dependencies = [
 
 [[package]]
 name = "rustfs-erasure-codec"
-version = "9.1.0"
+version = "9.2.0"
 dependencies = [
  "cfg_aliases",
  "criterion",
@@ -822,14 +822,14 @@ name = "rustfs-erasure-codec-fuzz"
 version = "0.0.1"
 dependencies = [
  "libfuzzer-sys",
- "rustfs-erasure-codec 9.1.0",
+ "rustfs-erasure-codec 9.2.0",
 ]
 
 [[package]]
 name = "rustfs-erasure-codec-wasm"
 version = "0.2.5"
 dependencies = [
- "rustfs-erasure-codec 9.1.0",
+ "rustfs-erasure-codec 9.2.0",
  "wasm-bindgen",
 ]
 
