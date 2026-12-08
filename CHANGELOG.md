@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Validate matching Classic workspace layouts directly against their prepared lengths and erasures.
 - Validate the first Classic shard length once before scanning the present prefix.
 - Recover one Classic fast single-parity erasure after layout validation without building a scoped plan.
 - Borrow the single Classic fast single-parity recovery destination directly during serial recovery.

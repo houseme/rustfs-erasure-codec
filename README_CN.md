@@ -463,6 +463,8 @@ Classic GF8 单校验分片在 4–16 个数据分片、每片 64–256 B 的布
 [Classic 无需准备工作区的单校验分片恢复基准](docs/gf16-fft-final-pairs-2026-12-07.md#recover-a-single-classic-erasure-directly-after-validation)
 Classic 重建先验证首个分片的长度，再用该长度检查首个缺片之前的其余分片。
 [Classic 齐备分片扫描基准](docs/gf16-fft-final-pairs-2026-12-07.md#compare-present-shard-lengths-against-one-validated-length)
+复用 Classic 重建工作区时，逐片对照预备长度和缺片位置。发现差异后按顺序校验其余分片长度。
+[Classic 工作区校验基准](docs/gf16-fft-final-pairs-2026-12-07.md#match-prepared-classic-workspace-layouts-directly)
 `encode_sep_par` 和 `encode_par` 在分片至少为 4 MiB、满足上述条件且编码器策略与当前 Rayon 池均允许两个任务时，
 将校验分片分成两个区间处理。
 [Classic 并行 XOR 基准](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-large-classic-single-parity-xor)

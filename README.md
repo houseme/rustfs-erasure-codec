@@ -606,6 +606,10 @@ single erasure directly after layout validation.
 Classic reconstruction establishes the shard length once before scanning
 the remaining present prefix.
 [Classic present-prefix benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#compare-present-shard-lengths-against-one-validated-length)
+Classic reconstruction workspaces compare each reused shard with its
+prepared length or erasure, and validate the remaining lengths in order
+if a shard differs.
+[Classic workspace validation benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#match-prepared-classic-workspace-layouts-directly)
 `encode_sep_par` and `encode_par` split eligible parity shards of at
 least 4 MiB across two Rayon tasks when the codec policy and active pool
 both allow two jobs.

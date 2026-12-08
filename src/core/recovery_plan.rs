@@ -270,20 +270,6 @@ impl<F: Field> ReedSolomon<F> {
         Ok(())
     }
 
-    #[inline]
-    fn scan_classic_reconstruct_shape(
-        &self,
-        lengths: impl ExactSizeIterator<Item = Option<usize>>,
-        mut observe: impl FnMut(usize, bool),
-    ) -> Result<(usize, usize), Error> {
-        self.validate_classic_shard_count(lengths.len())?;
-        let mut state = ClassicShardLengths::default();
-        for (index, length) in lengths.enumerate() {
-            observe(index, state.observe(length)?);
-        }
-        Ok((state.shard_len, state.number_present))
-    }
-
     #[cfg(feature = "std")]
     #[inline]
     pub(crate) fn with_classic_reconstruct_plan<T: ReconstructShard<F>>(
@@ -443,24 +429,69 @@ impl<F: Field> ReedSolomon<F> {
     }
 
     /// Reusing a plan validates the layout without allocating new index lists.
+    #[inline(never)]
     pub(crate) fn validate_classic_plan_layout(
         &self,
         lengths: impl ExactSizeIterator<Item = Option<usize>>,
         expected: &ClassicReconstructShape,
     ) -> Result<(), Error> {
-        let mut missing = expected.invalid_indices.iter().copied().peekable();
-        let mut same_pattern = true;
-        let (shard_len, _) = self.scan_classic_reconstruct_shape(lengths, |index, present| {
-            let was_missing = missing.peek() == Some(&index);
+        self.validate_classic_shard_count(lengths.len())?;
+        let mut missing = expected.invalid_indices.as_slice();
+        let mut next_missing = missing.first().copied().unwrap_or(usize::MAX);
+        let mut lengths = lengths.enumerate();
+        while let Some((index, length)) = lengths.next() {
+            let was_missing = index == next_missing;
+            if length != (!was_missing).then_some(expected.shard_len) {
+                // Only the already matched live shards establish the observed
+                // length. An initial run of missing shards has no length yet.
+                let matched_erasures = expected.invalid_indices.len() - missing.len();
+                let matched_length = if index > matched_erasures {
+                    expected.shard_len
+                } else {
+                    0
+                };
+                return Self::validate_changed_classic_plan_layout(
+                    core::iter::once((index, length)).chain(lengths),
+                    missing,
+                    matched_length,
+                    expected.shard_len,
+                );
+            }
             if was_missing {
-                missing.next();
+                missing = &missing[1..];
+                next_missing = missing.first().copied().unwrap_or(usize::MAX);
+            }
+        }
+        Ok(())
+    }
+
+    /// Check malformed survivor lengths before reporting a pattern mismatch.
+    /// The matching prefix has already been validated.
+    #[cold]
+    #[inline(never)]
+    fn validate_changed_classic_plan_layout(
+        lengths: impl Iterator<Item = (usize, Option<usize>)>,
+        mut missing: &[usize],
+        matched_length: usize,
+        shard_len: usize,
+    ) -> Result<(), Error> {
+        let mut state = ClassicShardLengths {
+            shard_len: matched_length,
+            number_present: 0,
+        };
+        let mut same_pattern = true;
+        for (index, length) in lengths {
+            let present = state.observe(length)?;
+            let was_missing = missing.first() == Some(&index);
+            if was_missing {
+                missing = &missing[1..];
             }
             same_pattern &= present != was_missing;
-        })?;
+        }
         if !same_pattern {
             return Err(Error::InvalidShardFlags);
         }
-        if shard_len != expected.shard_len {
+        if state.shard_len != shard_len {
             return Err(Error::IncorrectShardSize);
         }
         Ok(())

@@ -1174,6 +1174,64 @@ fn fast_single_parity_checks_late_survivor_views_before_initializing() {
 }
 
 #[test]
+fn reused_workspace_checks_lengths_before_reporting_a_changed_pattern() {
+    let codec = ReedSolomon::new(4, 2).unwrap();
+    let mut planned = encoded(&codec, 65);
+    planned[..2].fill(None);
+    let workspace = codec.prepare_reconstruct_workspace(&planned).unwrap();
+    for (lengths, expected, checked) in [
+        (
+            [None, None, Some(64), Some(64), Some(64), Some(64)],
+            Error::IncorrectShardSize,
+            6,
+        ),
+        (
+            [None, Some(64), None, Some(64), Some(64), Some(64)],
+            Error::InvalidShardFlags,
+            6,
+        ),
+        (
+            [None, None, Some(65), None, Some(64), Some(65)],
+            Error::IncorrectShardSize,
+            5,
+        ),
+        (
+            [None, Some(65), Some(65), Some(65), Some(65), Some(0)],
+            Error::EmptyShard,
+            6,
+        ),
+        (
+            [Some(0), None, Some(65), Some(65), Some(65), Some(65)],
+            Error::EmptyShard,
+            1,
+        ),
+        ([None; 6], Error::InvalidShardFlags, 6),
+    ] {
+        let original: Vec<_> = lengths
+            .into_iter()
+            .map(|length| length.map(|len| vec![0xa5; len]))
+            .collect();
+        let mut shards: Vec<_> = original
+            .iter()
+            .cloned()
+            .map(|data| LengthCountedShard {
+                data,
+                length_reads: core::cell::Cell::new(0),
+                bound_len: None,
+            })
+            .collect();
+        assert_eq!(
+            codec.reconstruct_with_workspace(&mut shards, &workspace),
+            Err(expected)
+        );
+        for (index, (shard, original)) in shards.iter().zip(&original).enumerate() {
+            assert_eq!(&shard.data, original);
+            assert_eq!(shard.length_reads.get(), usize::from(index < checked));
+        }
+    }
+}
+
+#[test]
 fn later_invalid_lengths_take_priority_over_insufficient_survivors_without_publication() {
     for codec in [
         ReedSolomon::new(4, 2).unwrap(),
