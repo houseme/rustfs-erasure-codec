@@ -649,6 +649,7 @@ When the serial policy is selected for a Classic GF8 single-parity
 interior erasure, the unprepared Option entries recover the missing
 data shard directly after validating shard lengths.
 [Interior erasure benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#skip-interior-classic-option-recovery-plans)
+[Combined Classic recovery results against the previous main](docs/gf16-fft-final-pairs-2026-12-07.md#validate-combined-classic-option-recovery)
 `encode_sep_par` and `encode_par` split eligible parity shards of at
 least 4 MiB across two Rayon tasks when the codec policy and active pool
 both allow two jobs.
