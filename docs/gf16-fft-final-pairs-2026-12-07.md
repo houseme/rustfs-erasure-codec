@@ -2848,3 +2848,35 @@ On macOS each case had at least one qualifying A/A group, and two to
 six candidate comparisons passed both elapsed and CPU drift checks.
 On Linux each case had at least three qualifying A/A groups, and four
 to six candidate comparisons passed both checks.
+
+## Reuse the parity row in Classic single-parity plans
+
+A valid Classic `fast_one_parity` layout can have only one missing
+shard. For characteristic-two fields, the coefficients for recovering
+missing data are the same all-ones row already stored in the encoding
+matrix. Scoped recovery, workspaces, and streams borrow that row after
+validating the layout. This path skips inverse construction, lookup,
+and insertion even when the inverse cache is enabled.
+
+Native paired release probes compared against `d815c05b` with SIMD
+enabled. Each build called serial `reconstruct` on a reusable `ShardSlot`
+destination and checked the result byte for byte before timing. Warm
+cases reused the same erasure pattern with the baseline cache enabled.
+Uncached cases disabled the cache on both builds. Linux x86_64 used
+Rust 1.100.0 with affinity to one logical CPU, and macOS ARM64 used
+Rust 1.100.1. Each sample is the median of five 65 ms windows. The A/A
+baseline and same-side ABBA or BAAB drift limit was 5%.
+
+| Classic serial recovery | Linux elapsed change | Linux CPU change | macOS elapsed change | macOS CPU change |
+| --- | ---: | ---: | ---: | ---: |
+| 8+1 data, 128 B, warm | −28.01% to −27.48% | −28.01% to −27.50% | −12.65% to −10.39% | −12.64% to −10.08% |
+| 8+1 data, 128 B, uncached | −39.79% to −39.41% | −39.79% to −39.41% | −44.98% to −43.91% | −44.96% to −43.91% |
+| 32+1 data, 128 B, uncached | −29.93% to −29.02% | −29.93% to −29.02% | −31.15% to −28.62% | −31.14% to −28.69% |
+| 8+1 data, 4 KiB, warm | −7.04% to −6.41% | −7.03% to −6.40% | −3.09% to +1.50% | −3.01% to +1.27% |
+| 8+1 parity, 128 B, warm control | −0.40% to −0.18% | −0.41% to −0.18% | −7.86% to −4.40% | −7.63% to −4.37% |
+| 8+1 ordinary matrix data, 128 B, warm control | +0.45% to +0.65% | +0.46% to +0.65% | +1.98% to +2.15% | +1.40% to +1.92% |
+
+On Linux all six comparisons per case passed both checks. On macOS
+each case had at least two qualifying A/A groups and two to six
+qualifying candidate comparisons. The ordinary matrix control retains
+its inverse-based plan and records a small slowdown in this probe.

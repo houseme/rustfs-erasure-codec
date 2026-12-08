@@ -216,8 +216,8 @@ for _ in 0..3 {
 }
 ```
 
-`ReconstructWorkspace<F>` retains the format and inverse independently of the
-codec cache. Reuse requires matching counts, effective matrix, missing pattern
+`ReconstructWorkspace<F>` retains the format and any required inverse
+independently of the codec cache. Reuse requires matching counts, effective matrix, missing pattern
 and length, checked before every execution. Prepare it again when the layout
 changes. It owns no payload buffers; `ShardSlot` retains those separately. The
 existing GF8 `OptionVecReconstructWorkspace` name is an alias, and its option-vector
@@ -590,6 +590,9 @@ parity shard under the same conditions.
 Parallel reconstruction uses blocked XOR for eligible shards of at least
 4 MiB. The reconstruction policy and active pool bound the number of tasks.
 [Parallel Classic recovery benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-blocked-xor-for-classic-single-parity-recovery)
+In characteristic-two fields, Classic `fast_one_parity` data recovery
+borrows the all-ones parity row and skips inverse construction and lookup.
+[Classic single-parity planning benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-the-parity-row-in-classic-single-parity-plans)
 `encode_sep_par` and `encode_par` split eligible parity shards of at
 least 4 MiB across two Rayon tasks when the codec policy and active pool
 both allow two jobs.

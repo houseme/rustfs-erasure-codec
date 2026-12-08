@@ -423,7 +423,7 @@ impl<F: Field> ReedSolomon<F> {
         if !plan.has_outputs() {
             return Ok(());
         }
-        let data_rows = plan.data_rows();
+        let data_rows = plan.data_rows(self);
         let data_target_count = plan.data_targets().len();
         let parity_target_count = plan.parity_targets().len();
         let mut data_destinations: SmallVec<[&mut T; 32]> =
@@ -623,8 +623,8 @@ impl<F: Field> ReedSolomon<F> {
 
     /// Prepare an owned plan for repeated full Classic reconstruction.
     ///
-    /// The plan retains the inverse even when the inversion cache is disabled
-    /// or evicts its entry. It can be used with any [`ReconstructShard`] having
+    /// The plan retains any required inverse even when the inversion cache is
+    /// disabled or evicts its entry. It can be used with any [`ReconstructShard`] having
     /// the same missing pattern and length, including caller-owned
     /// [`crate::ShardSlot`] buffers. It does not borrow the input shards.
     /// Leopard families return [`Error::UnsupportedCodecFamily`].

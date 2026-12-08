@@ -72,8 +72,8 @@ impl ClassicReconstructShape {
 }
 
 /// Matrix planning is completed before any missing destination is initialized.
-/// The inverse is retained independently of the codec cache for workspace and
-/// stream reuse. A parity-only operation borrows encoding rows directly.
+/// Plans retain inverses independently of the cache, or borrow encoding
+/// coefficients when an inverse is unnecessary.
 pub(crate) struct ClassicReconstructPlan<F: Field> {
     pub(crate) shape: ClassicReconstructShape,
     // Complete requests borrow the ordered missing indices from shape.
@@ -83,13 +83,19 @@ pub(crate) struct ClassicReconstructPlan<F: Field> {
     data_target_count: usize,
     pub(crate) data_only: bool,
     pub(crate) direct_parity: bool,
-    decode_matrix: Option<DecodeMatrix<F>>,
+    coefficients: ClassicRecoveryCoefficients<F>,
     parity_decode_rows: SmallVec<[SmallVec<[F::Elem; 32]>; 4]>,
 }
 
+enum ClassicRecoveryCoefficients<F: Field> {
+    None,
+    SingleParity,
+    Inverse(DecodeMatrix<F>),
+}
+
 /// A bounded range of the plan's data rows followed by its parity rows.
-/// The plan owns every coefficient; execution only borrows it, without building
-/// a second table of slice references for either stage or their combination.
+/// Execution borrows the rows from the plan or the encoding matrix without
+/// building another table of slice references.
 #[cfg(feature = "std")]
 pub(crate) struct ClassicReconstructRows<'a, F: Field> {
     plan: &'a ClassicReconstructPlan<F>,
@@ -129,10 +135,7 @@ impl<F: Field> crate::matrix::MatrixRows<F::Elem> for ClassicReconstructRows<'_,
         if index < data_targets.len() {
             return self
                 .plan
-                .decode_matrix
-                .as_ref()
-                .expect("requested missing data requires an inverse")
-                .missing_row(data_targets[index]);
+                .data_row(self.encoding_matrix, data_targets[index]);
         }
         let index = index - data_targets.len();
         if self.plan.direct_parity {
@@ -152,7 +155,7 @@ impl<F: Field> ClassicReconstructPlan<F> {
             data_target_count: 0,
             data_only: matches!(goal, ReconstructionGoal::Data),
             direct_parity: false,
-            decode_matrix: None,
+            coefficients: ClassicRecoveryCoefficients::None,
             parity_decode_rows: SmallVec::new(),
         }
     }
@@ -184,12 +187,10 @@ impl<F: Field> ClassicReconstructPlan<F> {
         &'a self,
         codec: &'a ReedSolomon<F>,
     ) -> ClassicReconstructRows<'a, F> {
-        // Preserve the inverse invariant check before destinations are touched.
-        if !self.data_targets().is_empty() {
-            self.decode_matrix
-                .as_ref()
-                .expect("requested missing data requires an inverse");
-        }
+        assert!(
+            self.data_targets().is_empty()
+                || !matches!(self.coefficients, ClassicRecoveryCoefficients::None)
+        );
         ClassicReconstructRows {
             plan: self,
             encoding_matrix: codec.encoding_format().matrix(),
@@ -198,13 +199,26 @@ impl<F: Field> ClassicReconstructPlan<F> {
         }
     }
 
-    pub(crate) fn data_rows(&self) -> impl ExactSizeIterator<Item = &[F::Elem]> {
-        self.data_targets().iter().map(|&index| {
-            self.decode_matrix
-                .as_ref()
-                .expect("requested missing data requires an inverse")
-                .missing_row(index)
-        })
+    fn data_row<'a>(&'a self, encoding_matrix: &'a Matrix<F>, index: usize) -> &'a [F::Elem] {
+        match &self.coefficients {
+            ClassicRecoveryCoefficients::None => {
+                unreachable!("requested missing data requires recovery coefficients")
+            }
+            ClassicRecoveryCoefficients::SingleParity => {
+                encoding_matrix.get_row(encoding_matrix.row_count() - 1)
+            }
+            ClassicRecoveryCoefficients::Inverse(inverse) => inverse.missing_row(index),
+        }
+    }
+
+    pub(crate) fn data_rows<'a>(
+        &'a self,
+        codec: &'a ReedSolomon<F>,
+    ) -> impl ExactSizeIterator<Item = &'a [F::Elem]> {
+        let matrix = codec.encoding_format().matrix();
+        self.data_targets()
+            .iter()
+            .map(move |&index| self.data_row(matrix, index))
     }
 
     pub(crate) fn parity_rows<'a>(
@@ -470,21 +484,26 @@ impl<F: Field> ReedSolomon<F> {
         }
         // Selecting requested missing outputs first makes an empty request a
         // validated no-op even when the unused survivor matrix is singular.
-        let needs_inverse = !missing_data.is_empty()
+        let needs_coefficients = !missing_data.is_empty()
             && (!plan.data_targets().is_empty() || !plan.parity_targets().is_empty());
-        plan.decode_matrix = if needs_inverse {
-            Some(self.get_data_decode_matrix(&shape.valid_indices, &shape.invalid_indices)?)
-        } else {
-            None
-        };
+        if needs_coefficients {
+            plan.coefficients = if self.fast_one_parity_enabled() && F::ORDER.is_power_of_two() {
+                // Quorum leaves exactly one erasure. In characteristic two,
+                // the all-ones parity equation solves for it in survivor order.
+                ClassicRecoveryCoefficients::SingleParity
+            } else {
+                ClassicRecoveryCoefficients::Inverse(
+                    self.get_data_decode_matrix(&shape.valid_indices, &shape.invalid_indices)?,
+                )
+            };
+        }
         plan.direct_parity = matches!(goal, ReconstructionGoal::Required(_))
             && !missing_data.is_empty()
             && !plan.parity_targets().is_empty();
         if plan.direct_parity {
-            let inverse = plan
-                .decode_matrix
-                .as_ref()
-                .expect("missing data needs an inverse");
+            let ClassicRecoveryCoefficients::Inverse(inverse) = &plan.coefficients else {
+                unreachable!("composed parity requires an inverse");
+            };
             // Borrow these fields separately while filling the independent rows.
             let targets = plan
                 .selected_targets

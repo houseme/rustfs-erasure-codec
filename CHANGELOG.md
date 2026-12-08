@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Skip inverse construction and lookup for Classic fast single-parity data recovery.
 - Reuse blocked XOR for parallel Classic single-parity recovery of shards at least 4 MiB.
 - Use blocked XOR for serial Classic single-parity recovery of eligible large shards.
 - Stop remaining Classic XOR verification tiles after a parity mismatch.

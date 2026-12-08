@@ -32,6 +32,17 @@ fn assert_single_parity_consistency(codec: &ReedSolomon) {
             full
         );
     }
+    // A plan built by the fast codec also works with an equivalent encoding
+    // format whose runtime options use the ordinary matrix path.
+    let ordinary =
+        ReedSolomon::with_custom_matrix(4, 1, &[vec![1; 4]], CodecOptions::default()).unwrap();
+    let mut missing: Vec<_> = full.iter().cloned().map(Some).collect();
+    missing[1] = None;
+    let plan = codec.prepare_reconstruct_workspace(&missing).unwrap();
+    ordinary
+        .reconstruct_with_workspace(&mut missing, &plan)
+        .unwrap();
+    assert_eq!(missing[1].as_deref(), Some(full[1].as_slice()));
 
     let mut incremental = vec![vec![0; 256]];
     for (index, shard) in data.iter().enumerate() {

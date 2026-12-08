@@ -66,7 +66,7 @@ fn compare_composed_rows<F: Field>(codec: &ReedSolomon<F>, present: &[usize]) {
                         .collect();
                     let rows: Vec<_> = plan.parity_rows(codec).collect();
                     assert_eq!(rows, [expected.as_slice()], "present={present:?}");
-                    for (&index, row) in plan.data_targets().iter().zip(plan.data_rows()) {
+                    for (&index, row) in plan.data_targets().iter().zip(plan.data_rows(codec)) {
                         assert_eq!(row, inverse.get_row(index));
                     }
                     inverse
@@ -100,6 +100,45 @@ fn all_small<F: Field>() {
             }
         }
     }
+}
+
+#[test]
+fn single_parity_data_plans_borrow_the_encoding_row() {
+    fn check<F: Field>() {
+        let codec = ReedSolomon::<F>::with_options(
+            4,
+            1,
+            CodecOptions::builder().fast_one_parity(true).build(),
+        )
+        .unwrap();
+        let parity = codec.encoding_format().matrix().get_row(4);
+        for erased in 0..4 {
+            let present: Vec<_> = (0..5).filter(|&index| index != erased).collect();
+            let layout = shape(4, 5, &present);
+            let mut required = [false; 5];
+            required[erased] = true;
+            for goal in [
+                ReconstructionGoal::All,
+                ReconstructionGoal::Data,
+                ReconstructionGoal::Required(&required),
+            ] {
+                let plan = codec
+                    .prepare_classic_reconstruct_plan(layout.clone(), goal)
+                    .unwrap();
+                assert!(matches!(
+                    plan.coefficients,
+                    ClassicRecoveryCoefficients::SingleParity
+                ));
+                assert_eq!(plan.data_targets(), &[erased]);
+                let row = plan.data_rows(&codec).next().unwrap();
+                assert!(core::ptr::eq(row, parity));
+            }
+        }
+        assert_eq!(codec.reconstruction_cache_memory().entries, 0);
+    }
+
+    check::<galois_8::Field>();
+    check::<galois_16::Field>();
 }
 
 #[test]

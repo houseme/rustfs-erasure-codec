@@ -176,7 +176,7 @@ rs.reconstruct_opt_with_workspace(&mut missing, &workspace).unwrap();
 泛型 Classic 恢复可通过 `prepare_reconstruct_workspace(...)` 准备完整计划，
 通过 `prepare_reconstruct_data_workspace(...)` 准备数据恢复计划，或通过
 `prepare_reconstruct_some_workspace(...)` 固定所需输出。统一使用
-`reconstruct_with_workspace(...)` 复用格式、缺失布局、逆矩阵及组合 parity 行，
+`reconstruct_with_workspace(...)` 复用格式、缺失布局及所需的逆矩阵或组合校验行，
 支持 tower GF16、`ShardSlot` 和 no_std。计划拥有所需目标，后续修改 required mask
 不会改变计划；可通过 `data_targets()` / `parity_targets()` 查询排序后的输出。每次执行前仍检查
 分片数量、有效矩阵、缺失位置和长度；布局变化后需重新准备。计划不持有调用者
@@ -452,6 +452,8 @@ x86_64 和 AArch64 上，Classic 启用 `fast_one_parity`、布局含 4–16 个
 [Classic 单校验分片重建基准](docs/gf16-fft-final-pairs-2026-12-07.md#use-blocked-xor-for-classic-single-parity-recovery)
 并行重建对符合条件且至少 4 MiB 的分片也按块计算 XOR，任务数受重建策略和当前 Rayon 池容量约束。
 [Classic 并行重建基准](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-blocked-xor-for-classic-single-parity-recovery)
+在特征为 2 的有限域中，Classic `fast_one_parity` 恢复数据分片时直接使用全 1 校验行，跳过逆矩阵构建和查找。
+[Classic 单校验分片重建计划基准](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-the-parity-row-in-classic-single-parity-plans)
 `encode_sep_par` 和 `encode_par` 在分片至少为 4 MiB、满足上述条件且编码器策略与当前 Rayon 池均允许两个任务时，
 将校验分片分成两个区间处理。
 [Classic 并行 XOR 基准](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-large-classic-single-parity-xor)
