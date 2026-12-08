@@ -3403,3 +3403,44 @@ and checking short all-present layouts before plan dispatch addressed
 those regressions. The macOS 128 B middle-data result uses a qualifying
 rerun. The 4 MiB workload verified exact recovered bytes on both hosts,
 and its timing did not qualify.
+
+## Validate combined Classic Option recovery
+
+The combined candidate uses the direct Classic GF8 single-parity
+executor for one-job Option recovery and avoids scoped plans for eligible
+unprepared interior erasures. Short all-present layouts validate each
+shard length before returning. Short XOR recovery inlines the binding
+of survivor slices around the missing shard at its callers.
+
+The baseline is `31373a73`. Both release binaries were built independently
+with SIMD and matching dependency locks. The probe checked exact restored
+bytes before timing. It cleared and allocated the missing slot inside the
+timed calls and prepared workspace plans outside them. Small Linux cases
+ran pinned to one logical CPU. The 4 MiB parallel control used four eligible
+CPUs on Linux and four Rayon threads on both platforms. Each sample is the
+median of five 75 ms windows. The table includes only runs with an A/A group
+and ABBA or BAAB comparisons within the 5% elapsed and CPU drift limit.
+
+| Classic GF8 Option recovery | Linux x86_64 elapsed change | macOS ARM64 elapsed change |
+| --- | ---: | ---: |
+| 8+1, 128 B, middle data shard missing | −16.75% to −14.90% | −22.51% to −18.22% |
+| 16+1, 128 B, middle data shard missing | −10.58% to −8.39% | −18.23% to −16.71% |
+| 8+1, 257 B, middle data shard missing | Drift check inconclusive | Drift check inconclusive |
+| 8+1, 128 B, all shards present | −33.69% | −35.54% |
+| 8+1, 257 B, prepared workspace, one-job policy | Drift check inconclusive | −26.04% |
+| 8+1, 4 KiB, prepared workspace, one-job policy | −9.11% to −5.88% | −8.60% to −5.77% |
+| 8+1, 128 B, serial prepared workspace control | −3.92% to −2.26% | Drift check inconclusive |
+| 8+1, 128 B, ordinary-matrix control | −0.56% to +4.21% | +0.64% |
+| 8+1, 4 MiB, parallel-policy control | −0.70% to +24.15% | Drift check inconclusive |
+
+On macOS, the serial prepared workspace comparison against the old
+main had no qualifying A/A group. A separate comparison against
+`7dc92830`, with the survivor-binding change as the runtime difference,
+passed the drift checks and reduced elapsed time by 1.59% to 2.46%
+for 8+1 and 128 B.
+
+The Linux 4 MiB parallel comparison initially ranged from +1.11% to
++24.15% across two qualifying comparisons. A dedicated rerun with a
+different set of four pinned CPUs ranged from −0.70% to +1.35%.
+The initial slowdown did not reproduce in the rerun. macOS checked
+the exact recovered bytes for this size, and timing did not qualify.

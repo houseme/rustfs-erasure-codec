@@ -178,7 +178,7 @@ impl ReedSolomon<crate::galois_8::Field> {
         Ok(())
     }
 
-    #[inline(never)]
+    #[inline]
     pub(crate) fn execute_short_option_erasure(
         &self,
         shards: &mut [Option<Vec<u8>>],
