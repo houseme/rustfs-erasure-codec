@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Skip recovery plan construction for a missing final parity shard in serial Classic GF8 Option recovery.
 - Reuse short XOR accumulation for serial Classic GF8 Option recovery of a missing first data shard or final parity shard.
 - Initialize small missing parity shards from the first data shard in serial Classic fast single-parity Option recovery.
 - Recover a missing first data shard directly in serial Classic fast single-parity Option recovery.

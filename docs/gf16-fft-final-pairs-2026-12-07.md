@@ -3206,3 +3206,47 @@ The macOS final-parity A/A gate passed on a dedicated rerun with the
 same binaries. The macOS all-present result has one qualifying
 comparison. The larger all-present difference on Linux is an
 observation for these builds, with no attribution to the XOR kernel.
+
+## Skip the plan for short Classic final parity recovery
+
+When only the final parity shard is missing, Classic GF8
+`reconstruct_opt` with `fast_one_parity` checks the shard count and all
+survivor lengths for shards up to 256 B. If the policy selects serial
+execution, it calls the existing short XOR kernel directly and publishes
+the completed parity. Larger serial shards use the validated generic
+single-parity recovery path, which also skips plan construction.
+The generic validator preserves shard-count and length error precedence
+for irregular layouts, and the scoped planner handles parallel recovery.
+
+Release probes used separate Cargo projects and target directories for
+the `6ed2d691` baseline and candidate with SIMD enabled. The probes
+checked matching dependency lockfiles, distinct executable bytes, and
+the presence of the new tail-recovery symbol only in the candidate.
+Linux x86_64 used Rust 1.100.0 and one pinned logical CPU. macOS ARM64
+used Rust 1.100.1. Each sample is the median of five 75 ms windows and
+includes clearing and re-allocating the missing shard. Each shape
+needed a stable A/A group. Reported ABBA and BAAB comparisons passed
+the 5% same-side elapsed and CPU drift limit.
+
+| Classic GF8 Option recovery | Linux x86_64 elapsed change | macOS ARM64 elapsed change |
+| --- | ---: | ---: |
+| 8+1, 128 B, final parity shard missing | −38.18% to −37.66% | −41.28% to −37.41% |
+| 16+1, 128 B, final parity shard missing | −34.75% to −33.05% | −33.55% to −31.60% |
+| 8+1, 256 B, final parity shard missing | −24.84% to −22.47% | −32.74% to −30.98% |
+| 8+1, 257 B, final parity shard missing | −21.91% to −17.63% | −11.35% to −9.11% |
+| 8+1, 4 KiB, final parity shard missing | −4.27% to −1.49% | −0.96% to −0.18% |
+| 8+1, 128 B, all shards present | +0.03% to +1.61% | −2.34% to +3.75% |
+| 8+1, 128 B, first data shard missing | −0.30% to +1.86% | +1.05% to +1.88% |
+| 8+1, 128 B, middle data shard missing | −0.62% to +2.00% | −0.76% to +1.13% |
+| 8+1, 128 B, ordinary matrix, first data shard missing | −3.44% to −0.64% | −1.07% to +0.20% |
+
+The initial candidate regressed 257 B recovery on Linux. Routing larger
+serial shards through generic single-parity recovery resolved that
+regression. The 257 B row reports the revised candidate.
+
+At 4 MiB per shard (8+1, final parity missing), Linux elapsed time
+changed by −1.03% to −0.07% with one CPU and by −1.55% to +1.28%
+with four eligible CPUs and four Rayon threads. Both macOS runs
+verified the reconstructed bytes. The default-pool run failed the A/A
+gate, and the four-thread rerun had no ABBA or BAAB group that passed
+the elapsed and CPU drift limit.

@@ -479,6 +479,8 @@ Classic `fast_one_parity` 串行 `reconstruct_opt` 可用首个数据分片初�
 Classic GF8 单校验 Option 串行重建在仅缺首个数据分片、每片不超过 256 B 时也走短分片 XOR 路径。
 首个数据分片和末尾校验分片的恢复在 64 B、128 B，以及 AArch64 的 256 B 分片上共用固定宽度异或累加。
 [Classic 短分片 Option 恢复基准](docs/gf16-fft-final-pairs-2026-12-07.md#accelerate-short-classic-option-erasure-recovery)
+仅缺末尾校验分片时，Classic GF8 串行 `reconstruct_opt` 验证存活分片后直接恢复校验分片，省去构造恢复计划。每片不超过 256 B 时使用短分片 XOR。
+[Classic 末尾校验分片无计划恢复基准](docs/gf16-fft-final-pairs-2026-12-07.md#skip-the-plan-for-short-classic-final-parity-recovery)
 `encode_sep_par` 和 `encode_par` 在分片至少为 4 MiB、满足上述条件且编码器策略与当前 Rayon 池均允许两个任务时，
 将校验分片分成两个区间处理。
 [Classic 并行 XOR 基准](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-large-classic-single-parity-xor)

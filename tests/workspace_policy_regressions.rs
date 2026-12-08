@@ -221,14 +221,24 @@ fn fast_option_recovery_matches_encoded_bytes_at_the_short_shard_boundary() {
 
     for len in [1, 255, 256, 257] {
         let complete = encoded(&codec, len);
-        for recover in [
-            ReedSolomon::reconstruct_opt,
-            ReedSolomon::reconstruct_data_opt,
-        ] {
-            let mut shards = complete.clone();
-            shards[0] = None;
-            recover(&codec, &mut shards).unwrap();
-            assert_eq!(shards, complete, "shard length {len}");
+        for missing in [0, codec.data_shard_count()] {
+            let mut erased = complete.clone();
+            erased[missing] = None;
+
+            let mut full = erased.clone();
+            codec.reconstruct_opt(&mut full).unwrap();
+            assert_eq!(
+                full, complete,
+                "shard length {len}, missing index {missing}"
+            );
+
+            let mut data = erased.clone();
+            codec.reconstruct_data_opt(&mut data).unwrap();
+            let expected = if missing == 0 { &complete } else { &erased };
+            assert_eq!(
+                &data, expected,
+                "shard length {len}, missing index {missing}"
+            );
         }
     }
 }

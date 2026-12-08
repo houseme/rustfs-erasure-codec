@@ -464,11 +464,18 @@ impl crate::ReedSolomon<super::Field> {
         if self.is_leopard_family() {
             return self.reconstruct_leopard_option_direct(shards, |_| true);
         }
-        if self.fast_one_parity_enabled()
-            && let [None, Some(first_survivor), ..] = shards
-        {
-            let len = first_survivor.len();
-            return self.reconstruct_leading_option_erasure(shards, len, false);
+        if self.fast_one_parity_enabled() {
+            match shards {
+                [None, Some(first_survivor), ..] => {
+                    let len = first_survivor.len();
+                    return self.reconstruct_leading_option_erasure(shards, len, false);
+                }
+                [Some(first), .., None] => {
+                    let len = first.len();
+                    return self.reconstruct_trailing_option_erasure(shards, len);
+                }
+                _ => {}
+            }
         }
         self.reconstruct_classic_opt(shards, false)
     }
@@ -524,6 +531,35 @@ impl crate::ReedSolomon<super::Field> {
     }
 
     #[cfg(feature = "std")]
+    #[inline(never)]
+    fn reconstruct_trailing_option_erasure(
+        &self,
+        shards: &mut [Option<Vec<u8>>],
+        shard_len: usize,
+    ) -> Result<(), crate::Error> {
+        if self
+            .reconstruct_parallel_decision(shard_len, 0, 1, false)
+            .use_parallel
+        {
+            return self.reconstruct_classic_opt(shards, false);
+        }
+        if (1..=SHORT_OPTION_RECOVERY_MAX_SHARD_BYTES).contains(&shard_len)
+            && shards.len() == self.total_shard_count()
+            && let [survivors @ .., destination] = shards
+            && survivors
+                .iter()
+                .all(|shard| shard.as_ref().is_some_and(|shard| shard.len() == shard_len))
+        {
+            self.execute_short_option_recovery(destination, survivors, false, false);
+        } else {
+            self.reconstruct(shards)?;
+        }
+        self.record_reconstruct_entry_path(false);
+        self.record_reconstruct_opt_fallback_serial_path();
+        Ok(())
+    }
+
+    #[cfg(feature = "std")]
     fn reconstruct_classic_opt(
         &self,
         shards: &mut [Option<Vec<u8>>],
@@ -551,13 +587,6 @@ impl crate::ReedSolomon<super::Field> {
                     self.record_reconstruct_opt_fallback_serial_path();
                 }
                 if self.fast_one_parity_enabled() && has_outputs {
-                    if plan.data_targets().is_empty()
-                        && plan.shape.shard_len <= SHORT_OPTION_RECOVERY_MAX_SHARD_BYTES
-                    {
-                        let (destination, survivors) = shards.split_last_mut().unwrap();
-                        self.execute_short_option_recovery(destination, survivors, false, false);
-                        return Ok(());
-                    }
                     return self.execute_classic_plan_serial(shards, plan);
                 }
                 self.execute_classic_option_plan_serial(shards, plan)

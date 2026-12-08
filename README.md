@@ -632,6 +632,10 @@ path when only the first data shard is missing and shards are at most
 256 B. The first-data and final-parity paths share fixed-width XOR
 accumulation for 64 B and 128 B shards, and for 256 B on AArch64.
 [Short Option recovery benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#accelerate-short-classic-option-erasure-recovery)
+When only the final parity shard is missing, serial Classic GF8
+`reconstruct_opt` validates the survivors and recovers the shard without
+constructing a recovery plan. Shards up to 256 B use the short XOR kernel.
+[Plan-free final parity benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#skip-the-plan-for-short-classic-final-parity-recovery)
 `encode_sep_par` and `encode_par` split eligible parity shards of at
 least 4 MiB across two Rayon tasks when the codec policy and active pool
 both allow two jobs.
