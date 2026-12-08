@@ -137,6 +137,8 @@ Classic 单校验片启用 XOR 快速路径时，`verify_with_workspace_par` 也
 [工作区尺寸检查基准](docs/gf16-fft-final-pairs-2026-12-07.md#check-prepared-workspace-shape-in-constant-time)
 Classic 并行工作区校验在确认输入尺寸并准备校验缓冲后直接执行校验，省去第二次入口校验。
 [并行工作区校验基准](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-validated-inputs-in-parallel-workspace-verification)
+串行与并行工作区校验复用已确认的首片长度来准备校验暂存区。
+[工作区输入校验基准](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-shard-lengths-when-preparing-verify-workspaces)
 
 Leopard 的 `verify` 使用连续的校验暂存区。单个 64 字节校验分片或多个校验分片合计不超过 1 KiB 时，校验暂存区位于栈上。
 `verify_par` 走 Leopard GF8 或单校验片 GF16 的整片路径时，也采用这一策略。

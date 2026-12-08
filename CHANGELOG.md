@@ -10,6 +10,8 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Reuse the first validated shard length when preparing serial and parallel verification workspaces.
+- Use validated shards and prepared parity buffers directly for parallel Classic workspace verification.
 - Reuse validated shard and parity-buffer layouts in parallel verification with a prepared workspace.
 - Skip plan construction for interior data erasures in serial Classic GF8 single-parity Option recovery.
 - Reuse the Classic serial single-parity recovery executor for larger Option shards when the stage selects one job.

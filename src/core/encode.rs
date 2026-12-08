@@ -1382,6 +1382,22 @@ impl<F: Field> ReedSolomon<F> {
         }
 
         let shard_len = data[0].as_ref().len();
+        self.encode_classic_sep_par_validated(data, parity, shard_len)
+    }
+
+    #[cfg(feature = "std")]
+    #[inline]
+    pub(super) fn encode_classic_sep_par_validated<T, U>(
+        &self,
+        data: &[T],
+        parity: &mut [U],
+        shard_len: usize,
+    ) -> Result<(), Error>
+    where
+        F::Elem: Send + Sync,
+        T: AsRef<[F::Elem]> + Sync,
+        U: AsRef<[F::Elem]> + AsMut<[F::Elem]> + Send,
+    {
         let decision = self.parallel_policy(shard_len, parity.len());
         // GFNI row selection respects the active backend, including explicit
         // overrides. Table-based generated-kernel eligibility stays separate.
