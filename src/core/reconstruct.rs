@@ -84,6 +84,28 @@ macro_rules! publish_leopard_staged_shard {
 
 #[cfg(feature = "std")]
 impl ReedSolomon<crate::galois_8::Field> {
+    #[inline]
+    pub(crate) fn try_complete_short_option_recovery(
+        &self,
+        shards: &[Option<Vec<u8>>],
+        data_only: bool,
+    ) -> bool {
+        if let [Some(first), rest @ ..] = shards
+            && (1..=SHORT_OPTION_RECOVERY_MAX_SHARD_BYTES).contains(&first.len())
+            && shards.len() == self.total_shard_count()
+            && rest.iter().all(|shard| {
+                shard
+                    .as_ref()
+                    .is_some_and(|shard| shard.len() == first.len())
+            })
+        {
+            self.runtime_profile_metrics
+                .record_reconstruct(data_only, 0, 0, true);
+            return true;
+        }
+        false
+    }
+
     /// Restore a single missing shard from validated Classic XOR inputs.
     #[inline(never)]
     pub(crate) fn execute_short_option_recovery<'a>(
@@ -152,15 +174,25 @@ impl ReedSolomon<crate::galois_8::Field> {
             .or_else(|| plan.parity_targets().first())
             .copied()
             .unwrap();
+        self.execute_short_option_erasure(shards, missing, plan.data_only);
+        Ok(())
+    }
+
+    #[inline]
+    pub(crate) fn execute_short_option_erasure(
+        &self,
+        shards: &mut [Option<Vec<u8>>],
+        missing: usize,
+        data_only: bool,
+    ) {
         let (before, tail) = shards.split_at_mut(missing);
         let (destination, after) = tail.split_first_mut().unwrap();
         self.execute_short_option_recovery(
             destination,
             before.iter().chain(after.iter()),
             missing < self.data_shard_count(),
-            plan.data_only,
+            data_only,
         );
-        Ok(())
     }
 
     #[inline]
@@ -181,9 +213,7 @@ impl ReedSolomon<crate::galois_8::Field> {
             return Ok(());
         }
 
-        if self.fast_one_parity_enabled()
-            && plan.shape.shard_len <= SHORT_OPTION_RECOVERY_MAX_SHARD_BYTES
-        {
+        if self.fast_one_parity_enabled() {
             let policy = if plan.data_targets().is_empty() {
                 parity_policy
             } else {
@@ -1559,13 +1589,20 @@ impl<F: Field> ReedSolomon<F> {
         shards: &mut [T],
         goal: ReconstructionGoal<'_>,
     ) -> Result<(), Error> {
-        self.with_classic_reconstruction(shards, goal, true, |shards, plan| {
-            self.execute_classic_plan_serial(shards, plan)
-        })
+        self.with_classic_reconstruction(
+            shards,
+            goal,
+            |missing, _| {
+                Some(move |shards: &mut [T], shard_len| {
+                    self.execute_classic_single_parity_erasure(shards, goal, missing, shard_len)
+                })
+            },
+            |shards, plan| self.execute_classic_plan_serial(shards, plan),
+        )
     }
 
     #[inline(never)]
-    pub(super) fn execute_classic_single_parity_erasure<T: ReconstructShard<F>>(
+    pub(crate) fn execute_classic_single_parity_erasure<T: ReconstructShard<F>>(
         &self,
         shards: &mut [T],
         goal: ReconstructionGoal<'_>,

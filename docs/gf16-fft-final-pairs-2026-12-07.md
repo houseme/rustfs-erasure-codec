@@ -3332,3 +3332,153 @@ regression. Reruns used the same binaries, including a separately pinned
 CPU for the Linux 128 B parallel-workspace data case. Timing for that
 Linux case and the macOS all-present and 4 MiB cases remained inconclusive
 under the drift gate. All workloads restored matching bytes.
+
+## Reuse serial Option recovery above 256 bytes
+
+When a validated Classic GF8 single-parity plan has one requested
+output and its stage selects one job, the Option parallel entry points
+reuse the serial executor for larger shards. The executor already
+handles a single destination directly. Shards up to 256 B continue
+to use short XOR. Stages that select parallel execution retain the
+bulk executor.
+
+Separate locked release builds of `31373a73` and the candidate used
+`simd-accel`; the harness checked complete recovered bytes before
+timing. Linux x86_64 used Rust 1.100.0 and macOS ARM64 used Rust 1.100.1.
+The single-job cases used an explicit one-job cap. The 4 MiB parallel
+control used a four-thread Rayon pool and checked policy selection.
+Each sample is the median of five 75 ms windows. Results require a
+stable A/A group and at most 5% same-side elapsed and CPU drift.
+
+| Classic GF8 Option recovery, 8+1 layout | Linux x86_64 elapsed change | macOS ARM64 elapsed change |
+| --- | ---: | ---: |
+| 257 B, one job, data shard missing | −20.62% to −20.59% | −26.82% to −23.75% |
+| 4 KiB, one job, data shard missing | −8.86% to −6.39% | −6.96% to −5.90% |
+| 32 KiB, one job, data shard missing | −2.96% to −0.62% | −0.48% to +0.01% |
+| 1 MiB, one job, data shard missing | −1.54% to +0.79% | −0.82% to +0.03% |
+| 1 MiB, one job, parity shard missing | −1.63% to −0.21% | −0.97% to +1.13% |
+| 128 B, short XOR control | −3.93% to +0.50% | −2.62% to +1.50% |
+| 128 B, all shards present | −4.93% to +0.74% | Drift check inconclusive |
+| 4 MiB, parallel-policy control | −3.20% to −0.30% | −1.73% to +0.79% |
+
+The Linux 257 B and macOS 4 MiB rows use qualifying reruns. The macOS
+all-present workload verified the bytes, and its timing did not qualify.
+
+## Skip interior Classic Option recovery plans
+
+With Classic GF8 `fast_one_parity`, the unprepared `reconstruct_opt`
+and `reconstruct_data_opt` entries can skip plan construction when only
+an interior data shard is missing and the policy selects serial
+execution. The existing prefix scan finds the missing index, and the
+suffix is fully validated before allocating the output. Shards up to
+256 B use short XOR; larger shards use the generic direct single-parity
+executor. Short all-present layouts return after matching every shard
+length against the first shard.
+
+The release probes used separately compiled baseline and candidate
+binaries with `simd-accel`. Each timed call cleared the destination first,
+and the probe verified exact recovered bytes before sampling. Small
+Linux cases ran on one pinned CPU. The 4 MiB control used four CPUs and
+four Rayon threads. macOS used a four-thread Rayon pool. Each sample is
+the median of five 75 ms windows. A stable A/A group and at most 5%
+same-side elapsed and CPU drift are required.
+
+The baseline was `eaeecc85`. Linux x86_64 used Rust 1.100.0 and macOS
+ARM64 used Rust 1.100.1.
+
+| Classic GF8 Option recovery | Linux x86_64 elapsed change | macOS ARM64 elapsed change |
+| --- | ---: | ---: |
+| 8+1, 128 B, middle data shard missing | −15.38% to −14.47% | −23.51% to −21.45% |
+| 16+1, 128 B, middle data shard missing | −7.80% to −6.53% | −17.53% to −14.76% |
+| 8+1, 128 B, data-only middle recovery | −16.30% to −16.08% | −22.70% to −20.74% |
+| 8+1, 257 B, middle data shard missing | −12.96% to −9.29% | −10.48% to −8.82% |
+| 8+1, 128 B, all shards present | −34.11% to −33.21% | −34.76% to −31.82% |
+| 8+1, 128 B, prepared workspace control | −0.44% to +2.10% | +4.04% to +4.34% |
+| 8+1, 128 B, ordinary matrix control | −2.91% to +2.87% | +0.92% to +2.64% |
+| 8+1, 4 MiB, parallel-policy control | Drift check inconclusive | Drift check inconclusive |
+
+Initial candidates slowed the 257 B Linux control or the all-present
+path. Reusing the generic direct executor for larger serial erasures
+and checking short all-present layouts before plan dispatch addressed
+those regressions. The macOS 128 B middle-data result uses a qualifying
+rerun. The 4 MiB workload verified exact recovered bytes on both hosts,
+and its timing did not qualify.
+
+## Validate combined Classic Option recovery
+
+The combined candidate uses the direct Classic GF8 single-parity
+executor for one-job Option recovery and avoids scoped plans for eligible
+unprepared interior erasures. Short all-present layouts validate each
+shard length before returning. Short XOR recovery inlines the binding
+of survivor slices around the missing shard at its callers.
+
+The baseline is `31373a73`. Both release binaries were built independently
+with SIMD and matching dependency locks. The probe checked exact restored
+bytes before timing. It cleared and allocated the missing slot inside the
+timed calls and prepared workspace plans outside them. Small Linux cases
+ran pinned to one logical CPU. The 4 MiB parallel control used four eligible
+CPUs on Linux and four Rayon threads on both platforms. Each sample is the
+median of five 75 ms windows. The table includes only runs with an A/A group
+and ABBA or BAAB comparisons within the 5% elapsed and CPU drift limit.
+
+| Classic GF8 Option recovery | Linux x86_64 elapsed change | macOS ARM64 elapsed change |
+| --- | ---: | ---: |
+| 8+1, 128 B, middle data shard missing | −16.75% to −14.90% | −22.51% to −18.22% |
+| 16+1, 128 B, middle data shard missing | −10.58% to −8.39% | −18.23% to −16.71% |
+| 8+1, 257 B, middle data shard missing | Drift check inconclusive | Drift check inconclusive |
+| 8+1, 128 B, all shards present | −33.69% | −35.54% |
+| 8+1, 257 B, prepared workspace, one-job policy | Drift check inconclusive | −26.04% |
+| 8+1, 4 KiB, prepared workspace, one-job policy | −9.11% to −5.88% | −8.60% to −5.77% |
+| 8+1, 128 B, serial prepared workspace control | −3.92% to −2.26% | Drift check inconclusive |
+| 8+1, 128 B, ordinary-matrix control | −0.56% to +4.21% | +0.64% |
+| 8+1, 4 MiB, parallel-policy control | −0.70% to +24.15% | Drift check inconclusive |
+
+On macOS, the serial prepared workspace comparison against the old
+main had no qualifying A/A group. A separate comparison against
+`7dc92830`, with the survivor-binding change as the runtime difference,
+passed the drift checks and reduced elapsed time by 1.59% to 2.46%
+for 8+1 and 128 B.
+
+The Linux 4 MiB parallel comparison initially ranged from +1.11% to
++24.15% across two qualifying comparisons. A dedicated rerun with a
+different set of four pinned CPUs ranged from −0.70% to +1.35%.
+The initial slowdown did not reproduce in the rerun. macOS checked
+the exact recovered bytes for this size, and timing did not qualify.
+
+## Reuse validated inputs in parallel workspace verification
+
+`verify_with_workspace_par` checks shard counts and lengths before
+preparing the parity workspace. Ordinary Classic matrix verification
+then enters the shared verification implementation directly. That
+avoids the second public-entry check of the input shards and the
+prepared parity buffers. The caller-provided buffer API validates
+its buffer and input lengths at its entry.
+
+The baseline was `bc84c0d4`. Independent release builds enabled SIMD
+and used matching dependency locks. The probe prepared workspaces
+outside timing and checked true or false verification results before
+sampling. Linux x86_64 used Rust 1.100.0, with one logical CPU for the
+small cases and four eligible CPUs for the parallel control.
+macOS ARM64 used Rust 1.100.1. The parallel control used a four-thread
+Rayon pool on both systems. The median of five 75 ms windows forms a
+sample. Reported comparisons require a stable A/A group and at most
+5% same-side elapsed and CPU drift.
+
+| Parallel verification workload | Linux x86_64 elapsed change | macOS ARM64 elapsed change |
+| --- | ---: | ---: |
+| Classic 8+2, 128 B, prepared workspace | −7.11% | −4.02% to −2.24% |
+| Classic 16+2, 128 B, prepared workspace | Drift check inconclusive | −5.08% to −1.51% |
+| Classic 8+2, 128 B, prepared workspace, corrupted parity | −8.76% to −4.06% | −3.98% to −3.64% |
+| Classic 8+2, 128 B, caller-provided buffer control | +0.56% to +2.39% | −2.81% to −1.61% |
+| Classic 8+2, 128 B, ordinary verify control | Drift check inconclusive | −1.68% to −1.37% |
+| Classic 8+1, 128 B, XOR workspace control | −0.39% to +4.20% | −0.36% to +0.35% |
+| Leopard GF16 8+2, 1 KiB, prepared workspace control | −1.30% to −0.97% | −0.93% to −0.16% |
+| Classic 8+2, 1 MiB, parallel-policy control | −2.95% to −0.79% | −0.01% |
+
+Linux's 8+2 prepared-workspace result for valid 128 B shards comes from
+one qualifying comparison. The Linux 16+2 workspace and ordinary
+verification timing remained inconclusive after reruns. Restricting
+direct workspace dispatch to Classic removed the slowdown observed in
+the initial Leopard GF16 workspace candidate. Both platforms passed
+the parallel verification regression tests, including invalid lengths,
+scratch reuse, and corruption detection.

@@ -264,12 +264,12 @@ fn option_single_parity_workspaces_only_restore_the_requested_destination() {
 }
 
 #[test]
-fn fast_option_recovery_matches_encoded_bytes_at_the_short_shard_boundary() {
+fn fast_option_recovery_matches_encoded_bytes_across_serial_fallback_sizes() {
     let codec =
         ReedSolomon::with_options(8, 1, CodecOptions::builder().fast_one_parity(true).build())
             .unwrap();
 
-    for len in [1, 255, 256, 257] {
+    for len in [1, 255, 256, 257, 4 * 1024] {
         let complete = encoded(&codec, len);
         for missing in [0, 4, codec.data_shard_count()] {
             let mut erased = complete.clone();
@@ -326,11 +326,41 @@ fn fast_option_recovery_matches_encoded_bytes_at_the_short_shard_boundary() {
 }
 
 #[test]
-fn fast_option_recovery_validates_survivors_before_initializing_either_end() {
+fn fast_option_short_noop_still_rejects_invalid_lengths() {
+    let codec =
+        ReedSolomon::with_options(8, 1, CodecOptions::builder().fast_one_parity(true).build())
+            .unwrap();
+    let complete = encoded(&codec, 128);
+    for reconstruct in [
+        ReedSolomon::reconstruct_opt,
+        ReedSolomon::reconstruct_data_opt,
+    ] {
+        let mut healthy = complete.clone();
+        #[cfg(feature = "benchmark-metrics")]
+        codec.reset_runtime_profile_stats();
+        reconstruct(&codec, &mut healthy).unwrap();
+        assert_eq!(healthy, complete);
+        #[cfg(feature = "benchmark-metrics")]
+        assert_eq!(
+            codec
+                .runtime_profile_stats()
+                .reconstruct_all_present_fast_path,
+            1
+        );
+
+        healthy[4].as_mut().unwrap().clear();
+        let invalid = healthy.clone();
+        assert_eq!(reconstruct(&codec, &mut healthy), Err(Error::EmptyShard));
+        assert_eq!(healthy, invalid);
+    }
+}
+
+#[test]
+fn fast_option_recovery_validates_survivors_before_publishing_a_short_shard() {
     let codec =
         ReedSolomon::with_options(4, 1, CodecOptions::builder().fast_one_parity(true).build())
             .unwrap();
-    for (missing, last_survivor) in [(0, 4), (4, 3)] {
+    for (missing, last_survivor) in [(0, 4), (1, 4), (4, 3)] {
         for (last_len, expected) in [
             (0, Error::EmptyShard),
             (127, Error::IncorrectShardSize),

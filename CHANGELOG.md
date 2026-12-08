@@ -10,6 +10,11 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Reuse validated shard and parity-buffer layouts in parallel verification with a prepared workspace.
+- Skip plan construction for interior data erasures in serial Classic GF8 single-parity Option recovery.
+- Reuse the Classic serial single-parity recovery executor for larger Option shards when the stage selects one job.
+- Inline survivor binding in Classic GF8 short Option recovery. Validate the Windows debug allocation against its policy lookup control and retain the release zero-allocation check.
+
 ## 9.2.0
 
 - Reuse short XOR when Classic GF8 single-parity Option workspace or selective recovery selects serial execution.

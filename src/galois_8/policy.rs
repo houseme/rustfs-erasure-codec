@@ -571,33 +571,74 @@ impl crate::ReedSolomon<super::Field> {
         shards: &mut [Option<Vec<u8>>],
         data_only: bool,
     ) -> Result<(), crate::Error> {
+        if self.fast_one_parity_enabled()
+            && self.try_complete_short_option_recovery(shards, data_only)
+        {
+            return Ok(());
+        }
         let goal = if data_only {
             ReconstructionGoal::Data
         } else {
             ReconstructionGoal::All
         };
-        self.with_classic_reconstruct_plan(shards, goal, |shards, plan| {
-            let decision = self.reconstruct_parallel_decision(
-                plan.shape.shard_len,
-                plan.shape.missing_data_count(self.data_shard_count()),
-                plan.shape.invalid_indices.len(),
-                data_only,
-            );
-            self.record_reconstruct_entry_path(decision.use_parallel);
-            if decision.use_parallel {
-                let (data_policy, parity_policy) = self.reconstruct_stage_policies(data_only);
-                self.execute_classic_plan_parallel(shards, plan, data_policy, parity_policy)
-            } else {
-                let has_outputs = plan.has_outputs();
-                if !data_only && has_outputs {
-                    self.record_reconstruct_opt_fallback_serial_path();
+        self.with_classic_reconstruction(
+            shards,
+            goal,
+            |missing, shard_len| {
+                (missing != 0
+                    && missing < self.data_shard_count()
+                    && !self
+                        .reconstruct_parallel_decision(shard_len, 1, 1, data_only)
+                        .use_parallel)
+                    .then_some(move |shards: &mut [Option<Vec<u8>>], shard_len| {
+                        self.execute_validated_option_erasure(shards, goal, missing, shard_len)
+                    })
+            },
+            |shards, plan| {
+                let decision = self.reconstruct_parallel_decision(
+                    plan.shape.shard_len,
+                    plan.shape.missing_data_count(self.data_shard_count()),
+                    plan.shape.invalid_indices.len(),
+                    data_only,
+                );
+                self.record_reconstruct_entry_path(decision.use_parallel);
+                if decision.use_parallel {
+                    let (data_policy, parity_policy) = self.reconstruct_stage_policies(data_only);
+                    self.execute_classic_plan_parallel(shards, plan, data_policy, parity_policy)
+                } else {
+                    let has_outputs = plan.has_outputs();
+                    if !data_only && has_outputs {
+                        self.record_reconstruct_opt_fallback_serial_path();
+                    }
+                    if self.fast_one_parity_enabled() && has_outputs {
+                        return self.execute_short_option_plan(shards, plan);
+                    }
+                    self.execute_classic_option_plan_serial(shards, plan)
                 }
-                if self.fast_one_parity_enabled() && has_outputs {
-                    return self.execute_short_option_plan(shards, plan);
-                }
-                self.execute_classic_option_plan_serial(shards, plan)
-            }
-        })
+            },
+        )
+    }
+
+    #[cfg(feature = "std")]
+    #[inline(never)]
+    fn execute_validated_option_erasure(
+        &self,
+        shards: &mut [Option<Vec<u8>>],
+        goal: ReconstructionGoal<'_>,
+        missing: usize,
+        shard_len: usize,
+    ) -> Result<(), crate::Error> {
+        let data_only = matches!(goal, ReconstructionGoal::Data);
+        if shard_len <= SHORT_OPTION_RECOVERY_MAX_SHARD_BYTES {
+            self.execute_short_option_erasure(shards, missing, data_only);
+        } else {
+            self.execute_classic_single_parity_erasure(shards, goal, missing, shard_len)?;
+        }
+        if !data_only {
+            self.record_reconstruct_opt_fallback_serial_path();
+        }
+        self.record_reconstruct_entry_path(false);
+        Ok(())
     }
 
     #[cfg(feature = "std")]

@@ -135,6 +135,8 @@ Classic 单校验片启用 XOR 快速路径时，`verify_with_workspace_par` 也
 [工作区校验基准](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-validated-workspace-buffers)
 在 release 构建中，校验片数量和分片长度匹配时，工作区可在常数时间内确认暂存区尺寸。
 [工作区尺寸检查基准](docs/gf16-fft-final-pairs-2026-12-07.md#check-prepared-workspace-shape-in-constant-time)
+Classic 并行工作区校验在确认输入尺寸并准备校验缓冲后直接执行校验，省去第二次入口校验。
+[并行工作区校验基准](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-validated-inputs-in-parallel-workspace-verification)
 
 Leopard 的 `verify` 使用连续的校验暂存区。单个 64 字节校验分片或多个校验分片合计不超过 1 KiB 时，校验暂存区位于栈上。
 `verify_par` 走 Leopard GF8 或单校验片 GF16 的整片路径时，也采用这一策略。
@@ -485,6 +487,9 @@ Classic GF8 单校验 Option 串行恢复在仅缺中间数据片，以及已验
 [Classic 短分片计划恢复基准](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-short-xor-for-planned-classic-option-recovery)
 Classic GF8 启用 `fast_one_parity` 时，`reconstruct_opt_with_workspace_par` 和 `reconstruct_some_opt` 在仅请求一个不超过 256 B 的缺片、且对应阶段选择串行时，也直接使用短分片 XOR。
 [并行入口的串行回退基准](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-short-xor-in-parallel-option-entry-points)
+Classic GF8 单校验模式下，仅缺中间数据片且策略选择串行时，无工作区 Option 恢复在验证分片长度后直接计算缺片。
+[中间缺片恢复基准](docs/gf16-fft-final-pairs-2026-12-07.md#skip-interior-classic-option-recovery-plans)
+[Classic 恢复优化相对原主干的合并对照](docs/gf16-fft-final-pairs-2026-12-07.md#validate-combined-classic-option-recovery)
 `encode_sep_par` 和 `encode_par` 在分片至少为 4 MiB、满足上述条件且编码器策略与当前 Rayon 池均允许两个任务时，
 将校验分片分成两个区间处理。
 [Classic 并行 XOR 基准](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-large-classic-single-parity-xor)
