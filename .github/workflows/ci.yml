@@ -548,8 +548,16 @@ jobs:
         env:
           INPUT_STATUS: ${{ job.status }}
         run: |
-          mkdir -p target/release-preflight
-          bash scripts/write-ci-status.sh input target/release-preflight/input.json
+          report=target/release-preflight/input.json
+          mkdir -p "$(dirname "$report")"
+          if [[ "$INPUT_STATUS" == success ]]; then
+            bash scripts/write-ci-status.sh input "$report"
+          else
+            # Rejected inputs can fail before checkout or Rust setup.
+            jq -n --arg status "$INPUT_STATUS" --arg candidate_commit "$GITHUB_SHA" \
+              --arg evidence_ref "$EVIDENCE_REF" --arg run_id "$GITHUB_RUN_ID" \
+              '{ $status, $candidate_commit, $evidence_ref, $run_id }' > "$report"
+          fi
 
       - name: Upload evidence validation report
         if: always()
