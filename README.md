@@ -13,7 +13,7 @@ English | [Chinese](README_CN.md)
 memory-resident shards, targeted recovery, progressive recovery, and block-based
 streaming workloads.
 
-The current `9.1.0` line provides:
+The current `9.2.0` line provides:
 
 - classic Reed-Solomon over `GF(2^8)` and `GF(2^16)`
 - Leopard GF8 and Leopard GF16 codec families
@@ -31,26 +31,26 @@ Default `std` build:
 
 ```toml
 [dependencies]
-rustfs-erasure-codec = "9.1.0"
+rustfs-erasure-codec = "9.2.0"
 ```
 
 Enable all supported SIMD backends:
 
 ```toml
 [dependencies]
-rustfs-erasure-codec = { version = "9.1.0", features = ["simd-accel"] }
+rustfs-erasure-codec = { version = "9.2.0", features = ["simd-accel"] }
 ```
 
 Enable only the backend family you deploy:
 
 ```toml
 [dependencies]
-rustfs-erasure-codec = { version = "9.1.0", features = ["simd-neon"] }   # aarch64
-# rustfs-erasure-codec = { version = "9.1.0", features = ["simd-ssse3"] } # x86_64
-# rustfs-erasure-codec = { version = "9.1.0", features = ["simd-avx2"] }  # x86_64
-# rustfs-erasure-codec = { version = "9.1.0", features = ["simd-avx512"] }# x86_64
-# rustfs-erasure-codec = { version = "9.1.0", features = ["simd-gfni"] }  # x86_64
-# rustfs-erasure-codec = { version = "9.1.0", features = ["simd-vsx"] }   # powerpc64
+rustfs-erasure-codec = { version = "9.2.0", features = ["simd-neon"] }   # aarch64
+# rustfs-erasure-codec = { version = "9.2.0", features = ["simd-ssse3"] } # x86_64
+# rustfs-erasure-codec = { version = "9.2.0", features = ["simd-avx2"] }  # x86_64
+# rustfs-erasure-codec = { version = "9.2.0", features = ["simd-avx512"] }# x86_64
+# rustfs-erasure-codec = { version = "9.2.0", features = ["simd-gfni"] }  # x86_64
+# rustfs-erasure-codec = { version = "9.2.0", features = ["simd-vsx"] }   # powerpc64
 ```
 
 Runtime dispatch is guarded. Unsupported ISAs fall back to scalar execution.
@@ -61,7 +61,7 @@ element occupies at most three bytes. Other updates keep the existing path.
 It is disabled by default while native performance validation is pending.
 
 ```toml
-rustfs-erasure-codec = { version = "9.1.0", features = ["experimental-small-update"] }
+rustfs-erasure-codec = { version = "9.2.0", features = ["experimental-small-update"] }
 ```
 
 The default-off `experimental-matrix-inline512` feature limits inline matrix
@@ -71,7 +71,7 @@ It does not guarantee a particular stack limit; performance validation is
 ongoing.
 
 ```toml
-rustfs-erasure-codec = { version = "9.1.0", features = ["experimental-matrix-inline512"] }
+rustfs-erasure-codec = { version = "9.2.0", features = ["experimental-matrix-inline512"] }
 ```
 
 `experimental-matrix-builder` additionally reuses the inversion workspace for
@@ -89,7 +89,7 @@ after stable shard views are prepared; existing parallel and backend dispatch
 remain in place. Native performance acceptance is still pending.
 
 ```toml
-rustfs-erasure-codec = { version = "9.1.0", features = ["simd-avx2", "experimental-pr1-kernels"] }
+rustfs-erasure-codec = { version = "9.2.0", features = ["simd-avx2", "experimental-pr1-kernels"] }
 ```
 
 ## Quick Start

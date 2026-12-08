@@ -1,7 +1,7 @@
 # Published 9.0.0 compatibility probe
 
 This unpublished tooling workspace member links the actual crates.io
-`rustfs-erasure-codec =9.0.0` and the repository's exact `9.1.0` path package.
+`rustfs-erasure-codec =9.0.0` and the repository's exact `9.2.0` path package.
 A shared probe is instantiated against each API; no old crate is added to the
 codec dependency graph or distributable. Both renamed dependencies inherit their
 exact version/path/features from the root `[workspace.dependencies]`; the root
@@ -29,7 +29,7 @@ not a latency or throughput benchmark.
 
 The probe also preserves the former Python-2-style Sage worksheet's four fixed
 tower-field arithmetic vectors. Addition, multiplication, division and inverse-X
-results run on both 9.0.0 and 9.1.0, using the existing GF(256) generator and
+results run on both 9.0.0 and 9.2.0, using the existing GF(256) generator and
 extension polynomial; the obsolete Sage executable has been removed.
 
 The `leopard_high_fanout` integration test separately checks GF16 64+16 and

@@ -464,8 +464,10 @@ jobs:
       - name: Verify debug parity-row allocation context
         run: cargo test --locked -p rustfs-erasure-codec --test encoding_row_view_regressions -- --nocapture
 
-      - name: Verify release parity-row zero allocations
-        run: cargo test --locked --release -p rustfs-erasure-codec --test encoding_row_view_regressions -- --nocapture
+      - name: Verify release parity-row and parallel verify zero allocations
+        run: |
+          cargo test --locked --release -p rustfs-erasure-codec --test encoding_row_view_regressions -- --nocapture
+          cargo test --locked --release -p rustfs-erasure-codec --test parallel_verify_workspace parallel_fast_parity_verify_refreshes_scratch_after_corruption -- --exact
 
   test-macos-arm64:
     name: Test macOS ARM64 (${{ matrix.toolchain }})

@@ -831,12 +831,21 @@ fn parallel_fast_parity_verify_refreshes_scratch_after_corruption() {
             shards[data][offset] ^= 1;
         }
         assert_eq!(codec.verify_par(&shards), Ok(true));
+        #[cfg(debug_assertions)]
+        assert!(
+            std::env::var_os("RS_PARALLEL_POLICY_DEBUG").is_none(),
+            "allocation controls require policy logging to be disabled"
+        );
+        let (decision, policy_allocation) = measure(|| codec.parallel_policy(len, 1));
         let (verified, allocation) = measure(|| codec.verify_par(&shards));
         assert_eq!(verified, Ok(true));
-        if cfg!(any(target_arch = "aarch64", target_arch = "x86_64"))
-            && codec.parallel_policy(len, 1).use_parallel
-        {
-            assert_eq!(allocation, (0, 0));
+        if cfg!(any(target_arch = "aarch64", target_arch = "x86_64")) && decision.use_parallel {
+            // The debug environment lookup can allocate a UTF-16 key on Windows.
+            // Account for that one policy query and require no additional scratch.
+            if !cfg!(debug_assertions) {
+                assert_eq!(policy_allocation, (0, 0));
+            }
+            assert_eq!(allocation, policy_allocation);
         }
     });
 }

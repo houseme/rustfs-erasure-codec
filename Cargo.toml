@@ -11,7 +11,7 @@ repository = "https://github.com/houseme/rustfs-erasure-codec"
 [workspace.dependencies]
 cfg_aliases = "0.2.2"
 codec_old = { package = "rustfs-erasure-codec", version = "=9.0.0", features = ["simd-accel"] }
-codec_new = { package = "rustfs-erasure-codec", version = "=9.1.0", path = ".", features = ["simd-accel"] }
+codec_new = { package = "rustfs-erasure-codec", version = "=9.2.0", path = ".", features = ["simd-accel"] }
 criterion = { version = "0.8.2", features = ["html_reports"] }
 ctrlc = { version = "3.5.4", features = ["termination"] }
 csv = "1.4.0"
@@ -24,7 +24,7 @@ quickcheck = "1.1.0"
 rand = "0.10.4"
 rayon = "1.12.0"
 regex = "1.13.2"
-rustfs-erasure-codec = { version = "9.1.0", path = "." }
+rustfs-erasure-codec = { version = "9.2.0", path = "." }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 sha2 = "0.11.3"
@@ -51,7 +51,7 @@ workspace = true
 
 [package]
 name = "rustfs-erasure-codec"
-version = "9.1.0"
+version = "9.2.0"
 authors = ["houseme <housemecn@gmail.com>"]
 edition.workspace = true
 build = "build.rs"
