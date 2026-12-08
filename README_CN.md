@@ -454,8 +454,9 @@ x86_64 和 AArch64 上，Classic 启用 `fast_one_parity`、布局含 4–16 个
 Classic 并行校验接口通过同一路径重算符合条件的校验分片，再与传入的校验分片比对。
 [Classic 并行校验基准](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-large-classic-single-parity-verification)
 普通 `verify_par` 对符合条件的 Classic 字节分片先校验前 16 KiB，再调度两个任务。
-每个任务复用栈缓冲区，按 64 KiB 分段重算和比对剩余部分。
+每个任务复用栈缓冲区，按 64 KiB 分段重算和比对剩余部分。任一任务发现不匹配后，其他任务可在下一段前结束。
 [Classic 分段校验基准](docs/gf16-fft-final-pairs-2026-12-07.md#verify-large-classic-xor-parity-in-tiles)
+[Classic 校验提前结束基准](docs/gf16-fft-final-pairs-2026-12-07.md#stop-classic-xor-verification-after-a-mismatch)
 
 Classic 逆矩阵缓存同时受条目数和字节预算限制，每个 codec 默认预算为 8 MiB。
 `inversion_cache_max_bytes(0)` 选择默认预算，正数设置具体字节数。

@@ -811,7 +811,9 @@ fn parallel_fast_parity_verify_refreshes_scratch_after_corruption() {
             Ok(true)
         );
         let prepared = workspace.clone();
-        for offset in [0, len - 1] {
+        // For this ragged length, rounding half a shard up adds 64 KiB.
+        let second_range = 16 * 1024 + 2 * 1024 * 1024 + 64 * 1024;
+        for offset in [0, 16 * 1024, second_range, len - 1] {
             shards[data][offset] ^= 1;
             output[1..=len].fill(0);
             assert_eq!(

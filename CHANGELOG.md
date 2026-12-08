@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Stop remaining Classic XOR verification tiles after a parity mismatch.
 - Compare large Classic XOR parity in tiles in ordinary
   `verify_par`, using stack scratch for eligible two-task byte shards.
 - Reuse the two-task XOR encoder when regenerating eligible Classic parity

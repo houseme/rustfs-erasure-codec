@@ -593,8 +593,10 @@ eligible parity before comparing it with the supplied parity shard.
 [Parallel Classic verification benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-large-classic-single-parity-verification)
 For eligible Classic byte shards, ordinary `verify_par` checks the
 first 16 KiB before scheduling two tasks. Each task compares the rest
-in 64 KiB tiles using stack scratch.
+in 64 KiB tiles using stack scratch. Tasks check for a reported mismatch
+before starting each tile.
 [Tiled Classic verification benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#verify-large-classic-xor-parity-in-tiles)
+[Classic verification cancellation benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#stop-classic-xor-verification-after-a-mismatch)
 
 Classic inverse caches have an 8 MiB default accounting budget per codec in
 addition to their entry limit. `inversion_cache_max_bytes(0)` selects that default;

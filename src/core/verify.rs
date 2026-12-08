@@ -1,6 +1,8 @@
 extern crate alloc;
 
 use alloc::vec;
+#[cfg(feature = "std")]
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use smallvec::SmallVec;
 
@@ -382,7 +384,8 @@ impl<F: Field> ReedSolomon<F> {
 
         let prefix_len = super::CODE_SLICE_MIN_CHUNK_BYTES;
         let (prefix, remaining) = parity.split_at(prefix_len);
-        if !Self::classic_xor_matches(data, prefix, 0) {
+        let mismatch = AtomicBool::new(false);
+        if !Self::classic_xor_matches(data, prefix, 0, &mismatch) {
             return Some(false);
         }
         Some(
@@ -390,14 +393,24 @@ impl<F: Field> ReedSolomon<F> {
                 .par_chunks(group_len)
                 .enumerate()
                 .all(|(index, group)| {
-                    Self::classic_xor_matches(data, group, prefix_len + index * group_len)
+                    Self::classic_xor_matches(
+                        data,
+                        group,
+                        prefix_len + index * group_len,
+                        &mismatch,
+                    )
                 }),
         )
     }
 
     #[cfg(feature = "std")]
     #[inline(never)]
-    fn classic_xor_matches(data: &[&[u8]], parity: &[u8], start: usize) -> bool {
+    fn classic_xor_matches(
+        data: &[&[u8]],
+        parity: &[u8],
+        start: usize,
+        mismatch: &AtomicBool,
+    ) -> bool {
         use super::{CODE_SLICE_DEFAULT_CHUNK_BYTES, leopard_gf16::ops::xor_shards};
 
         let mut scratch = [0; CODE_SLICE_DEFAULT_CHUNK_BYTES];
@@ -405,13 +418,21 @@ impl<F: Field> ReedSolomon<F> {
             .chunks(CODE_SLICE_DEFAULT_CHUNK_BYTES)
             .enumerate()
             .all(|(index, actual)| {
+                if mismatch.load(Ordering::Relaxed) {
+                    return false;
+                }
                 let expected = &mut scratch[..actual.len()];
                 xor_shards(
                     data.iter().copied(),
                     expected,
                     start + index * CODE_SLICE_DEFAULT_CHUNK_BYTES,
                 );
-                expected == actual
+                if expected != actual {
+                    // This flag only reports failure; workers do not share scratch data.
+                    mismatch.store(true, Ordering::Relaxed);
+                    return false;
+                }
+                true
             })
     }
 

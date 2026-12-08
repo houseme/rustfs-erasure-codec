@@ -2755,3 +2755,36 @@ platform, the baseline requested one 4 MiB heap buffer per
 operation. The tiled verifier made zero heap allocation
 requests in the same workloads. The 4 MiB one-worker control
 requested 4 MiB per operation in both builds.
+
+## Stop Classic XOR verification after a mismatch
+
+The two Classic `verify_par` jobs share a per-call mismatch flag.
+Each task checks the flag before regenerating its next 64 KiB tile,
+so a mismatch can stop work in the other range. The first 16 KiB
+is checked before scheduling either job. The buffer and workspace
+APIs still regenerate full parity for their callers.
+
+The paired release probe alternated baseline `46a6ff2f` and the
+candidate in one process with SIMD enabled. It checked the expected
+result for each call and used the same 4 MiB shards in a four-worker
+Rayon pool. For the corruption cases, the parity byte at 16 KiB,
+2 MiB + 16 KiB, or the end of the shard was flipped. Linux x86_64
+used Rust 1.100.0 with affinity to eight logical CPUs.
+macOS ARM64 used Rust 1.100.1. Samples use the median of five 50 ms
+windows, or five 125 ms windows in the macOS retest. A/A baseline
+and same-side ABBA or BAAB drift must stay within 5%.
+
+| Classic `verify_par`, 4 MiB per shard | Linux elapsed change | Linux CPU change | macOS elapsed change | macOS CPU change |
+| --- | ---: | ---: | ---: | ---: |
+| 8+1, first tile of first job corrupt | −95.50% to −95.32% | −87.99% to −87.59% | −94.55% to −94.46% | −85.18% to −84.91% |
+| 8+1, first tile of second job corrupt | −95.07% to −94.90% | −87.17% to −86.77% | −92.94% to −92.81% | −83.98% to −82.95% |
+| 8+1, valid | −0.49% to +0.05% | −0.44% to +0.05% | A/A drift exceeded 5% | A/A drift exceeded 5% |
+| 16+1, valid | −0.57% to +0.47% | −0.36% to +0.25% | −7.97% to +2.27% | −7.65% to +2.26% |
+| 8+1, last byte corrupt | −3.44% to −2.64% | −2.77% to −2.19% | −1.83% | −0.58% |
+
+The table includes only comparisons that passed both drift checks.
+On macOS the first-job corruption case qualified in all six original
+comparisons. The retest qualified in three comparisons for second-job
+corruption and five for 16+1 valid shards. The tail row uses the single
+qualifying original macOS comparison. Repeat benchmarks for the 8+1
+valid and tail cases had no qualifying macOS A/A baseline.
