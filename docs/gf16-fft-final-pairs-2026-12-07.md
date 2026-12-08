@@ -3290,3 +3290,45 @@ selects an output.
 The macOS prepared middle-data range includes a dedicated rerun. The
 macOS first-data control had mixed qualified results, and its supplemental
 run failed the A/A drift check.
+
+## Reuse short XOR in parallel Option entry points
+
+With Classic GF8 `fast_one_parity`, `reconstruct_opt_with_workspace_par`
+and `reconstruct_some_opt` can dispatch directly to short XOR when a
+validated plan requests a single erasure of at most 256 B and the
+corresponding data or parity stage selects serial execution. This
+skips bulk view collection and zero-initializing the new destination.
+The validated no-output path records the no-op and returns before
+recovery dispatch. When a short XOR path is selected, it records the
+same stage-level parallel decision as the bulk executor. The existing bulk executor handles
+larger shards and stages that select parallel execution.
+
+Release probes enabled SIMD and used separate Cargo projects and target
+directories for the `b187bb2b` baseline and candidate. The timed operation
+cleared and allocated the missing shard on each call. Workspace plans were
+prepared before timing, while selective calls included plan construction.
+The probe checked restored bytes before sampling. Linux x86_64 used
+Rust 1.100.0 and one pinned CPU for the small cases. The 4 MiB control used
+four eligible CPUs and four Rayon threads. macOS ARM64 used Rust 1.100.1
+and a four-thread Rayon pool. Each sample is the median of five 75 ms
+windows. Results require a stable A/A group and ABBA or BAAB groups
+within 5% same-side elapsed and CPU drift.
+
+| Classic GF8 Option recovery, 8+1 layout | Linux x86_64 elapsed change | macOS ARM64 elapsed change |
+| --- | ---: | ---: |
+| 128 B, parallel workspace, data shard missing | Drift check inconclusive | −58.17% to −55.20% |
+| 128 B, selective recovery, data shard missing | −57.24% to −56.46% | −50.89% to −47.42% |
+| 256 B, parallel workspace, parity shard missing | −40.16% to −38.07% | −54.02% to −52.05% |
+| 128 B, selective recovery, parity shard missing | −58.27% | −54.26% to −53.31% |
+| 128 B, parallel workspace, all shards present | −8.16% to −6.88% | Drift check inconclusive |
+| 128 B, serial workspace control, data shard missing | +1.67% to +4.33% | +0.27% |
+| 257 B, parallel workspace boundary control | −0.05% | +0.52% to +2.87% |
+| 128 B, ordinary matrix, parallel workspace control | −0.01% to +0.40% | −0.02% to +1.86% |
+| 4 MiB, parallel workspace, parallel-policy control | −1.11% to −0.68% | Drift check inconclusive |
+
+The initial candidate added work to the Linux all-present path. Returning
+from validated no-output plans before recovery dispatch removed that
+regression. Reruns used the same binaries, including a separately pinned
+CPU for the Linux 128 B parallel-workspace data case. Timing for that
+Linux case and the macOS all-present and 4 MiB cases remained inconclusive
+under the drift gate. All workloads restored matching bytes.

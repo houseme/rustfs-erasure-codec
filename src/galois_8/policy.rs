@@ -1,8 +1,9 @@
 #[cfg(feature = "std")]
-use crate::core::{ClassicReconstructPlan, ReconstructionGoal, RuntimeParallelPolicyCache};
+use crate::core::{
+    ClassicReconstructPlan, ReconstructionGoal, RuntimeParallelPolicyCache,
+    SHORT_OPTION_RECOVERY_MAX_SHARD_BYTES,
+};
 
-#[cfg(feature = "std")]
-const SHORT_OPTION_RECOVERY_MAX_SHARD_BYTES: usize = 256;
 #[cfg(feature = "std")]
 const RECONSTRUCT_DATA_MIN_PARALLEL_SHARD_BYTES: usize = 512 * 1024;
 #[cfg(feature = "std")]
@@ -348,7 +349,12 @@ impl crate::ReedSolomon<super::Field> {
         self.validate_reconstruct_workspace(shards, workspace)?;
         let (data_policy, parity_policy) =
             self.reconstruct_stage_policies(workspace.plan.data_only);
-        self.execute_classic_plan_parallel(shards, &workspace.plan, data_policy, parity_policy)
+        self.execute_gf8_option_plan_with_policy(
+            shards,
+            &workspace.plan,
+            data_policy,
+            parity_policy,
+        )
     }
 
     #[cfg(feature = "std")]
@@ -595,34 +601,6 @@ impl crate::ReedSolomon<super::Field> {
     }
 
     #[cfg(feature = "std")]
-    #[inline(never)]
-    fn execute_short_option_plan(
-        &self,
-        shards: &mut [Option<Vec<u8>>],
-        plan: &ClassicReconstructPlan<super::Field>,
-    ) -> Result<(), crate::Error> {
-        if plan.shape.shard_len > SHORT_OPTION_RECOVERY_MAX_SHARD_BYTES {
-            return self.execute_classic_plan_serial(shards, plan);
-        }
-        // A validated single-parity plan with outputs selects one erasure.
-        let missing = plan
-            .data_targets()
-            .first()
-            .or_else(|| plan.parity_targets().first())
-            .copied()
-            .unwrap();
-        let (before, tail) = shards.split_at_mut(missing);
-        let (destination, after) = tail.split_first_mut().unwrap();
-        self.execute_short_option_recovery(
-            destination,
-            before.iter().chain(after.iter()),
-            missing < self.data_shard_count(),
-            plan.data_only,
-        );
-        Ok(())
-    }
-
-    #[cfg(feature = "std")]
     pub fn reconstruct_some_opt(
         &self,
         shards: &mut [Option<Vec<u8>>],
@@ -641,7 +619,7 @@ impl crate::ReedSolomon<super::Field> {
             ReconstructionGoal::Required(required),
             |shards, plan| {
                 let policy = self.effective_parallel_policy();
-                self.execute_classic_plan_parallel(shards, plan, policy, policy)
+                self.execute_gf8_option_plan_with_policy(shards, plan, policy, policy)
             },
         )
     }

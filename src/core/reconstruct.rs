@@ -13,6 +13,9 @@ use super::{ClassicReconstructPlan, ReconstructWorkspace, ReconstructionGoal};
 use crate::errors::Error;
 use crate::{Field, ReconstructShard};
 
+#[cfg(feature = "std")]
+pub(crate) const SHORT_OPTION_RECOVERY_MAX_SHARD_BYTES: usize = 256;
+
 #[cfg(all(feature = "std", target_arch = "x86_64"))]
 const LEOPARD_INLINE_RECOVERY_BYTES: usize = 2048;
 
@@ -131,6 +134,75 @@ impl ReedSolomon<crate::galois_8::Field> {
             1,
             shard_len,
         );
+    }
+
+    #[inline(never)]
+    pub(crate) fn execute_short_option_plan(
+        &self,
+        shards: &mut [Option<Vec<u8>>],
+        plan: &ClassicReconstructPlan<crate::galois_8::Field>,
+    ) -> Result<(), crate::Error> {
+        if plan.shape.shard_len > SHORT_OPTION_RECOVERY_MAX_SHARD_BYTES {
+            return self.execute_classic_plan_serial(shards, plan);
+        }
+        // A validated single-parity plan with outputs selects one erasure.
+        let missing = plan
+            .data_targets()
+            .first()
+            .or_else(|| plan.parity_targets().first())
+            .copied()
+            .unwrap();
+        let (before, tail) = shards.split_at_mut(missing);
+        let (destination, after) = tail.split_first_mut().unwrap();
+        self.execute_short_option_recovery(
+            destination,
+            before.iter().chain(after.iter()),
+            missing < self.data_shard_count(),
+            plan.data_only,
+        );
+        Ok(())
+    }
+
+    #[inline]
+    pub(crate) fn execute_gf8_option_plan_with_policy(
+        &self,
+        shards: &mut [Option<Vec<u8>>],
+        plan: &ClassicReconstructPlan<crate::galois_8::Field>,
+        data_policy: ParallelPolicy,
+        parity_policy: ParallelPolicy,
+    ) -> Result<(), Error> {
+        if !plan.has_outputs() {
+            self.runtime_profile_metrics.record_reconstruct(
+                plan.data_only,
+                0,
+                0,
+                plan.shape.invalid_indices.is_empty(),
+            );
+            return Ok(());
+        }
+
+        if self.fast_one_parity_enabled()
+            && plan.shape.shard_len <= SHORT_OPTION_RECOVERY_MAX_SHARD_BYTES
+        {
+            let policy = if plan.data_targets().is_empty() {
+                parity_policy
+            } else {
+                data_policy
+            };
+            let decision = policy.decide_for_elements(
+                plan.shape.shard_len,
+                1,
+                self.data_shard_count(),
+                1,
+                self.policy_cache.available_parallelism,
+            );
+            if !decision.use_parallel {
+                self.runtime_profile_metrics
+                    .record_parallel_policy(decision);
+                return self.execute_short_option_plan(shards, plan);
+            }
+        }
+        self.execute_classic_plan_parallel(shards, plan, data_policy, parity_policy)
     }
 
     // Concrete Vec destinations cannot reject initialization. Keep the generic

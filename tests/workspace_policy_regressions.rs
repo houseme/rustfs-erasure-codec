@@ -147,10 +147,32 @@ fn workspace_validates_pattern_and_size_even_for_all_present_plans() {
 
 #[test]
 fn option_single_parity_workspaces_only_restore_the_requested_destination() {
-    let codec =
-        ReedSolomon::with_options(8, 1, CodecOptions::builder().fast_one_parity(true).build())
-            .unwrap();
+    let codec = ReedSolomon::with_options(
+        8,
+        1,
+        CodecOptions::builder()
+            .fast_one_parity(true)
+            .max_parallel_jobs(1)
+            .build(),
+    )
+    .unwrap();
     let complete = encoded(&codec, 128);
+
+    let workspace = codec.prepare_reconstruct_opt_workspace(&complete).unwrap();
+    let mut healthy = complete.clone();
+    #[cfg(feature = "benchmark-metrics")]
+    codec.reset_runtime_profile_stats();
+    codec
+        .reconstruct_opt_with_workspace_par(&mut healthy, &workspace)
+        .unwrap();
+    assert_eq!(healthy, complete);
+    #[cfg(feature = "benchmark-metrics")]
+    {
+        let stats = codec.runtime_profile_stats();
+        assert_eq!(stats.reconstruct_all_present_fast_path, 1);
+        assert_eq!(stats.parallel_policy_calls, 0);
+    }
+
     for missing in [0, 4, 8] {
         let mut erased = complete.clone();
         erased[missing] = None;
@@ -205,10 +227,38 @@ fn option_single_parity_workspaces_only_restore_the_requested_destination() {
             assert_eq!(&serial, expected);
 
             let mut parallel = erased.clone();
+            #[cfg(feature = "benchmark-metrics")]
+            codec.reset_runtime_profile_stats();
             codec
                 .reconstruct_opt_with_workspace_par(&mut parallel, &plan)
                 .unwrap();
             assert_eq!(&parallel, expected);
+            #[cfg(feature = "benchmark-metrics")]
+            {
+                let stats = codec.runtime_profile_stats();
+                assert_eq!(stats.parallel_policy_calls, usize::from(selected));
+                assert_eq!(stats.parallel_policy_serial, usize::from(selected));
+                assert_eq!(stats.parallel_policy_parallel, 0);
+                assert_eq!(
+                    stats.reconstruct_parity_stage_calls,
+                    usize::from(selected && missing == 8),
+                );
+            }
+
+            let mut selective = erased.clone();
+            #[cfg(feature = "benchmark-metrics")]
+            codec.reset_runtime_profile_stats();
+            codec
+                .reconstruct_some_opt(&mut selective, &required)
+                .unwrap();
+            assert_eq!(&selective, expected);
+            #[cfg(feature = "benchmark-metrics")]
+            {
+                let stats = codec.runtime_profile_stats();
+                assert_eq!(stats.parallel_policy_calls, usize::from(selected));
+                assert_eq!(stats.parallel_policy_serial, usize::from(selected));
+                assert_eq!(stats.parallel_policy_parallel, 0);
+            }
         }
     }
 }
@@ -255,12 +305,21 @@ fn fast_option_recovery_matches_encoded_bytes_at_the_short_shard_boundary() {
             );
 
             let workspace = codec.prepare_reconstruct_opt_workspace(&erased).unwrap();
+            let mut serial = erased.clone();
             codec
-                .reconstruct_opt_with_workspace(&mut erased, &workspace)
+                .reconstruct_opt_with_workspace(&mut serial, &workspace)
+                .unwrap();
+            assert_eq!(
+                serial, complete,
+                "workspace shard length {len}, missing index {missing}"
+            );
+
+            codec
+                .reconstruct_opt_with_workspace_par(&mut erased, &workspace)
                 .unwrap();
             assert_eq!(
                 erased, complete,
-                "workspace shard length {len}, missing index {missing}"
+                "parallel workspace shard length {len}, missing index {missing}"
             );
         }
     }

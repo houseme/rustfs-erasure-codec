@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Reuse short XOR when Classic GF8 single-parity Option workspace or selective recovery selects serial execution.
 - Reuse short XOR for interior erasures and prepared Classic GF8 single-parity Option recovery.
 - Skip recovery plan construction for a missing final parity shard in serial Classic GF8 Option recovery.
 - Reuse short XOR accumulation for serial Classic GF8 Option recovery of a missing first data shard or final parity shard.

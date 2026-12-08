@@ -17,6 +17,8 @@ mod options;
 #[cfg(feature = "std")]
 mod parallel;
 mod reconstruct;
+#[cfg(feature = "std")]
+pub(crate) use reconstruct::SHORT_OPTION_RECOVERY_MAX_SHARD_BYTES;
 mod recovery_plan;
 mod shard_by_shard;
 #[cfg(feature = "std")]
