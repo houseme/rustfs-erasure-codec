@@ -323,13 +323,17 @@ fn alternating_cache_sizes_report_live_retention_and_concurrent_peaks() {
                 parking_lot::Condvar::new(),
             ));
             let start = Arc::new(Barrier::new(threads + 1));
-            let done = Arc::new(Barrier::new(threads + 1));
-            let release = Arc::new(Barrier::new(threads + 1));
+            let completed = Arc::new(AtomicUsize::new(0));
+            let sampled = Arc::new(AtomicUsize::new(0));
             let workers: Vec<_> = (0..threads)
                 .map(|_| {
                     let (mut small, mut large) = (Recovery::new(&small), Recovery::new(&large));
-                    let (ready, start, done, release) =
-                        (ready.clone(), start.clone(), done.clone(), release.clone());
+                    let (ready, start, completed, sampled) = (
+                        ready.clone(),
+                        start.clone(),
+                        completed.clone(),
+                        sampled.clone(),
+                    );
                     std::thread::spawn(move || {
                         let mut valid = small.recover();
                         {
@@ -340,7 +344,7 @@ fn alternating_cache_sizes_report_live_retention_and_concurrent_peaks() {
                                 ready.2.wait(&mut state);
                             }
                         }
-                        for (oversized, _) in PHASES {
+                        for (phase, (oversized, _)) in PHASES.into_iter().enumerate() {
                             start.wait();
                             // Do not short-circuit later recoveries after an
                             // earlier failure: every phase must still execute.
@@ -349,10 +353,13 @@ fn alternating_cache_sizes_report_live_retention_and_concurrent_peaks() {
                             } else {
                                 small.recover()
                             };
-                            done.wait();
-                            // Keep owners and TLS caches alive until the parent
-                            // has captured the end and peak of this window.
-                            release.wait();
+                            completed.fetch_add(1, SeqCst);
+                            // Parking for the handoff can itself allocate. Keep
+                            // owners alive and use only an atomic wait until the
+                            // parent has captured both the peak and final live bytes.
+                            while sampled.load(SeqCst) <= phase {
+                                std::thread::yield_now();
+                            }
                         }
                         valid
                     })
@@ -369,19 +376,19 @@ fn alternating_cache_sizes_report_live_retention_and_concurrent_peaks() {
                 state.1 = true;
                 assert_eq!(ready.2.notify_all(), threads);
             }
-            let mut valid = true;
-            for (oversized, name) in PHASES {
+            let mut invalid_sample = None;
+            for (phase, (oversized, name)) in PHASES.into_iter().enumerate() {
                 let sample = measure(|| {
                     start.wait();
-                    done.wait();
+                    while completed.load(SeqCst) < (phase + 1) * threads {
+                        std::thread::yield_now();
+                    }
                 });
                 // Every phase retains the original small per-thread workspace.
                 let retained = 0;
                 // Tiny per-thread synchronization metadata can be initialized
                 // on first contention. Keep a bounded allowance, not an exact
                 // process-wide peak target that depends on worker overlap.
-                valid &= (sample.retained_delta() - retained).abs() <= 4096;
-                valid &= sample.peak >= sample.before.max(sample.after);
                 // The single staged output fits in the warmed thread cache
                 // even when the transform workspace is oversized.
                 let payload = if oversized {
@@ -389,9 +396,6 @@ fn alternating_cache_sizes_report_live_retention_and_concurrent_peaks() {
                 } else {
                     0
                 };
-                valid &= sample.requested >= payload;
-                valid &= sample.requested <= payload + threads * 4096;
-                valid &= sample.peak_extra() <= sample.requested;
                 println!(
                     "GF16_CACHE_LIFECYCLE policy={POLICY} threads={threads} repetition={repetition} phase={name} oversized={oversized} live_before={} live_peak={} live_after={} retained_delta={} expected_cache_delta={retained} peak_extra={} calls={} requested_bytes={}",
                     sample.before,
@@ -402,12 +406,25 @@ fn alternating_cache_sizes_report_live_retention_and_concurrent_peaks() {
                     sample.calls,
                     sample.requested
                 );
-                release.wait();
+                let valid_sample = (sample.retained_delta() - retained).abs() <= 4096
+                    && sample.peak >= sample.before.max(sample.after)
+                    && (payload..=payload + threads * 4096).contains(&sample.requested)
+                    && sample.peak_extra() <= sample.requested;
+                if !valid_sample && invalid_sample.is_none() {
+                    invalid_sample = Some((name, payload, sample));
+                }
+                sampled.store(phase + 1, SeqCst);
             }
-            for worker in workers {
-                valid &= worker.join().unwrap();
+            for (index, worker) in workers.into_iter().enumerate() {
+                assert!(
+                    worker.join().unwrap(),
+                    "worker {index} did not recover the expected shards"
+                );
             }
-            assert!(valid, "cache retention or recovered payload differs");
+            assert!(
+                invalid_sample.is_none(),
+                "cache lifecycle sample exceeded its bounds: threads={threads} repetition={repetition} {invalid_sample:?}",
+            );
         }
     }
 }
