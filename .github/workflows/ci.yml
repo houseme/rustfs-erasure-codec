@@ -42,6 +42,7 @@ concurrency:
 
 env:
   RUSTFLAGS: -C link-dead-code
+  RELEASE_BASELINE_REF: 9891dbe4cfc0b8aaf46b1011bfe9d8de334b51b6
 
 jobs:
   typos:
@@ -108,11 +109,11 @@ jobs:
 
       - name: Check shared workers and real published-baseline input replay
         run: |
-          git fetch --no-tags --depth=1 origin 9891dbe4cfc0b8aaf46b1011bfe9d8de334b51b6
-          cargo xtask release-sampling --check --check-workers --baseline-ref 9891dbe4cfc0b8aaf46b1011bfe9d8de334b51b6
+          git fetch --no-tags --depth=1 origin "$RELEASE_BASELINE_REF"
+          cargo xtask release-sampling --check --check-workers --baseline-ref "$RELEASE_BASELINE_REF"
 
       - name: Check real stream views against both codec sources
-        run: cargo xtask diagnose-fixture-layout --check-stream-views --baseline-ref 9891dbe4cfc0b8aaf46b1011bfe9d8de334b51b6
+        run: cargo xtask diagnose-fixture-layout --check-stream-views --baseline-ref "$RELEASE_BASELINE_REF"
 
       - name: Check ordinary verify scratch in both diagnostic source copies
         run: cargo xtask verify-scratch-audit --check --output "$RUNNER_TEMP/verify-scratch-audit"
@@ -133,11 +134,6 @@ jobs:
 
       - name: Check stream owner lifecycles in both diagnostic source copies
         run: cargo xtask stream-core-audit --check --output "$RUNNER_TEMP/stream-core-audit"
-
-      - name: Check remaining dynamic storage in both source copies
-        # Building both source copies and replaying all 516 workers can exceed 25 minutes.
-        timeout-minutes: 45
-        run: cargo xtask diagnose-fixture-layout --check-dynamic --output "$RUNNER_TEMP/dynamic-buffer-audit"
 
       - name: Verify page-controlled slice fixtures without performance capture
         run: cargo xtask diagnose-verify-layout --check
@@ -183,6 +179,32 @@ jobs:
 
       - name: Verify the actual distributable without uploading
         run: cargo publish --dry-run --locked --registry crates-io --package rustfs-erasure-codec
+
+  release-dynamic-audit:
+    name: Release dynamic storage audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      RUSTFLAGS: ""
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2.9.1
+
+      - name: Fetch published baseline
+        run: git fetch --no-tags --depth=1 origin "$RELEASE_BASELINE_REF"
+
+      - name: Check remaining dynamic storage in both source copies
+        # Building both source copies and replaying all 516 workers can exceed 25 minutes.
+        timeout-minutes: 45
+        run: >-
+          cargo xtask diagnose-fixture-layout --check-dynamic
+          --baseline-ref "$RELEASE_BASELINE_REF" --output "$RUNNER_TEMP/dynamic-buffer-audit"
 
   wasm-integration:
     name: WASM generated bindings (Node and Chromium)
@@ -236,52 +258,6 @@ jobs:
       - name: Test real WASM in Chromium
         run: npm run test:browser
 
-  build-linux:
-    name: Build Linux (${{ matrix.toolchain }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        toolchain: [ stable, beta, nightly ]
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7 # v7
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@master # v1
-        with:
-          toolchain: ${{ matrix.toolchain }}
-
-      - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2.9.1 # v2.9.1
-
-      - name: Build all crates
-        run: cargo build --verbose --workspace --exclude rustfs-erasure-codec-fuzz
-
-  build-windows-native:
-    name: Build Windows Native (${{ matrix.toolchain }})
-    runs-on: windows-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        toolchain: [ stable, beta, nightly ]
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7 # v7
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@master # v1
-        with:
-          toolchain: ${{ matrix.toolchain }}
-
-      - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2.9.1 # v2.9.1
-
-      - name: Build all crates
-        run: cargo build --verbose --workspace --exclude rustfs-erasure-codec-fuzz
-
   build-windows-gnu-targets:
     name: Build Windows GNU Target (${{ matrix.toolchain }}, ${{ matrix.target }})
     runs-on: ubuntu-latest
@@ -299,7 +275,7 @@ jobs:
         uses: dtolnay/rust-toolchain@master # v1
         with:
           toolchain: ${{ matrix.toolchain }}
-          target: ${{ matrix.target }}
+          targets: ${{ matrix.target }}
 
       # These checks emit metadata and exclude the C++ fuzz package, so they
       # need no target linker. Native Windows jobs build and run executables.
@@ -307,13 +283,13 @@ jobs:
         uses: Swatinem/rust-cache@v2.9.1 # v2.9.1
 
       - name: Check target build (default features)
-        run: cargo check --verbose --workspace --exclude rustfs-erasure-codec-fuzz --target ${{ matrix.target }}
+        run: cargo check --locked --workspace --exclude rustfs-erasure-codec-fuzz --target ${{ matrix.target }}
 
       - name: Check target build (no default features)
-        run: cargo check --verbose -p rustfs-erasure-codec --target ${{ matrix.target }} --no-default-features
+        run: cargo check --locked -p rustfs-erasure-codec --target ${{ matrix.target }} --no-default-features
 
       - name: Check target build (simd-accel)
-        run: cargo check --verbose --workspace --exclude rustfs-erasure-codec-fuzz --target ${{ matrix.target }} --features simd-accel
+        run: cargo check --locked --workspace --exclude rustfs-erasure-codec-fuzz --target ${{ matrix.target }} --features simd-accel
 
   build-ppc64le-vsx:
     name: Build ppc64le VSX (nightly)
@@ -330,24 +306,24 @@ jobs:
         uses: dtolnay/rust-toolchain@master # v1
         with:
           toolchain: nightly
-          target: powerpc64le-unknown-linux-gnu
+          targets: powerpc64le-unknown-linux-gnu
           components: clippy
 
       - name: Cache Rust artifacts
         uses: Swatinem/rust-cache@v2.9.1 # v2.9.1
 
       - name: Check VSX backend (no_std)
-        run: cargo check -p rustfs-erasure-codec --target powerpc64le-unknown-linux-gnu --no-default-features --features simd-vsx
+        run: cargo check --locked -p rustfs-erasure-codec --target powerpc64le-unknown-linux-gnu --no-default-features --features simd-vsx
 
       - name: Check VSX backend (std)
-        run: cargo check -p rustfs-erasure-codec --target powerpc64le-unknown-linux-gnu --features simd-vsx
+        run: cargo check --locked -p rustfs-erasure-codec --target powerpc64le-unknown-linux-gnu --features simd-vsx
 
       - name: Clippy VSX backend
-        run: cargo clippy -p "$(cargo pkgid --manifest-path Cargo.toml)" --target powerpc64le-unknown-linux-gnu --features simd-vsx -- -D warnings
+        run: cargo clippy --locked -p "$(cargo pkgid --manifest-path Cargo.toml)" --target powerpc64le-unknown-linux-gnu --features simd-vsx -- -D warnings
 
-  test-linux:
-    name: Test Linux (${{ matrix.toolchain }})
-    runs-on: ubuntu-latest
+  test-unix:
+    name: Test ${{ matrix.platform }} (${{ matrix.toolchain }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     env:
       QUICKCHECK_TESTS: 4
@@ -355,7 +331,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        toolchain: [ stable, beta, nightly ]
+        include:
+          - platform: Linux
+            runner: ubuntu-latest
+            toolchain: stable
+          - platform: Linux
+            runner: ubuntu-latest
+            toolchain: beta
+          - platform: Linux
+            runner: ubuntu-latest
+            toolchain: nightly
+          - platform: Linux ARM64
+            runner: ubuntu-24.04-arm
+            toolchain: stable
+          - platform: macOS ARM64
+            runner: macos-latest
+            toolchain: stable
 
     steps:
       - name: Checkout
@@ -369,17 +360,21 @@ jobs:
       - name: Cache Rust artifacts
         uses: Swatinem/rust-cache@v2.9.1 # v2.9.1
 
+      - name: Build workspace with default features
+        if: matrix.platform == 'Linux'
+        run: cargo build --locked --workspace --exclude rustfs-erasure-codec-fuzz
+
       - name: Test no_std
-        run: cargo test --verbose -p rustfs-erasure-codec --no-default-features
+        run: cargo test --locked -p rustfs-erasure-codec --no-default-features
 
       - name: Test no_std with SIMD
-        run: cargo test --verbose -p rustfs-erasure-codec --no-default-features --features simd-accel
+        run: cargo test --locked -p rustfs-erasure-codec --no-default-features --features simd-accel
 
       - name: Test std + simd
-        run: cargo test --verbose --workspace --exclude rustfs-erasure-codec-fuzz --features simd-accel
+        run: cargo test --locked --workspace --exclude rustfs-erasure-codec-fuzz --features simd-accel
 
       - name: Report GF16 x86 SIMD kernel execution
-        if: matrix.toolchain == 'stable'
+        if: matrix.platform == 'Linux' && matrix.toolchain == 'stable'
         run: |
           cargo test --locked -p rustfs-erasure-codec --features simd-accel --lib avx2_kernels_match -- --nocapture
           cargo test --locked -p rustfs-erasure-codec --features simd-accel --lib ssse3_kernels_match -- --nocapture
@@ -387,45 +382,7 @@ jobs:
           cargo test --locked -p rustfs-erasure-codec --features simd-accel --lib lane_order_tests -- --nocapture
 
       - name: Test experimental parallel encoding
-        if: matrix.toolchain == 'stable'
-        run: >-
-          cargo test --locked -p rustfs-erasure-codec --all-features --lib
-          --test parallel_codegen_regressions --test parallel_gfni_rows
-
-  test-linux-aarch64:
-    name: Test Linux ARM64 (${{ matrix.toolchain }})
-    runs-on: ubuntu-24.04-arm
-    timeout-minutes: 30
-    env:
-      QUICKCHECK_TESTS: 4
-      QUICKCHECK_GENERATOR_SIZE: 32
-    strategy:
-      fail-fast: false
-      matrix:
-        toolchain: [ stable ]
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7 # v7
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@master # v1
-        with:
-          toolchain: ${{ matrix.toolchain }}
-
-      - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2.9.1 # v2.9.1
-
-      - name: Test no_std
-        run: cargo test --verbose -p rustfs-erasure-codec --no-default-features
-
-      - name: Test no_std with SIMD
-        run: cargo test --verbose -p rustfs-erasure-codec --no-default-features --features simd-accel
-
-      - name: Test std + simd
-        run: cargo test --verbose --workspace --exclude rustfs-erasure-codec-fuzz --features simd-accel
-
-      - name: Test experimental parallel encoding
+        if: matrix.toolchain == 'stable' && (matrix.platform == 'Linux' || matrix.platform == 'Linux ARM64')
         run: >-
           cargo test --locked -p rustfs-erasure-codec --all-features --lib
           --test parallel_codegen_regressions --test parallel_gfni_rows
@@ -454,8 +411,11 @@ jobs:
       - name: Cache Rust artifacts
         uses: Swatinem/rust-cache@v2.9.1 # v2.9.1
 
+      - name: Build workspace with default features
+        run: cargo build --locked --workspace --exclude rustfs-erasure-codec-fuzz
+
       - name: Test all crates
-        run: cargo test --verbose --workspace --exclude rustfs-erasure-codec-fuzz
+        run: cargo test --locked --workspace --exclude rustfs-erasure-codec-fuzz
 
       - name: Verify debug parity-row allocation context
         run: cargo test --locked -p rustfs-erasure-codec --test encoding_row_view_regressions -- --nocapture
@@ -464,39 +424,6 @@ jobs:
         run: |
           cargo test --locked --release -p rustfs-erasure-codec --test encoding_row_view_regressions -- --nocapture
           cargo test --locked --release -p rustfs-erasure-codec --test parallel_verify_workspace parallel_fast_parity_verify_refreshes_scratch_after_corruption -- --exact
-
-  test-macos-arm64:
-    name: Test macOS ARM64 (${{ matrix.toolchain }})
-    runs-on: macos-latest
-    timeout-minutes: 30
-    env:
-      QUICKCHECK_TESTS: 4
-      QUICKCHECK_GENERATOR_SIZE: 32
-    strategy:
-      fail-fast: false
-      matrix:
-        toolchain: [ stable ]
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7 # v7
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@master # v1
-        with:
-          toolchain: ${{ matrix.toolchain }}
-
-      - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2.9.1 # v2.9.1
-
-      - name: Test no_std
-        run: cargo test --verbose -p rustfs-erasure-codec --no-default-features
-
-      - name: Test no_std with SIMD
-        run: cargo test --verbose -p rustfs-erasure-codec --no-default-features --features simd-accel
-
-      - name: Test std + simd
-        run: cargo test --verbose --workspace --exclude rustfs-erasure-codec-fuzz --features simd-accel
 
   release-inputs:
     name: Validate controlled release evidence
@@ -577,13 +504,11 @@ jobs:
       - security
       - wasm-integration
       - release-tooling
-      - build-linux
-      - build-windows-native
+      - release-dynamic-audit
       - build-windows-gnu-targets
-      - test-linux
-      - test-linux-aarch64
+      - build-ppc64le-vsx
+      - test-unix
       - test-windows-native
-      - test-macos-arm64
     env:
       RUSTFLAGS: ""
       VALIDATION_PROFILE: release
