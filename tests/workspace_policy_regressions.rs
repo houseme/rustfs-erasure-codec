@@ -146,6 +146,45 @@ fn workspace_validates_pattern_and_size_even_for_all_present_plans() {
 }
 
 #[test]
+fn option_single_parity_workspaces_only_restore_the_requested_destination() {
+    let codec =
+        ReedSolomon::with_options(8, 1, CodecOptions::builder().fast_one_parity(true).build())
+            .unwrap();
+    let complete = encoded(&codec, 128);
+    for missing in [0, 4, 8] {
+        let mut erased = complete.clone();
+        erased[missing] = None;
+        let mut scoped = erased.clone();
+        codec.reconstruct_opt(&mut scoped).unwrap();
+        assert_eq!(scoped, complete);
+        let mut data_only = erased.clone();
+        codec.reconstruct_data_opt(&mut data_only).unwrap();
+        assert_eq!(&data_only, if missing == 8 { &erased } else { &complete });
+
+        for selected in [false, true] {
+            let mut required = [false; 9];
+            required[missing] = selected;
+            let plan = codec
+                .prepare_reconstruct_some_workspace(&erased, &required)
+                .unwrap();
+            let expected = if selected { &complete } else { &erased };
+
+            let mut serial = erased.clone();
+            codec
+                .reconstruct_opt_with_workspace(&mut serial, &plan)
+                .unwrap();
+            assert_eq!(&serial, expected);
+
+            let mut parallel = erased.clone();
+            codec
+                .reconstruct_opt_with_workspace_par(&mut parallel, &plan)
+                .unwrap();
+            assert_eq!(&parallel, expected);
+        }
+    }
+}
+
+#[test]
 fn opt_reconstruction_entrypoints_validate_counts_before_noop() {
     let codec = ReedSolomon::new(4, 3).unwrap();
     let workspace = codec

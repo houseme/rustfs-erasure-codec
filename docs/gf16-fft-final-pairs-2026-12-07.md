@@ -3080,3 +3080,32 @@ The macOS one-job results use paired retests with five 110 ms windows.
 Each retest had four qualifying A/A groups and three qualifying
 candidate comparisons. Linux had at least three qualifying A/A groups
 and four to six qualifying candidate comparisons per case.
+
+## Bind the single Classic Option destination directly
+
+Serial Classic `fast_one_parity` recovery through the `Option<Vec<u8>>`
+entry points borrows a single requested destination separately from
+the two survivor ranges. This applies to the prepared serial workspace
+API and to `reconstruct_opt` when its policy selects serial execution.
+
+Native paired release probes compared against `a51d77ea` with SIMD
+enabled. Each timed Option recovery cleared the missing slot before
+the call, so its destination allocation is included. The generic
+control used a reusable `ShardSlot`. Both builds checked the restored
+bytes before timing. Linux x86_64 used Rust 1.100.0 with affinity to
+four logical CPUs. macOS ARM64 used Rust 1.100.1. Both builds used a
+four-thread Rayon pool. Each sample is the median of five 65 ms
+windows, with a 5% A/A and same-side ABBA or BAAB drift limit.
+
+| Classic GF8 recovery, 128 B per shard | Linux elapsed change | Linux CPU change | macOS elapsed change | macOS CPU change |
+| --- | ---: | ---: | ---: | ---: |
+| 8+1, serial Option workspace | −11.60% to −10.70% | −11.60% to −10.69% | −24.12% to −20.96% | −24.11% to −21.08% |
+| 8+1, `reconstruct_opt` with serial policy | −9.31% to −7.89% | −9.32% to −7.89% | −18.88% to −18.04% | −18.89% to −18.29% |
+| 8+1, ordinary matrix serial Option workspace control | −1.41% to +2.07% | −1.41% to +2.07% | −3.64% to +1.26% | −3.29% to +1.13% |
+| 8+1, generic serial workspace control | −1.58% to +0.44% | −1.58% to +0.43% | −2.00% to +1.58% | −1.87% to +2.14% |
+| 16+1, parallel Option workspace entry control | −1.76% to +2.58% | −1.76% to +2.58% | −1.63% to +1.29% | −1.48% to +1.29% |
+
+The Linux cases had three to four qualifying A/A groups and five to
+six qualifying candidate comparisons. The macOS cases had two to
+four qualifying A/A groups and four to six qualifying candidate
+comparisons.

@@ -306,7 +306,7 @@ impl crate::ReedSolomon<super::Field> {
     #[cfg(feature = "std")]
     /// Execute reconstruct using a previously prepared workspace.
     ///
-    /// Executes the workspace's prepared targets through the bulk executor.
+    /// Executes the workspace's prepared targets with the Classic serial kernels.
     /// The legacy preparer requests all missing shards; generic data/selected
     /// workspace preparers may also be used to retain only those outputs.
     /// This skips the per-call option-vec planning pass, but the caller must
@@ -319,6 +319,9 @@ impl crate::ReedSolomon<super::Field> {
         workspace: &OptionVecReconstructWorkspace,
     ) -> Result<(), crate::Error> {
         self.validate_reconstruct_workspace(shards, workspace)?;
+        if self.fast_one_parity_enabled() && workspace.plan.has_outputs() {
+            return self.execute_classic_plan_serial(shards, &workspace.plan);
+        }
         self.execute_classic_option_plan_serial(shards, &workspace.plan)
     }
 
@@ -493,8 +496,12 @@ impl crate::ReedSolomon<super::Field> {
                 let (data_policy, parity_policy) = self.reconstruct_stage_policies(data_only);
                 self.execute_classic_plan_parallel(shards, plan, data_policy, parity_policy)
             } else {
-                if !data_only && plan.has_outputs() {
+                let has_outputs = plan.has_outputs();
+                if !data_only && has_outputs {
                     self.record_reconstruct_opt_fallback_serial_path();
+                }
+                if self.fast_one_parity_enabled() && has_outputs {
+                    return self.execute_classic_plan_serial(shards, plan);
                 }
                 self.execute_classic_option_plan_serial(shards, plan)
             }
