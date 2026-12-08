@@ -1211,6 +1211,30 @@ fn later_invalid_lengths_take_priority_over_insufficient_survivors_without_publi
 }
 
 #[test]
+fn recovery_reports_the_first_invalid_length_in_the_present_prefix() {
+    let codec =
+        ReedSolomon::with_options(4, 1, CodecOptions::builder().fast_one_parity(true).build())
+            .unwrap();
+    let original = encoded(&codec, 65);
+    for (first_len, second_len, expected) in [
+        (0, 64, Error::EmptyShard),
+        (64, 0, Error::IncorrectShardSize),
+    ] {
+        let mut shards = original.clone();
+        shards[1] = Some(vec![0; first_len]);
+        shards[2] = Some(vec![0; second_len]);
+        shards[3] = None;
+        let before = shards.clone();
+        assert_eq!(codec.reconstruct(&mut shards), Err(expected));
+        assert_eq!(
+            codec.prepare_reconstruct_workspace(&shards).err(),
+            Some(expected)
+        );
+        assert_eq!(shards, before);
+    }
+}
+
+#[test]
 fn recovery_validation_keeps_mask_then_count_then_lengths_priority() {
     let codec = ReedSolomon::new(4, 2).unwrap();
     let mut shards = vec![Some(Vec::<u8>::new()); 5];

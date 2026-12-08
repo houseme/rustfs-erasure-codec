@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Validate the first Classic shard length once before scanning the present prefix.
 - Recover one Classic fast single-parity erasure after layout validation without building a scoped plan.
 - Borrow the single Classic fast single-parity recovery destination directly during serial recovery.
 - Use direct XOR for serial Classic GF8 fast single-parity recovery of small shards.

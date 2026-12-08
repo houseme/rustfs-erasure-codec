@@ -603,6 +603,9 @@ For characteristic-two fields, unprepared serial `reconstruct`,
 `reconstruct_data`, and `reconstruct_some` can recover a requested
 single erasure directly after layout validation.
 [Unprepared single-parity recovery benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#recover-a-single-classic-erasure-directly-after-validation)
+Classic reconstruction establishes the shard length once before scanning
+the remaining present prefix.
+[Classic present-prefix benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#compare-present-shard-lengths-against-one-validated-length)
 `encode_sep_par` and `encode_par` split eligible parity shards of at
 least 4 MiB across two Rayon tasks when the codec policy and active pool
 both allow two jobs.

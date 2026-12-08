@@ -46,9 +46,22 @@ impl ClassicShardLengths {
         &mut self,
         lengths: &mut impl Iterator<Item = (usize, Option<usize>)>,
     ) -> Result<Option<usize>, Error> {
+        let Some((index, length)) = lengths.next() else {
+            return Ok(None);
+        };
+        if !self.observe(length)? {
+            return Ok(Some(index));
+        }
+
+        // The first present shard establishes a nonzero length. The common
+        // case for the rest of the prefix only needs to match that length.
+        let shard_len = self.shard_len;
         for (index, length) in lengths {
-            if !self.observe(length)? {
-                return Ok(Some(index));
+            match length {
+                Some(length) if length == shard_len => self.number_present += 1,
+                None => return Ok(Some(index)),
+                Some(0) => return Err(Error::EmptyShard),
+                Some(_) => return Err(Error::IncorrectShardSize),
             }
         }
         Ok(None)
