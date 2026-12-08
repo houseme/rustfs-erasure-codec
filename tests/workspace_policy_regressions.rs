@@ -221,7 +221,7 @@ fn fast_option_recovery_matches_encoded_bytes_at_the_short_shard_boundary() {
 
     for len in [1, 255, 256, 257] {
         let complete = encoded(&codec, len);
-        for missing in [0, codec.data_shard_count()] {
+        for missing in [0, 4, codec.data_shard_count()] {
             let mut erased = complete.clone();
             erased[missing] = None;
 
@@ -234,10 +234,33 @@ fn fast_option_recovery_matches_encoded_bytes_at_the_short_shard_boundary() {
 
             let mut data = erased.clone();
             codec.reconstruct_data_opt(&mut data).unwrap();
-            let expected = if missing == 0 { &complete } else { &erased };
+            let expected = if missing < codec.data_shard_count() {
+                &complete
+            } else {
+                &erased
+            };
             assert_eq!(
                 &data, expected,
                 "shard length {len}, missing index {missing}"
+            );
+
+            let data_workspace = codec.prepare_reconstruct_data_workspace(&erased).unwrap();
+            let mut data = erased.clone();
+            codec
+                .reconstruct_opt_with_workspace(&mut data, &data_workspace)
+                .unwrap();
+            assert_eq!(
+                &data, expected,
+                "data workspace shard length {len}, missing index {missing}"
+            );
+
+            let workspace = codec.prepare_reconstruct_opt_workspace(&erased).unwrap();
+            codec
+                .reconstruct_opt_with_workspace(&mut erased, &workspace)
+                .unwrap();
+            assert_eq!(
+                erased, complete,
+                "workspace shard length {len}, missing index {missing}"
             );
         }
     }

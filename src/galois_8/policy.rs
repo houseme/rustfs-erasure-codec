@@ -322,7 +322,7 @@ impl crate::ReedSolomon<super::Field> {
     ) -> Result<(), crate::Error> {
         self.validate_reconstruct_workspace(shards, workspace)?;
         if self.fast_one_parity_enabled() && workspace.plan.has_outputs() {
-            return self.execute_classic_plan_serial(shards, &workspace.plan);
+            return self.execute_short_option_plan(shards, &workspace.plan);
         }
         self.execute_classic_option_plan_serial(shards, &workspace.plan)
     }
@@ -517,7 +517,7 @@ impl crate::ReedSolomon<super::Field> {
                 .iter()
                 .all(|shard| shard.as_ref().is_some_and(|shard| shard.len() == shard_len))
         {
-            self.execute_short_option_recovery(destination, survivors, true, data_only);
+            self.execute_short_option_recovery(destination, survivors.iter(), true, data_only);
         } else if data_only {
             self.reconstruct_data(shards)?;
         } else {
@@ -550,7 +550,7 @@ impl crate::ReedSolomon<super::Field> {
                 .iter()
                 .all(|shard| shard.as_ref().is_some_and(|shard| shard.len() == shard_len))
         {
-            self.execute_short_option_recovery(destination, survivors, false, false);
+            self.execute_short_option_recovery(destination, survivors.iter(), false, false);
         } else {
             self.reconstruct(shards)?;
         }
@@ -587,11 +587,39 @@ impl crate::ReedSolomon<super::Field> {
                     self.record_reconstruct_opt_fallback_serial_path();
                 }
                 if self.fast_one_parity_enabled() && has_outputs {
-                    return self.execute_classic_plan_serial(shards, plan);
+                    return self.execute_short_option_plan(shards, plan);
                 }
                 self.execute_classic_option_plan_serial(shards, plan)
             }
         })
+    }
+
+    #[cfg(feature = "std")]
+    #[inline(never)]
+    fn execute_short_option_plan(
+        &self,
+        shards: &mut [Option<Vec<u8>>],
+        plan: &ClassicReconstructPlan<super::Field>,
+    ) -> Result<(), crate::Error> {
+        if plan.shape.shard_len > SHORT_OPTION_RECOVERY_MAX_SHARD_BYTES {
+            return self.execute_classic_plan_serial(shards, plan);
+        }
+        // A validated single-parity plan with outputs selects one erasure.
+        let missing = plan
+            .data_targets()
+            .first()
+            .or_else(|| plan.parity_targets().first())
+            .copied()
+            .unwrap();
+        let (before, tail) = shards.split_at_mut(missing);
+        let (destination, after) = tail.split_first_mut().unwrap();
+        self.execute_short_option_recovery(
+            destination,
+            before.iter().chain(after.iter()),
+            missing < self.data_shard_count(),
+            plan.data_only,
+        );
+        Ok(())
     }
 
     #[cfg(feature = "std")]

@@ -83,18 +83,17 @@ macro_rules! publish_leopard_staged_shard {
 impl ReedSolomon<crate::galois_8::Field> {
     /// Restore a single missing shard from validated Classic XOR inputs.
     #[inline(never)]
-    pub(crate) fn execute_short_option_recovery(
+    pub(crate) fn execute_short_option_recovery<'a>(
         &self,
         destination: &mut Option<Vec<u8>>,
-        survivors: &[Option<Vec<u8>>],
+        mut survivors: impl Iterator<Item = &'a Option<Vec<u8>>>,
         data: bool,
         data_only: bool,
     ) {
         use super::leopard_gf16::ops::xor_fixed_shards;
 
-        let (first, rest) = survivors.split_first().unwrap();
-        let first = first.as_deref().unwrap();
-        let rest = rest.iter().map(|shard| shard.as_deref().unwrap());
+        let first = survivors.next().unwrap().as_deref().unwrap();
+        let rest = survivors.map(|shard| shard.as_deref().unwrap());
         let output = match first.len() {
             64 => xor_fixed_shards::<64>(first, rest, 0).to_vec(),
             128 => xor_fixed_shards::<128>(first, rest, 0).to_vec(),
@@ -128,7 +127,7 @@ impl ReedSolomon<crate::galois_8::Field> {
         self.runtime_profile_metrics.record_code_some(
             false,
             shard_len,
-            survivors.len(),
+            self.data_shard_count(),
             1,
             shard_len,
         );

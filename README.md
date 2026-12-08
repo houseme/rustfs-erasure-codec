@@ -636,6 +636,11 @@ When only the final parity shard is missing, serial Classic GF8
 `reconstruct_opt` validates the survivors and recovers the shard without
 constructing a recovery plan. Shards up to 256 B use the short XOR kernel.
 [Plan-free final parity benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#skip-the-plan-for-short-classic-final-parity-recovery)
+With `fast_one_parity`, the serial Classic GF8 Option APIs also use
+the short XOR kernel for a single missing interior data shard and for
+a single requested erasure in a validated workspace, with shards up to
+256 B.
+[Short planned recovery benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-short-xor-for-planned-classic-option-recovery)
 `encode_sep_par` and `encode_par` split eligible parity shards of at
 least 4 MiB across two Rayon tasks when the codec policy and active pool
 both allow two jobs.

@@ -38,7 +38,7 @@ fn complete_plans_bind_generated_bytes_and_every_written_member() {
         (
             // Current production source, including bounded caches and parallel workspaces.
             "dynamic",
-            "0115da5b7f088fedfbc99e1c22b41fc64d52f4cc1b0636d0c293abe69a8f0992",
+            "a6bba37e08a7ba8002991b1f2eac96f3decbe4afba04a1fb9029c5336301db05",
         ),
     ] {
         let original = original(root, variant);

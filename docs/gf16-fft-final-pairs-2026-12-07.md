@@ -3250,3 +3250,43 @@ with four eligible CPUs and four Rayon threads. Both macOS runs
 verified the reconstructed bytes. The default-pool run failed the A/A
 gate, and the four-thread rerun had no ABBA or BAAB group that passed
 the elapsed and CPU drift limit.
+
+## Reuse short XOR for planned Classic Option recovery
+
+With `fast_one_parity`, the Classic GF8 Option serial executors use the
+same short XOR kernel when a validated plan selects one missing shard
+up to 256 B. The kernel reads the surviving slices on either side of the
+destination and allocates the recovered shard once. Unprepared
+interior recovery still validates and builds its plan. Prepared
+workspace calls validate the stored erasure layout before recovery.
+
+SIMD-enabled release probes used separate projects and target directories
+for the `dbc7cef5` baseline and the candidate. Linux x86_64 used one
+pinned logical CPU and Rust 1.100.0. macOS ARM64 used Rust 1.100.1.
+The probe checked restored bytes before timing. It cleared and allocated
+the missing destination on each call, and prepared workspaces only once
+outside the timing loop. Each sample is the median of five 75 ms
+windows. Results require a stable A/A group and ABBA or BAAB groups
+within 5% same-side elapsed and CPU drift.
+
+| Classic GF8 Option recovery, 128 B per shard | Linux x86_64 elapsed change | macOS ARM64 elapsed change |
+| --- | ---: | ---: |
+| 8+1, middle data shard missing | −47.15% to −45.21% | −41.35% to −40.74% |
+| 16+1, middle data shard missing | −52.13% to −49.74% | −52.69% to −51.27% |
+| 8+1, prepared workspace, middle data shard missing | −53.26% to −52.27% | −48.31% to −45.13% |
+| 8+1, prepared workspace, final parity shard missing | −53.81% to −52.89% | −48.13% to −43.72% |
+| 8+1, all shards present | −1.15% to +1.23% | −2.48% to −1.05% |
+| 8+1, unprepared, first data shard missing | −1.80% to −0.99% | −4.88% to +5.97% |
+| 8+1, unprepared, final parity shard missing | −0.35% to +1.74% | −6.35% to −1.85% |
+| 8+1, prepared workspace, ordinary matrix control | −4.87% | −0.52% to +3.29% |
+
+For the 257 B prepared middle-data control, elapsed time changed by
+−1.09% to +2.54% on Linux and −1.56% to +3.33% on macOS. Linux ordinary
+matrix timing used one qualifying comparison from a dedicated rerun.
+The initial candidate added overhead when all Linux shards were present.
+The final candidate dispatches the short kernel only after a plan
+selects an output.
+
+The macOS prepared middle-data range includes a dedicated rerun. The
+macOS first-data control had mixed qualified results, and its supplemental
+run failed the A/A drift check.
