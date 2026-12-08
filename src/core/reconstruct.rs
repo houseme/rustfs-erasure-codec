@@ -264,10 +264,7 @@ impl<F: Field> ReedSolomon<F> {
         self.runtime_profile_metrics
             .record_parallel_policy(decision);
         if !decision.use_parallel {
-            #[cfg(feature = "experimental-pr1-kernels")]
-            self.code_reconstruction_slices(matrix_rows, inputs, outputs);
-            #[cfg(not(feature = "experimental-pr1-kernels"))]
-            self.code_some_slices_chunked(matrix_rows, inputs, outputs);
+            self.code_classic_recovery_serial(matrix_rows, inputs, outputs);
             return;
         }
         if self.fast_one_parity_enabled()

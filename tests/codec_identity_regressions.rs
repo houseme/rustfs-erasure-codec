@@ -230,6 +230,62 @@ fn fast_single_parity_rejects_incompatible_custom_matrix() {
     );
 }
 
+#[cfg(feature = "std")]
+#[test]
+fn fast_single_parity_parallel_workspace_reuses_serial_kernel_when_limited_to_one_job() {
+    let count = 8;
+    let codec = ReedSolomon::with_options(
+        count,
+        1,
+        CodecOptions::builder()
+            .fast_one_parity(true)
+            .max_parallel_jobs(1)
+            .build(),
+    )
+    .unwrap();
+    for len in [128, 256 * 1024 + 13] {
+        let mut encoded = data_shards(count + 1, len);
+        codec.encode(&mut encoded).unwrap();
+        for missing in [count / 2, count] {
+            let mut slots: Vec<_> = encoded
+                .iter()
+                .cloned()
+                .map(rustfs_erasure_codec::ShardSlot::new_present)
+                .collect();
+            slots[missing].as_inner_mut().fill(0xa5);
+            slots[missing].mark_missing();
+            let workspace = codec.prepare_reconstruct_workspace(&slots).unwrap();
+            let mut option_shards: Vec<_> = encoded.iter().cloned().map(Some).collect();
+            option_shards[missing] = None;
+            for options in [false, true] {
+                #[cfg(feature = "benchmark-metrics")]
+                codec.reset_runtime_profile_stats();
+                if options {
+                    codec
+                        .reconstruct_opt_with_workspace_par(&mut option_shards, &workspace)
+                        .unwrap();
+                    assert_eq!(
+                        option_shards[missing].as_deref(),
+                        Some(encoded[missing].as_slice())
+                    );
+                } else {
+                    codec
+                        .reconstruct_with_workspace_par(&mut slots, &workspace)
+                        .unwrap();
+                    assert_eq!(slots[missing].as_inner(), &encoded[missing]);
+                }
+                #[cfg(feature = "benchmark-metrics")]
+                if cfg!(any(target_arch = "aarch64", target_arch = "x86_64")) {
+                    let stats = codec.runtime_profile_stats();
+                    assert_eq!(stats.code_some_parallel_calls, 0);
+                    assert_eq!(stats.code_some_serial_calls, 1);
+                    assert_eq!(stats.code_some_total_chunks, 1);
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn fast_single_parity_recovers_tower_field_shards() {
     let codec = rustfs_erasure_codec::galois_16::ReedSolomon::with_options(

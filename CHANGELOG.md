@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Reuse the serial Classic single-parity kernels when a parallel reconstruction call selects one job.
 - Compare independently constructed Classic workspace formats using one contiguous coefficient slice.
 - Validate matching Classic workspace layouts directly against their prepared lengths and erasures.
 - Validate the first Classic shard length once before scanning the present prefix.

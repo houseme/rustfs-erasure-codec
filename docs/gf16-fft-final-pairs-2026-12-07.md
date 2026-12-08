@@ -3049,3 +3049,34 @@ remain within 5%.
 Linux had two to four qualifying A/A groups per case, and all six
 candidate comparisons qualified for each case. On macOS, two to four
 A/A groups and three to six candidate comparisons qualified per case.
+
+## Reuse serial kernels in parallel Classic workspace fallbacks
+
+When the Classic reconstruction policy selects serial execution, the
+generic and `Option<Vec<u8>>` parallel workspace entry points share the
+existing serial kernel dispatch. With `fast_one_parity`, eligible short
+shards use direct field addition and eligible large byte shards use
+blocked XOR. A policy decision to use parallel execution continues
+through the parallel dispatcher.
+
+Native paired release probes compared against `415da76b` with SIMD
+enabled. Both builds recovered into reusable `ShardSlot` buffers and
+checked the bytes before timing. The same four-thread pool was used in
+both builds. The two large serial cases set `max_parallel_jobs(1)`.
+Linux x86_64 used Rust 1.100.0 with affinity to four logical CPUs.
+macOS ARM64 used Rust 1.100.1. Each sample is the median of five
+65 ms windows. The A/A and same-side ABBA or BAAB drift limit was 5%.
+
+| Classic workspace recovery through the parallel API | Linux elapsed change | Linux CPU change | macOS elapsed change | macOS CPU change |
+| --- | ---: | ---: | ---: | ---: |
+| 8+1, 64 B, serial decision | −9.41% to −5.89% | −9.42% to −5.89% | −9.72% to −7.58% | −9.76% to −7.59% |
+| 16+1, 128 B, serial decision | −21.41% to −19.11% | −21.41% to −19.11% | −8.43% to −5.31% | −7.11% to −5.08% |
+| 8+1, 1 MiB, one-job limit | −53.19% to −51.87% | −53.19% to −51.87% | −34.62% to −30.52% | −34.46% to −30.50% |
+| 16+1, 4 MiB, one-job limit | −55.50% to −54.81% | −55.48% to −54.80% | −25.04% to −23.74% | −25.02% to −23.75% |
+| 8+1, 4 MiB, parallel decision control | +0.64% to +1.75% | +0.80% to +1.57% | −9.97% to −6.04% | −8.41% to −4.89% |
+| 8+1, 128 B, ordinary matrix control | +1.31% to +2.46% | +1.32% to +2.46% | −2.43% to +1.37% | −2.66% to +1.33% |
+
+The macOS one-job results use paired retests with five 110 ms windows.
+Each retest had four qualifying A/A groups and three qualifying
+candidate comparisons. Linux had at least three qualifying A/A groups
+and four to six qualifying candidate comparisons per case.

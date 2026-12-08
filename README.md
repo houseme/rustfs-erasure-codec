@@ -614,6 +614,9 @@ Workspaces can be reused across independently constructed codecs with the
 same effective format. Format comparison checks their matrix coefficients
 as one row-major slice.
 [Workspace format comparison benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#compare-workspace-format-coefficients-contiguously)
+When the reconstruction policy selects one job, parallel Classic workspace
+calls use the same single-parity kernels as serial reconstruction.
+[Classic workspace serial fallback benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-serial-kernels-in-parallel-classic-workspace-fallbacks)
 `encode_sep_par` and `encode_par` split eligible parity shards of at
 least 4 MiB across two Rayon tasks when the codec policy and active pool
 both allow two jobs.

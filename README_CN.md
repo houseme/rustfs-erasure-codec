@@ -467,6 +467,8 @@ Classic 重建先验证首个分片的长度，再用该长度检查首个缺片
 [Classic 工作区校验基准](docs/gf16-fft-final-pairs-2026-12-07.md#match-prepared-classic-workspace-layouts-directly)
 独立构建但有效格式相同的编解码器可以共享重建工作区。格式比较按行优先顺序一次比较连续的矩阵系数。
 [工作区格式比较基准](docs/gf16-fft-final-pairs-2026-12-07.md#compare-workspace-format-coefficients-contiguously)
+当重建策略选用单任务时，Classic 工作区的并行入口复用串行重建的单校验分片内核。
+[Classic 工作区串行回退基准](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-serial-kernels-in-parallel-classic-workspace-fallbacks)
 `encode_sep_par` 和 `encode_par` 在分片至少为 4 MiB、满足上述条件且编码器策略与当前 Rayon 池均允许两个任务时，
 将校验分片分成两个区间处理。
 [Classic 并行 XOR 基准](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-large-classic-single-parity-xor)
