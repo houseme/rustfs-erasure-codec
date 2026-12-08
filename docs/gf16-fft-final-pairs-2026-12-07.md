@@ -3444,3 +3444,41 @@ The Linux 4 MiB parallel comparison initially ranged from +1.11% to
 different set of four pinned CPUs ranged from −0.70% to +1.35%.
 The initial slowdown did not reproduce in the rerun. macOS checked
 the exact recovered bytes for this size, and timing did not qualify.
+
+## Reuse validated inputs in parallel workspace verification
+
+`verify_with_workspace_par` checks shard counts and lengths before
+preparing the parity workspace. Ordinary Classic matrix verification
+then enters the shared verification implementation directly. That
+avoids the second public-entry check of the input shards and the
+prepared parity buffers. The caller-provided buffer API validates
+its buffer and input lengths at its entry.
+
+The baseline was `bc84c0d4`. Independent release builds enabled SIMD
+and used matching dependency locks. The probe prepared workspaces
+outside timing and checked true or false verification results before
+sampling. Linux x86_64 used Rust 1.100.0, with one logical CPU for the
+small cases and four eligible CPUs for the parallel control.
+macOS ARM64 used Rust 1.100.1. The parallel control used a four-thread
+Rayon pool on both systems. The median of five 75 ms windows forms a
+sample. Reported comparisons require a stable A/A group and at most
+5% same-side elapsed and CPU drift.
+
+| Parallel verification workload | Linux x86_64 elapsed change | macOS ARM64 elapsed change |
+| --- | ---: | ---: |
+| Classic 8+2, 128 B, prepared workspace | −7.11% | −4.02% to −2.24% |
+| Classic 16+2, 128 B, prepared workspace | Drift check inconclusive | −5.08% to −1.51% |
+| Classic 8+2, 128 B, prepared workspace, corrupted parity | −8.76% to −4.06% | −3.98% to −3.64% |
+| Classic 8+2, 128 B, caller-provided buffer control | +0.56% to +2.39% | −2.81% to −1.61% |
+| Classic 8+2, 128 B, ordinary verify control | Drift check inconclusive | −1.68% to −1.37% |
+| Classic 8+1, 128 B, XOR workspace control | −0.39% to +4.20% | −0.36% to +0.35% |
+| Leopard GF16 8+2, 1 KiB, prepared workspace control | −1.30% to −0.97% | −0.93% to −0.16% |
+| Classic 8+2, 1 MiB, parallel-policy control | −2.95% to −0.79% | −0.01% |
+
+Linux's 8+2 prepared-workspace result for valid 128 B shards comes from
+one qualifying comparison. The Linux 16+2 workspace and ordinary
+verification timing remained inconclusive after reruns. Restricting
+direct workspace dispatch to Classic removed the slowdown observed in
+the initial Leopard GF16 workspace candidate. Both platforms passed
+the parallel verification regression tests, including invalid lengths,
+scratch reuse, and corruption detection.
