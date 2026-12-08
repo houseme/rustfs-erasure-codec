@@ -3109,3 +3109,34 @@ The Linux cases had three to four qualifying A/A groups and five to
 six qualifying candidate comparisons. The macOS cases had two to
 four qualifying A/A groups and four to six qualifying candidate
 comparisons.
+
+## Recover a serial Classic Option erasure without building a plan
+
+When the first data shard is missing and its successor is present,
+Classic `fast_one_parity` Option reconstruction can evaluate the
+existing policy using that survivor's length. A serial decision uses
+the generic single-erasure executor after layout validation. This
+skips the temporary reconstruction plan and its shard-index lists.
+
+Native paired release probes compared against `832806bb` with SIMD
+enabled. Each Option recovery cleared the missing slot before the
+timed call, so destination allocation is included. Both builds checked
+the restored data before timing. Linux x86_64 used Rust 1.100.0 with
+affinity to four logical CPUs. macOS ARM64 used Rust 1.100.1. Both builds
+used a four-thread Rayon pool. Each sample is the median of five 65 ms
+windows, with a 5% A/A and same-side ABBA or BAAB drift limit.
+
+| Classic Option recovery | Linux elapsed change | Linux CPU change | macOS elapsed change | macOS CPU change |
+| --- | ---: | ---: | ---: | ---: |
+| 8+1, 128 B, first data shard missing | −6.94% to −6.82% | −6.95% to −6.82% | −22.81% to −19.76% | −22.70% to −19.99% |
+| 16+1, 128 B, first data shard missing | −6.26% to −4.59% | −6.25% to −4.58% | −29.34% to −28.68% | −29.33% to −28.69% |
+| 8+1, 128 B, all shards present | −11.56% to −9.86% | −11.56% to −9.86% | +0.46% to +2.34% | +0.50% to +2.30% |
+| 8+1, 128 B, ordinary matrix control | −0.10% to +2.55% | −0.10% to +2.55% | −0.51% to +0.81% | −0.38% to +0.81% |
+| 8+1, 4 MiB, first data shard missing, parallel control | −0.43% to +1.69% | −1.04% to +0.61% | A/A drift exceeded 5% | −1.62% to +1.37% |
+
+Linux had three to four qualifying A/A groups and three to four
+qualifying comparisons per case. On macOS each 128 B case had four
+qualifying A/A groups and three to four qualifying comparisons.
+The macOS parallel control reports CPU time from a retest with five
+110 ms windows. That retest met CPU drift checks but its elapsed
+A/A groups exceeded the 5% limit.

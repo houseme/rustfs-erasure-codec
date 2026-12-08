@@ -462,6 +462,12 @@ impl crate::ReedSolomon<super::Field> {
         if self.is_leopard_family() {
             return self.reconstruct_leopard_option_direct(shards, |_| true);
         }
+        if self.fast_one_parity_enabled()
+            && let [None, Some(first_survivor), ..] = shards
+        {
+            let len = first_survivor.len();
+            return self.reconstruct_leading_option_erasure(shards, len, false);
+        }
         self.reconstruct_classic_opt(shards, false)
     }
 
@@ -470,7 +476,39 @@ impl crate::ReedSolomon<super::Field> {
         if self.is_leopard_family() {
             return self.reconstruct_leopard_option_direct(shards, |i| i < self.data_shard_count());
         }
+        if self.fast_one_parity_enabled()
+            && let [None, Some(first_survivor), ..] = shards
+        {
+            let len = first_survivor.len();
+            return self.reconstruct_leading_option_erasure(shards, len, true);
+        }
         self.reconstruct_classic_opt(shards, true)
+    }
+
+    #[cfg(feature = "std")]
+    #[inline(never)]
+    fn reconstruct_leading_option_erasure(
+        &self,
+        shards: &mut [Option<Vec<u8>>],
+        shard_len: usize,
+        data_only: bool,
+    ) -> Result<(), crate::Error> {
+        if self
+            .reconstruct_parallel_decision(shard_len, 1, 1, data_only)
+            .use_parallel
+        {
+            return self.reconstruct_classic_opt(shards, data_only);
+        }
+        // The generic serial path validates the layout before recovering the
+        // first data shard directly.
+        if data_only {
+            self.reconstruct_data(shards)?;
+        } else {
+            self.reconstruct(shards)?;
+            self.record_reconstruct_opt_fallback_serial_path();
+        }
+        self.record_reconstruct_entry_path(false);
+        Ok(())
     }
 
     #[cfg(feature = "std")]

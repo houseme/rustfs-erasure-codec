@@ -620,6 +620,10 @@ calls use the same single-parity kernels as serial reconstruction.
 Serial Classic `fast_one_parity` recovery with `Option<Vec<u8>>` also
 binds its single requested destination directly.
 [Classic single-destination Option recovery benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#bind-the-single-classic-option-destination-directly)
+When the policy selects serial execution, Classic `fast_one_parity`
+calls to `reconstruct_opt` and `reconstruct_data_opt` can recover a
+missing first data shard directly after layout validation.
+[Unprepared Classic Option recovery benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#recover-a-serial-classic-option-erasure-without-building-a-plan)
 `encode_sep_par` and `encode_par` split eligible parity shards of at
 least 4 MiB across two Rayon tasks when the codec policy and active pool
 both allow two jobs.

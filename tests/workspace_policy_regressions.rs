@@ -155,11 +155,32 @@ fn option_single_parity_workspaces_only_restore_the_requested_destination() {
         let mut erased = complete.clone();
         erased[missing] = None;
         let mut scoped = erased.clone();
+        #[cfg(feature = "benchmark-metrics")]
+        codec.reset_runtime_profile_stats();
         codec.reconstruct_opt(&mut scoped).unwrap();
         assert_eq!(scoped, complete);
+        #[cfg(feature = "benchmark-metrics")]
+        {
+            let stats = codec.runtime_profile_stats();
+            assert_eq!(stats.reconstruct_entry_serial_calls, 1);
+            assert_eq!(stats.reconstruct_opt_fallback_serial_calls, 1);
+        }
         let mut data_only = erased.clone();
+        #[cfg(feature = "benchmark-metrics")]
+        codec.reset_runtime_profile_stats();
         codec.reconstruct_data_opt(&mut data_only).unwrap();
         assert_eq!(&data_only, if missing == 8 { &erased } else { &complete });
+        #[cfg(feature = "benchmark-metrics")]
+        {
+            let stats = codec.runtime_profile_stats();
+            assert_eq!(stats.reconstruct_entry_serial_calls, 1);
+            assert_eq!(stats.reconstruct_opt_fallback_serial_calls, 0);
+            assert_eq!(
+                stats.reconstruct_data_stage_calls,
+                usize::from(missing != 8)
+            );
+            assert_eq!(stats.reconstruct_parity_stage_calls, 0);
+        }
 
         for selected in [false, true] {
             let mut required = [false; 9];
@@ -181,6 +202,27 @@ fn option_single_parity_workspaces_only_restore_the_requested_destination() {
                 .unwrap();
             assert_eq!(&parallel, expected);
         }
+    }
+}
+
+#[test]
+fn leading_fast_option_recovery_validates_the_suffix_before_initializing() {
+    let codec =
+        ReedSolomon::with_options(4, 1, CodecOptions::builder().fast_one_parity(true).build())
+            .unwrap();
+    for (last_len, expected) in [
+        (0, Error::EmptyShard),
+        (127, Error::IncorrectShardSize),
+        (128, Error::TooFewShardsPresent),
+    ] {
+        let mut shards = encoded(&codec, 128);
+        shards[0] = None;
+        shards[2] = None;
+        shards[4].as_mut().unwrap().truncate(last_len);
+        let before = shards.clone();
+        assert_eq!(codec.reconstruct_opt(&mut shards), Err(expected));
+        assert_eq!(codec.reconstruct_data_opt(&mut shards), Err(expected));
+        assert_eq!(shards, before);
     }
 }
 

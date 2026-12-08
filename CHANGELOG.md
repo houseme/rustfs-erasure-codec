@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Recover a missing first data shard directly in serial Classic fast single-parity Option recovery.
 - Bind the single missing shard directly in serial Classic fast single-parity Option recovery.
 - Reuse the serial Classic single-parity kernels when a parallel reconstruction call selects one job.
 - Compare independently constructed Classic workspace formats using one contiguous coefficient slice.
