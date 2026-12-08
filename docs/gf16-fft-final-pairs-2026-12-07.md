@@ -2935,3 +2935,32 @@ ABBA or BAAB drift limit was 5%.
 Linux had at least three qualifying A/A groups per case and four to
 six qualifying candidate comparisons. macOS had at least two such
 A/A groups and two to six qualifying candidate comparisons per case.
+
+## Recover a single Classic erasure directly after validation
+
+The generic serial Classic `fast_one_parity` entry points reuse the
+present-prefix scan and validate all remaining shard lengths. A
+recoverable layout has exactly one erasure. For characteristic-two
+fields and a requested missing shard, the executor uses the all-ones
+parity row and the two survivor ranges directly. This skips the scoped
+plan and its index lists.
+
+Native paired release probes compared against `8e7411ee` with SIMD
+enabled. Each build worked on a reusable `ShardSlot` and checked the
+recovered bytes before timing. Linux x86_64 used Rust 1.100.0 with
+affinity to one logical CPU. macOS ARM64 used Rust 1.100.1. Each sample
+is the median of five 65 ms windows. The A/A and same-side ABBA or
+BAAB drift limit was 5%.
+
+| Classic serial recovery | Linux elapsed change | Linux CPU change | macOS elapsed change | macOS CPU change |
+| --- | ---: | ---: | ---: | ---: |
+| 8+1, data, 64 B | −23.31% to −21.27% | −23.31% to −21.27% | −25.08% to −22.22% | −25.11% to −22.22% |
+| 16+1, data, 128 B | −7.37% to −6.26% | −7.37% to −6.26% | −20.84% to −17.05% | −20.75% to −17.05% |
+| 8+1, parity, 128 B | −27.54% to −25.00% | −27.54% to −25.01% | −20.21% to −19.78% | −20.14% to −19.72% |
+| 8+1, all shards present, 128 B | +1.96% to +3.84% | +1.96% to +3.83% | −2.15% to +2.84% | −2.13% to +3.50% |
+| 8+1, prepared workspace control, 128 B | +0.40% to +0.90% | +0.40% to +0.88% | −4.03% to −1.93% | −4.07% to −1.86% |
+| 8+1, ordinary matrix control, 128 B | +0.08% to +2.37% | +0.08% to +2.38% | −0.70% to +0.63% | −0.69% to +0.61% |
+
+The Linux cases had at least three qualifying A/A groups and five to
+six qualifying candidate comparisons. The macOS cases had at least one
+qualifying A/A group and four to six qualifying candidate comparisons.

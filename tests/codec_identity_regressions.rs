@@ -231,6 +231,33 @@ fn fast_single_parity_rejects_incompatible_custom_matrix() {
 }
 
 #[test]
+fn fast_single_parity_recovers_tower_field_shards() {
+    let codec = rustfs_erasure_codec::galois_16::ReedSolomon::with_options(
+        4,
+        1,
+        CodecOptions::builder().fast_one_parity(true).build(),
+    )
+    .unwrap();
+    let mut complete: Vec<Vec<[u8; 2]>> = (0..5)
+        .map(|row| {
+            (0..129)
+                .map(|offset| [(row * 31 + offset) as u8, (row * 13 + offset * 19) as u8])
+                .collect()
+        })
+        .collect();
+    codec.encode(&mut complete).unwrap();
+    for missing in 0..complete.len() {
+        let mut shards: Vec<_> = complete.iter().cloned().map(Some).collect();
+        shards[missing] = None;
+        codec.reconstruct_some(&mut shards, &[true; 5]).unwrap();
+        assert_eq!(
+            shards[missing].as_deref(),
+            Some(complete[missing].as_slice())
+        );
+    }
+}
+
+#[test]
 fn clone_preserves_custom_matrix_and_resolved_family() {
     for mode in [
         LeopardMode::Disabled,

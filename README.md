@@ -599,6 +599,10 @@ for 64–256 B shards in 4–16 data-shard layouts.
 The generic serial Classic `fast_one_parity` executor borrows the
 single destination separately from the two survivor ranges.
 [Single-destination recovery benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#borrow-the-single-classic-recovery-destination-directly)
+For characteristic-two fields, unprepared serial `reconstruct`,
+`reconstruct_data`, and `reconstruct_some` can recover a requested
+single erasure directly after layout validation.
+[Unprepared single-parity recovery benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#recover-a-single-classic-erasure-directly-after-validation)
 `encode_sep_par` and `encode_par` split eligible parity shards of at
 least 4 MiB across two Rayon tasks when the codec policy and active pool
 both allow two jobs.

@@ -271,12 +271,24 @@ impl<F: Field> ReedSolomon<F> {
         Ok((state.shard_len, state.number_present))
     }
 
-    /// Keep the validated all-present path free of shape and matrix planning.
+    #[cfg(feature = "std")]
     #[inline]
     pub(crate) fn with_classic_reconstruct_plan<T: ReconstructShard<F>>(
         &self,
         shards: &mut [T],
         goal: ReconstructionGoal<'_>,
+        execute: impl FnOnce(&mut [T], &ClassicReconstructPlan<F>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        self.with_classic_reconstruction(shards, goal, false, execute)
+    }
+
+    /// Keep the validated all-present path free of shape and matrix planning.
+    #[inline]
+    pub(super) fn with_classic_reconstruction<T: ReconstructShard<F>>(
+        &self,
+        shards: &mut [T],
+        goal: ReconstructionGoal<'_>,
+        allow_direct_single_parity: bool,
         execute: impl FnOnce(&mut [T], &ClassicReconstructPlan<F>) -> Result<(), Error>,
     ) -> Result<(), Error> {
         if let ReconstructionGoal::Required(required) = goal
@@ -298,6 +310,23 @@ impl<F: Field> ReedSolomon<F> {
             );
             return Ok(());
         };
+        if allow_direct_single_parity
+            && self.fast_one_parity_enabled()
+            && F::ORDER.is_power_of_two()
+        {
+            for (_, length) in lengths {
+                state.observe(length)?;
+            }
+            if state.number_present < self.data_shard_count() {
+                return Err(Error::TooFewShardsPresent);
+            }
+            return self.execute_classic_single_parity_erasure(
+                shards,
+                goal,
+                first_missing,
+                state.shard_len,
+            );
+        }
         // Build the scoped plan in its final storage. Returning large owned
         // shapes/plans through Result needlessly moves their inline metadata.
         let mut plan = ClassicReconstructPlan::new(ClassicReconstructShape::default(), goal);

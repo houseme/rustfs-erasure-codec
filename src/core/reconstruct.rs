@@ -886,7 +886,7 @@ impl<F: Field> ReedSolomon<F> {
         if self.is_leopard_gf16_family() {
             return self.reconstruct_leopard_gf16(slices, false);
         }
-        self.reconstruct_internal(slices, false)
+        self.reconstruct_internal(slices, ReconstructionGoal::All)
     }
 
     /// Reconstruct only missing data shards (parity shards are not recovered).
@@ -897,7 +897,7 @@ impl<F: Field> ReedSolomon<F> {
         if self.is_leopard_gf16_family() {
             return self.reconstruct_leopard_gf16(slices, true);
         }
-        self.reconstruct_internal(slices, true)
+        self.reconstruct_internal(slices, ReconstructionGoal::Data)
     }
 
     /// Reconstruct only shards marked `true` in the `required` mask.
@@ -942,11 +942,7 @@ impl<F: Field> ReedSolomon<F> {
                 },
             );
         }
-        self.with_classic_reconstruct_plan(
-            shards,
-            ReconstructionGoal::Required(required),
-            |shards, plan| self.execute_classic_plan_serial(shards, plan),
-        )
+        self.reconstruct_internal(shards, ReconstructionGoal::Required(required))
     }
 
     /// Validate both generic and concrete Option recovery with the same error
@@ -1440,16 +1436,65 @@ impl<F: Field> ReedSolomon<F> {
     fn reconstruct_internal<T: ReconstructShard<F>>(
         &self,
         shards: &mut [T],
-        data_only: bool,
+        goal: ReconstructionGoal<'_>,
     ) -> Result<(), Error> {
-        let goal = if data_only {
-            ReconstructionGoal::Data
-        } else {
-            ReconstructionGoal::All
-        };
-        self.with_classic_reconstruct_plan(shards, goal, |shards, plan| {
+        self.with_classic_reconstruction(shards, goal, true, |shards, plan| {
             self.execute_classic_plan_serial(shards, plan)
         })
+    }
+
+    #[inline(never)]
+    pub(super) fn execute_classic_single_parity_erasure<T: ReconstructShard<F>>(
+        &self,
+        shards: &mut [T],
+        goal: ReconstructionGoal<'_>,
+        missing: usize,
+        shard_len: usize,
+    ) -> Result<(), Error> {
+        let data_shards = self.data_shard_count();
+        let data = missing < data_shards;
+        let requested = match goal {
+            ReconstructionGoal::All => true,
+            ReconstructionGoal::Data => data,
+            ReconstructionGoal::Required(required) => {
+                required.get(missing).copied().unwrap_or(false)
+            }
+        };
+        #[cfg(feature = "std")]
+        self.runtime_profile_metrics.record_reconstruct(
+            matches!(goal, ReconstructionGoal::Data),
+            usize::from(requested && data),
+            usize::from(requested && !data),
+            false,
+        );
+        if !requested {
+            return Ok(());
+        }
+        let (before, destination_and_after) = shards.split_at_mut(missing);
+        let (destination, after) = destination_and_after.split_first_mut().unwrap();
+        let mut inputs: SmallVec<[&[F::Elem]; 32]> = SmallVec::with_capacity(data_shards);
+        for shard in before.iter_mut().chain(after) {
+            let input = shard.get().ok_or(Error::TooFewShardsPresent)?;
+            if input.len() != shard_len {
+                return Err(Error::IncorrectShardSize);
+            }
+            inputs.push(input);
+        }
+        #[cfg(feature = "std")]
+        if data {
+            self.runtime_profile_metrics
+                .record_reconstruct_data_stage(shard_len, 1);
+        } else {
+            self.runtime_profile_metrics
+                .record_reconstruct_parity_stage(shard_len, 1);
+        }
+        // In characteristic two the all-ones parity row solves for any
+        // single erasure, regardless of the missing shard's position.
+        let row = self.encoding_format().matrix().get_row(data_shards);
+        Self::reconstruct_classic_output(destination, shard_len, |output| {
+            self.code_classic_recovery_serial(&[row], &inputs, &mut [output]);
+        })?;
+        Ok(())
     }
 }
 

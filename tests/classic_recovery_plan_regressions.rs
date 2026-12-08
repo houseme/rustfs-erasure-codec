@@ -1094,40 +1094,46 @@ impl rustfs_erasure_codec::ReconstructShard<rustfs_erasure_codec::galois_8::Fiel
 
 #[test]
 fn recovery_reads_each_length_once_across_complete_first_middle_and_last_erasure_layouts() {
-    let codec = ReedSolomon::new(4, 2).unwrap();
-    let complete = encoded(&codec, 65);
-    for missing in [None, Some(0), Some(2), Some(5)] {
-        for goal in 0..3 {
-            let mut shards: Vec<_> = complete
-                .iter()
-                .enumerate()
-                .map(|(index, shard)| LengthCountedShard {
-                    data: if missing == Some(index) {
-                        None
+    for codec in [
+        ReedSolomon::new(4, 2).unwrap(),
+        ReedSolomon::with_options(4, 1, CodecOptions::builder().fast_one_parity(true).build())
+            .unwrap(),
+    ] {
+        let total = codec.total_shard_count();
+        let complete = encoded(&codec, 65);
+        for missing in [None, Some(0), Some(2), Some(total - 1)] {
+            for goal in 0..4 {
+                let mut shards: Vec<_> = complete
+                    .iter()
+                    .enumerate()
+                    .map(|(index, shard)| LengthCountedShard {
+                        data: if missing == Some(index) {
+                            None
+                        } else {
+                            shard.clone()
+                        },
+                        length_reads: core::cell::Cell::new(0),
+                        bound_len: None,
+                    })
+                    .collect();
+                match goal {
+                    0 => codec.reconstruct(&mut shards),
+                    1 => codec.reconstruct_data(&mut shards),
+                    _ => codec.reconstruct_some(&mut shards, &[goal == 2; 6][..total]),
+                }
+                .unwrap();
+                for (index, shard) in shards.iter().enumerate() {
+                    assert_eq!(
+                        shard.length_reads.get(),
+                        1,
+                        "missing={missing:?}, goal={goal}, shard={index}"
+                    );
+                    let requested = goal != 3 && (goal != 1 || index < codec.data_shard_count());
+                    if missing == Some(index) && !requested {
+                        assert!(shard.data.is_none());
                     } else {
-                        shard.clone()
-                    },
-                    length_reads: core::cell::Cell::new(0),
-                    bound_len: None,
-                })
-                .collect();
-            match goal {
-                0 => codec.reconstruct(&mut shards),
-                1 => codec.reconstruct_data(&mut shards),
-                _ => codec.reconstruct_some(&mut shards, &[true; 6]),
-            }
-            .unwrap();
-            for (index, shard) in shards.iter().enumerate() {
-                assert_eq!(
-                    shard.length_reads.get(),
-                    1,
-                    "missing={missing:?}, goal={goal}, shard={index}"
-                );
-                let requested = goal != 1 || index < codec.data_shard_count();
-                if missing == Some(index) && !requested {
-                    assert!(shard.data.is_none());
-                } else {
-                    assert_eq!(shard.data, complete[index]);
+                        assert_eq!(shard.data, complete[index]);
+                    }
                 }
             }
         }
@@ -1169,30 +1175,36 @@ fn fast_single_parity_checks_late_survivor_views_before_initializing() {
 
 #[test]
 fn later_invalid_lengths_take_priority_over_insufficient_survivors_without_publication() {
-    let codec = ReedSolomon::new(4, 2).unwrap();
-    let complete = encoded(&codec, 65);
-    for (invalid_len, expected) in [(0, Error::EmptyShard), (64, Error::IncorrectShardSize)] {
-        for goal in 0..3 {
-            let mut shards = complete.clone();
-            shards[..3].fill(None);
-            shards[5] = Some(vec![0; invalid_len]);
-            let before = shards.clone();
-            let result = match goal {
-                0 => codec.reconstruct(&mut shards),
-                1 => codec.reconstruct_data(&mut shards),
-                _ => codec.reconstruct_some(&mut shards, &[false; 6]),
-            };
-            assert_eq!(result, Err(expected));
-            assert_eq!(shards, before);
-            #[cfg(feature = "std")]
-            {
+    for codec in [
+        ReedSolomon::new(4, 2).unwrap(),
+        ReedSolomon::with_options(4, 1, CodecOptions::builder().fast_one_parity(true).build())
+            .unwrap(),
+    ] {
+        let total = codec.total_shard_count();
+        let complete = encoded(&codec, 65);
+        for (invalid_len, expected) in [(0, Error::EmptyShard), (64, Error::IncorrectShardSize)] {
+            for goal in 0..3 {
+                let mut shards = complete.clone();
+                shards[..3].fill(None);
+                shards[total - 1] = Some(vec![0; invalid_len]);
+                let before = shards.clone();
                 let result = match goal {
-                    0 => codec.reconstruct_opt(&mut shards),
-                    1 => codec.reconstruct_data_opt(&mut shards),
-                    _ => codec.reconstruct_some_opt(&mut shards, &[false; 6]),
+                    0 => codec.reconstruct(&mut shards),
+                    1 => codec.reconstruct_data(&mut shards),
+                    _ => codec.reconstruct_some(&mut shards, &[false; 6][..total]),
                 };
                 assert_eq!(result, Err(expected));
                 assert_eq!(shards, before);
+                #[cfg(feature = "std")]
+                {
+                    let result = match goal {
+                        0 => codec.reconstruct_opt(&mut shards),
+                        1 => codec.reconstruct_data_opt(&mut shards),
+                        _ => codec.reconstruct_some_opt(&mut shards, &[false; 6][..total]),
+                    };
+                    assert_eq!(result, Err(expected));
+                    assert_eq!(shards, before);
+                }
             }
         }
     }
