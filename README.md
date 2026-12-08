@@ -155,6 +155,9 @@ checks its prepared shape in constant time.
 Parallel Classic workspace verification dispatches after validating
 the input and preparing the parity buffers.
 [Parallel workspace validation benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-validated-inputs-in-parallel-workspace-verification)
+Serial and parallel verification workspaces reuse the first validated
+shard length when preparing parity scratch.
+[Workspace input validation benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-shard-lengths-when-preparing-verify-workspaces)
 
 Leopard `verify` uses one contiguous parity scratch buffer. For a single
 64-byte parity shard or multiple parity shards totaling at most 1 KiB,

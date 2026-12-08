@@ -162,6 +162,25 @@ impl<F: Field> ReedSolomon<F> {
         self.check_classic_parity(data, to_check, &mut buffer_views)
     }
 
+    #[inline]
+    fn verify_workspace_shard_len<T: AsRef<[F::Elem]>>(
+        &self,
+        slices: &[T],
+    ) -> Result<usize, Error> {
+        check_piece_count!(all => self, slices);
+        let shard_len = slices[0].as_ref().len();
+        if shard_len == 0 {
+            return Err(Error::EmptyShard);
+        }
+        if slices[1..]
+            .iter()
+            .any(|shard| shard.as_ref().len() != shard_len)
+        {
+            return Err(Error::IncorrectShardSize);
+        }
+        Ok(shard_len)
+    }
+
     /// Verify using a pre-allocated [`VerifyWorkspace`] to avoid repeated allocation.
     pub fn verify_with_workspace<T>(
         &self,
@@ -171,10 +190,8 @@ impl<F: Field> ReedSolomon<F> {
     where
         T: AsRef<[F::Elem]>,
     {
-        check_piece_count!(all => self, slices);
-        check_slices!(multi => slices);
-
-        workspace.prepare(self, slices[0].as_ref().len());
+        let shard_len = self.verify_workspace_shard_len(slices)?;
+        workspace.prepare(self, shard_len);
         self.verify_with_validated_buffer(slices, workspace.as_mut_shards())
     }
 
@@ -210,19 +227,21 @@ impl<F: Field> ReedSolomon<F> {
         F::Elem: Send + Sync,
         T: AsRef<[F::Elem]> + Sync,
     {
-        check_piece_count!(all => self, slices);
-        check_slices!(multi => slices);
-
-        workspace.prepare(self, slices[0].as_ref().len());
+        let shard_len = self.verify_workspace_shard_len(slices)?;
+        workspace.prepare(self, shard_len);
         let buffer = workspace.as_mut_shards();
         if self.is_leopard_family() {
             return self.verify_with_buffer_par(slices, buffer);
         }
+        let (data, to_check) = slices.split_at(self.data_shard_count());
         if self.fast_one_parity_enabled() {
-            let (data, to_check) = slices.split_at(self.data_shard_count());
             return Ok(self.check_fast_one_parity_par(data, to_check, buffer));
         }
-        self.verify_with_validated_buffer_par(slices, buffer)
+        self.encode_classic_sep_par_validated(data, buffer, shard_len)?;
+        Ok(buffer
+            .iter()
+            .zip(to_check)
+            .all(|(expected, actual)| expected.as_slice() == actual.as_ref()))
     }
 
     #[cfg(feature = "std")]
@@ -282,21 +301,6 @@ impl<F: Field> ReedSolomon<F> {
         check_piece_count!(all => self, slices);
         check_piece_count!(parity_buf => self, buffer);
         check_slices!(multi => slices, multi => buffer);
-        self.verify_with_validated_buffer_par(slices, buffer)
-    }
-
-    #[cfg(feature = "std")]
-    #[inline]
-    fn verify_with_validated_buffer_par<T, U>(
-        &self,
-        slices: &[T],
-        buffer: &mut [U],
-    ) -> Result<bool, Error>
-    where
-        F::Elem: Send + Sync,
-        T: AsRef<[F::Elem]> + Sync,
-        U: AsRef<[F::Elem]> + AsMut<[F::Elem]> + Send,
-    {
         if self.is_leopard_gf8_family()
             || (self.is_leopard_gf16_family() && self.parity_shard_count() == 1)
         {
