@@ -2907,3 +2907,31 @@ macOS ARM64 used Rust 1.100.1. Each sample is the median of five
 All six Linux comparisons per case passed both drift checks. The macOS
 cases each had at least one qualifying A/A group and three to six
 qualifying candidate comparisons.
+
+## Borrow the single Classic recovery destination directly
+
+In the generic serial Classic `fast_one_parity` executor, one missing shard
+defines the destination and the two survivor ranges. The executor
+borrows these slices directly and checks every survivor view before
+initializing the destination. Both `reconstruct` and
+`reconstruct_with_workspace` use this executor.
+
+Native paired release probes compared against `95de9b40` with SIMD
+enabled. Each build restored a reusable `ShardSlot` and checked the
+recovered bytes before timing. Linux x86_64 used Rust 1.100.0 with
+affinity to one logical CPU. macOS ARM64 used Rust 1.100.1. Each
+sample is the median of five 65 ms windows. The A/A and same-side
+ABBA or BAAB drift limit was 5%.
+
+| Classic serial recovery | Linux elapsed change | Linux CPU change | macOS elapsed change | macOS CPU change |
+| --- | ---: | ---: | ---: | ---: |
+| 8+1, data, 64 B | −24.93% to −21.88% | −24.93% to −21.88% | −28.03% to −22.38% | −26.63% to −22.78% |
+| 16+1, data, 128 B | −25.23% to −23.85% | −25.23% to −23.85% | −25.73% to −14.46% | −25.46% to −15.49% |
+| 32+1, data, 128 B | −18.10% to −14.58% | −18.10% to −14.59% | −8.92% to −8.44% | −8.28% to −7.65% |
+| 8+1, parity, 128 B | −23.66% to −22.96% | −23.66% to −22.96% | −25.94% to −21.87% | −26.09% to −22.65% |
+| 8+1, data, 128 B, prepared workspace | −42.04% to −40.67% | −42.05% to −40.67% | −31.31% to −27.35% | −31.47% to −27.56% |
+| 8+1, ordinary matrix data control, 128 B | −0.41% to +2.19% | −0.40% to +2.19% | −1.80% to +2.53% | −1.21% to +2.27% |
+
+Linux had at least three qualifying A/A groups per case and four to
+six qualifying candidate comparisons. macOS had at least two such
+A/A groups and two to six qualifying candidate comparisons per case.

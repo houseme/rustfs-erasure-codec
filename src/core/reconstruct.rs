@@ -408,6 +408,12 @@ impl<F: Field> ReedSolomon<F> {
         shards: &mut [T],
         plan: &ClassicReconstructPlan<F>,
     ) -> Result<(), Error> {
+        if self.fast_one_parity_enabled()
+            && let [missing] = plan.shape.invalid_indices.as_slice()
+            && plan.has_outputs()
+        {
+            return self.execute_classic_single_parity_plan(shards, plan, *missing);
+        }
         self.execute_classic_plan_with(shards, plan, |_, row, inputs, output| {
             self.code_classic_recovery_serial(&[row], inputs, &mut [output]);
         })
@@ -510,6 +516,53 @@ impl<F: Field> ReedSolomon<F> {
                 compute(false, row, &inputs, output)
             })?;
         }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn execute_classic_single_parity_plan<T: ReconstructShard<F>>(
+        &self,
+        shards: &mut [T],
+        plan: &ClassicReconstructPlan<F>,
+        missing: usize,
+    ) -> Result<(), Error> {
+        #[cfg(feature = "std")]
+        self.runtime_profile_metrics.record_reconstruct(
+            plan.data_only,
+            plan.data_targets().len(),
+            plan.parity_targets().len(),
+            false,
+        );
+        let shard_len = plan.shape.shard_len;
+        let (before, destination_and_after) = shards.split_at_mut(missing);
+        let (destination, after) = destination_and_after.split_first_mut().unwrap();
+        // The validated single-parity layout contains exactly one missing
+        // shard. The two survivor ranges are already in coefficient order.
+        let mut inputs: SmallVec<[&[F::Elem]; 32]> =
+            SmallVec::with_capacity(plan.shape.valid_indices.len());
+        for shard in before.iter_mut().chain(after) {
+            let input = shard.get().ok_or(Error::TooFewShardsPresent)?;
+            if input.len() != shard_len {
+                return Err(Error::IncorrectShardSize);
+            }
+            inputs.push(input);
+        }
+
+        let data_stage = missing < self.data_shard_count();
+        let row = if data_stage {
+            #[cfg(feature = "std")]
+            self.runtime_profile_metrics
+                .record_reconstruct_data_stage(shard_len, 1);
+            plan.data_rows(self).next().unwrap()
+        } else {
+            #[cfg(feature = "std")]
+            self.runtime_profile_metrics
+                .record_reconstruct_parity_stage(shard_len, 1);
+            plan.parity_rows(self).next().unwrap()
+        };
+        Self::reconstruct_classic_output(destination, shard_len, |output| {
+            self.code_classic_recovery_serial(&[row], &inputs, &mut [output]);
+        })?;
         Ok(())
     }
 

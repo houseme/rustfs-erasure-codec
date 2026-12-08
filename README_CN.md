@@ -456,6 +456,8 @@ x86_64 和 AArch64 上，Classic 启用 `fast_one_parity`、布局含 4–16 个
 [Classic 单校验分片重建计划基准](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-the-parity-row-in-classic-single-parity-plans)
 Classic GF8 单校验分片在 4–16 个数据分片、每片 64–256 B 的布局中，串行重建使用直接 XOR。
 [Classic 小分片重建基准](docs/gf16-fft-final-pairs-2026-12-07.md#use-direct-xor-for-small-classic-single-parity-recovery)
+泛型 Classic `fast_one_parity` 串行重建直接借用单个缺失分片及其两侧的幸存分片。
+[Classic 单目标重建基准](docs/gf16-fft-final-pairs-2026-12-07.md#borrow-the-single-classic-recovery-destination-directly)
 `encode_sep_par` 和 `encode_par` 在分片至少为 4 MiB、满足上述条件且编码器策略与当前 Rayon 池均允许两个任务时，
 将校验分片分成两个区间处理。
 [Classic 并行 XOR 基准](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-large-classic-single-parity-xor)

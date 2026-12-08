@@ -596,6 +596,9 @@ borrows the all-ones parity row and skips inverse construction and lookup.
 Serial Classic GF8 single-parity recovery also uses direct field addition
 for 64–256 B shards in 4–16 data-shard layouts.
 [Small Classic recovery benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#use-direct-xor-for-small-classic-single-parity-recovery)
+The generic serial Classic `fast_one_parity` executor borrows the
+single destination separately from the two survivor ranges.
+[Single-destination recovery benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#borrow-the-single-classic-recovery-destination-directly)
 `encode_sep_par` and `encode_par` split eligible parity shards of at
 least 4 MiB across two Rayon tasks when the codec policy and active pool
 both allow two jobs.

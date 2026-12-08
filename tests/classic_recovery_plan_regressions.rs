@@ -1064,6 +1064,7 @@ mod allocation_regressions {
 struct LengthCountedShard {
     data: Option<Vec<u8>>,
     length_reads: core::cell::Cell<usize>,
+    bound_len: Option<usize>,
 }
 
 impl rustfs_erasure_codec::ReconstructShard<rustfs_erasure_codec::galois_8::Field>
@@ -1075,7 +1076,9 @@ impl rustfs_erasure_codec::ReconstructShard<rustfs_erasure_codec::galois_8::Fiel
     }
 
     fn get(&mut self) -> Option<&mut [u8]> {
-        self.data.as_deref_mut()
+        let data = self.data.as_deref_mut()?;
+        let len = self.bound_len.unwrap_or(data.len());
+        data.get_mut(..len)
     }
 
     fn get_or_initialize(
@@ -1105,6 +1108,7 @@ fn recovery_reads_each_length_once_across_complete_first_middle_and_last_erasure
                         shard.clone()
                     },
                     length_reads: core::cell::Cell::new(0),
+                    bound_len: None,
                 })
                 .collect();
             match goal {
@@ -1127,6 +1131,39 @@ fn recovery_reads_each_length_once_across_complete_first_middle_and_last_erasure
                 }
             }
         }
+    }
+}
+
+#[test]
+fn fast_single_parity_checks_late_survivor_views_before_initializing() {
+    let codec =
+        ReedSolomon::with_options(4, 1, CodecOptions::builder().fast_one_parity(true).build())
+            .unwrap();
+    let complete = encoded(&codec, 128);
+    for missing in [0, 2, 4] {
+        let late_survivor = if missing == 4 { 3 } else { 4 };
+        let mut shards: Vec<_> = complete
+            .iter()
+            .enumerate()
+            .map(|(index, shard)| LengthCountedShard {
+                data: if index == missing {
+                    None
+                } else {
+                    shard.clone()
+                },
+                length_reads: core::cell::Cell::new(0),
+                bound_len: (index == late_survivor).then_some(127),
+            })
+            .collect();
+        assert_eq!(
+            codec.reconstruct(&mut shards),
+            Err(Error::IncorrectShardSize)
+        );
+        assert!(shards[missing].data.is_none());
+
+        shards[late_survivor].bound_len = None;
+        codec.reconstruct(&mut shards).unwrap();
+        assert_eq!(shards[missing].data, complete[missing]);
     }
 }
 
