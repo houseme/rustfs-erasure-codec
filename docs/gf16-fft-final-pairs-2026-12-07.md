@@ -3363,3 +3363,43 @@ stable A/A group and at most 5% same-side elapsed and CPU drift.
 
 The Linux 257 B and macOS 4 MiB rows use qualifying reruns. The macOS
 all-present workload verified the bytes, and its timing did not qualify.
+
+## Skip interior Classic Option recovery plans
+
+With Classic GF8 `fast_one_parity`, the unprepared `reconstruct_opt`
+and `reconstruct_data_opt` entries can skip plan construction when only
+an interior data shard is missing and the policy selects serial
+execution. The existing prefix scan finds the missing index, and the
+suffix is fully validated before allocating the output. Shards up to
+256 B use short XOR; larger shards use the generic direct single-parity
+executor. Short all-present layouts return after matching every shard
+length against the first shard.
+
+The release probes used separately compiled baseline and candidate
+binaries with `simd-accel`. Each timed call cleared the destination first,
+and the probe verified exact recovered bytes before sampling. Small
+Linux cases ran on one pinned CPU. The 4 MiB control used four CPUs and
+four Rayon threads. macOS used a four-thread Rayon pool. Each sample is
+the median of five 75 ms windows. A stable A/A group and at most 5%
+same-side elapsed and CPU drift are required.
+
+The baseline was `eaeecc85`. Linux x86_64 used Rust 1.100.0 and macOS
+ARM64 used Rust 1.100.1.
+
+| Classic GF8 Option recovery | Linux x86_64 elapsed change | macOS ARM64 elapsed change |
+| --- | ---: | ---: |
+| 8+1, 128 B, middle data shard missing | −15.38% to −14.47% | −23.51% to −21.45% |
+| 16+1, 128 B, middle data shard missing | −7.80% to −6.53% | −17.53% to −14.76% |
+| 8+1, 128 B, data-only middle recovery | −16.30% to −16.08% | −22.70% to −20.74% |
+| 8+1, 257 B, middle data shard missing | −12.96% to −9.29% | −10.48% to −8.82% |
+| 8+1, 128 B, all shards present | −34.11% to −33.21% | −34.76% to −31.82% |
+| 8+1, 128 B, prepared workspace control | −0.44% to +2.10% | +4.04% to +4.34% |
+| 8+1, 128 B, ordinary matrix control | −2.91% to +2.87% | +0.92% to +2.64% |
+| 8+1, 4 MiB, parallel-policy control | Drift check inconclusive | Drift check inconclusive |
+
+Initial candidates slowed the 257 B Linux control or the all-present
+path. Reusing the generic direct executor for larger serial erasures
+and checking short all-present layouts before plan dispatch addressed
+those regressions. The macOS 128 B middle-data result uses a qualifying
+rerun. The 4 MiB workload verified exact recovered bytes on both hosts,
+and its timing did not qualify.
