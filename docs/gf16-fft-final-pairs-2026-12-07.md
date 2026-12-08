@@ -2818,3 +2818,33 @@ the retest. The A/A and same-side ABBA or BAAB drift limit was 5%.
 The macOS 16+1 result represents one qualifying comparison. The parity
 retest qualified in three of six comparisons, and the 256 KiB retest
 qualified in all six. The Linux cases qualified in all six comparisons.
+
+## Parallelize blocked XOR for Classic single-parity recovery
+
+Parallel reconstruction uses the shared blocked XOR kernel for eligible
+Classic `fast_one_parity` shards of at least 4 MiB. The codec validates
+GF8 byte views, then partitions the missing destination into disjoint
+ranges aligned to 64 KiB. The existing reconstruction policy and the
+active pool's capacity bound the number of tasks.
+
+Native paired release probes compared with `f976b9e8`, with SIMD enabled.
+Both builds used `reconstruct_with_workspace_par` and reusable
+`ShardSlot` destinations and verified the original bytes before timing.
+Linux x86_64 used Rust 1.100.0 and affinity to eight logical CPUs.
+macOS ARM64 used Rust 1.100.1. Samples use the median of five 85 ms
+windows. The A/A and same-side ABBA or BAAB drift limit was 5%.
+The codec and pool both used a four-job budget unless stated otherwise.
+
+| Classic parallel recovery, 4 MiB + 13 bytes per shard | Linux elapsed change | Linux CPU change | macOS elapsed change | macOS CPU change |
+| --- | ---: | ---: | ---: | ---: |
+| 8+1, data | −53.46% to −52.90% | −50.19% to −49.75% | −13.36% to −9.22% | −13.73% to −10.22% |
+| 16+1, data | −19.84% to −18.22% | −19.31% to −17.73% | −26.24% to −19.53% | −28.88% to −22.67% |
+| 8+1, parity | −52.32% to −51.16% | −49.09% to −48.09% | −15.70% to −15.29% | −15.47% to −14.51% |
+| 8+1, data, two-job budget | −58.36% to −57.27% | −56.98% to −55.49% | −30.64% to −24.95% | −31.54% to −26.05% |
+| 8+1, data, eight-job budget | −11.64% to −10.91% | −15.66% to −15.02% | −15.68% to −12.88% | −19.45% to −16.99% |
+| 16+1, data, eight-job budget | −1.20% to +1.49% | −8.03% to −5.55% | −20.93% to −15.00% | −23.95% to −16.19% |
+
+On macOS each case had at least one qualifying A/A group, and two to
+six candidate comparisons passed both elapsed and CPU drift checks.
+On Linux each case had at least three qualifying A/A groups, and four
+to six candidate comparisons passed both checks.

@@ -135,6 +135,13 @@ fn large_fast_single_parity_covers_unaligned_shards_and_a_short_tail() {
             slots[missing].mark_missing();
             let plan = codec.prepare_reconstruct_workspace(&slots).unwrap();
             codec.reconstruct_with_workspace(&mut slots, &plan).unwrap();
+            #[cfg(feature = "std")]
+            if len >= 4 * 1024 * 1024 {
+                slots[missing].as_inner_mut().fill(0x39);
+                slots[missing].mark_missing();
+                pool.install(|| codec.reconstruct_with_workspace_par(&mut slots, &plan))
+                    .unwrap();
+            }
             assert_eq!(backing[missing], original);
         }
     }
@@ -144,13 +151,20 @@ fn large_fast_single_parity_covers_unaligned_shards_and_a_short_tail() {
 #[test]
 fn large_fast_single_parity_recovers_option_workspace() {
     let count = 8;
-    let len = 256 * 1024 + 13;
+    let len = 4 * 1024 * 1024 + 13;
     let codec = ReedSolomon::with_options(
         count,
         1,
-        CodecOptions::builder().fast_one_parity(true).build(),
+        CodecOptions::builder()
+            .fast_one_parity(true)
+            .max_parallel_jobs(2)
+            .build(),
     )
     .unwrap();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
     let mut encoded = data_shards(count + 1, len);
     codec.encode(&mut encoded).unwrap();
     for missing in [0, count] {
@@ -168,6 +182,26 @@ fn large_fast_single_parity_recovers_option_workspace() {
         );
         #[cfg(feature = "benchmark-metrics")]
         assert_eq!(codec.runtime_profile_stats().code_some_serial_calls, 1);
+
+        shards[missing] = None;
+        #[cfg(feature = "benchmark-metrics")]
+        codec.reset_runtime_profile_stats();
+        pool.install(|| codec.reconstruct_opt_with_workspace_par(&mut shards, &plan))
+            .unwrap();
+        assert_eq!(
+            shards[missing].as_deref(),
+            Some(encoded[missing].as_slice())
+        );
+        #[cfg(feature = "benchmark-metrics")]
+        {
+            let stats = codec.runtime_profile_stats();
+            if cfg!(any(target_arch = "aarch64", target_arch = "x86_64"))
+                && stats.parallel_policy_parallel != 0
+            {
+                assert_eq!(stats.code_some_parallel_calls, 1);
+                assert_eq!(stats.code_some_total_chunks, 2);
+            }
+        }
     }
 }
 

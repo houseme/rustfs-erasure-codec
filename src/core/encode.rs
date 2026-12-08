@@ -930,9 +930,10 @@ impl<F: Field> ReedSolomon<F> {
     ) {
         if cfg!(any(target_arch = "aarch64", target_arch = "x86_64")) && F::ORDER == 256 {
             let shard_len = data[0].as_ref().len();
-            if shard_len >= 4 * 1024 * 1024
-                && (4..=16).contains(&data.len())
-                && self.try_encode_parallel_blocked_xor(data, parity, shard_len)
+            if Self::try_code_parallel_blocked_xor(data, parity, shard_len, || {
+                self.parallel_blocked_xor_group_len(shard_len)
+            })
+            .is_some()
             {
                 return;
             }
@@ -942,32 +943,54 @@ impl<F: Field> ReedSolomon<F> {
 
     #[cfg(feature = "std")]
     pub(super) fn parallel_blocked_xor_group_len(&self, shard_len: usize) -> Option<usize> {
-        let decision = self.parallel_policy(shard_len, 1);
-        if !decision.use_parallel || rayon::current_num_threads() < 2 {
+        Self::blocked_xor_group_len(shard_len, self.parallel_policy(shard_len, 1).jobs.min(2))
+    }
+
+    #[cfg(feature = "std")]
+    pub(super) fn blocked_xor_group_len(shard_len: usize, jobs: usize) -> Option<usize> {
+        let jobs = jobs.min(rayon::current_num_threads());
+        if jobs < 2 {
             return None;
         }
-        // Two cache-aligned jobs limit contention on the input streams.
+        // Round up to preserve the requested task cap and align output ranges.
         Some(
             shard_len
-                .div_ceil(2)
+                .div_ceil(jobs)
                 .next_multiple_of(CODE_SLICE_DEFAULT_CHUNK_BYTES),
         )
     }
 
     #[cfg(feature = "std")]
-    #[inline(never)]
-    fn try_encode_parallel_blocked_xor<T: AsRef<[F::Elem]>, U: AsMut<[F::Elem]>>(
-        &self,
+    #[inline]
+    pub(super) fn try_code_parallel_blocked_xor<T: AsRef<[F::Elem]>, U: AsMut<[F::Elem]>>(
         data: &[T],
         parity: &mut [U],
         shard_len: usize,
+        group_len: impl FnOnce() -> Option<usize>,
+    ) -> Option<usize> {
+        if !cfg!(any(target_arch = "aarch64", target_arch = "x86_64"))
+            || F::ORDER != 256
+            || shard_len < 4 * 1024 * 1024
+            || !(4..=16).contains(&data.len())
+        {
+            return None;
+        }
+        let group_len = group_len()?;
+        Self::try_code_parallel_blocked_xor_with_byte_views(data, parity, shard_len, group_len)
+            .then_some(group_len)
+    }
+
+    #[cfg(feature = "std")]
+    #[inline(never)]
+    fn try_code_parallel_blocked_xor_with_byte_views<T: AsRef<[F::Elem]>, U: AsMut<[F::Elem]>>(
+        data: &[T],
+        parity: &mut [U],
+        shard_len: usize,
+        group_len: usize,
     ) -> bool {
         use super::leopard_gf16::ops::xor_shards;
         use rayon::prelude::*;
 
-        let Some(group_len) = self.parallel_blocked_xor_group_len(shard_len) else {
-            return false;
-        };
         let Ok(mut views) = ByteShardViews::<[&[u8]; 16], [&mut [u8]; 1]>::prepare::<F, _, _>(
             data, parity, shard_len,
         ) else {

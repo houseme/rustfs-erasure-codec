@@ -270,6 +270,22 @@ impl<F: Field> ReedSolomon<F> {
             self.code_some_slices_chunked(matrix_rows, inputs, outputs);
             return;
         }
+        if self.fast_one_parity_enabled()
+            && outputs.len() == 1
+            && let Some(group_len) =
+                Self::try_code_parallel_blocked_xor(inputs, outputs, shard_len, || {
+                    Self::blocked_xor_group_len(shard_len, decision.jobs)
+                })
+        {
+            self.runtime_profile_metrics.record_code_some(
+                true,
+                shard_len,
+                inputs.len(),
+                1,
+                group_len,
+            );
+            return;
+        }
         self.code_some_slices_par_chunked_with_jobs(
             matrix_rows,
             inputs,
