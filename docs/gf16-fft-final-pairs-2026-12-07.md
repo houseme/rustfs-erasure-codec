@@ -3332,3 +3332,34 @@ regression. Reruns used the same binaries, including a separately pinned
 CPU for the Linux 128 B parallel-workspace data case. Timing for that
 Linux case and the macOS all-present and 4 MiB cases remained inconclusive
 under the drift gate. All workloads restored matching bytes.
+
+## Reuse serial Option recovery above 256 bytes
+
+When a validated Classic GF8 single-parity plan has one requested
+output and its stage selects one job, the Option parallel entry points
+reuse the serial executor for larger shards. The executor already
+handles a single destination directly. Shards up to 256 B continue
+to use short XOR. Stages that select parallel execution retain the
+bulk executor.
+
+Separate locked release builds of `31373a73` and the candidate used
+`simd-accel`; the harness checked complete recovered bytes before
+timing. Linux x86_64 used Rust 1.100.0 and macOS ARM64 used Rust 1.100.1.
+The single-job cases used an explicit one-job cap. The 4 MiB parallel
+control used a four-thread Rayon pool and checked policy selection.
+Each sample is the median of five 75 ms windows. Results require a
+stable A/A group and at most 5% same-side elapsed and CPU drift.
+
+| Classic GF8 Option recovery, 8+1 layout | Linux x86_64 elapsed change | macOS ARM64 elapsed change |
+| --- | ---: | ---: |
+| 257 B, one job, data shard missing | −20.62% to −20.59% | −26.82% to −23.75% |
+| 4 KiB, one job, data shard missing | −8.86% to −6.39% | −6.96% to −5.90% |
+| 32 KiB, one job, data shard missing | −2.96% to −0.62% | −0.48% to +0.01% |
+| 1 MiB, one job, data shard missing | −1.54% to +0.79% | −0.82% to +0.03% |
+| 1 MiB, one job, parity shard missing | −1.63% to −0.21% | −0.97% to +1.13% |
+| 128 B, short XOR control | −3.93% to +0.50% | −2.62% to +1.50% |
+| 128 B, all shards present | −4.93% to +0.74% | Drift check inconclusive |
+| 4 MiB, parallel-policy control | −3.20% to −0.30% | −1.73% to +0.79% |
+
+The Linux 257 B and macOS 4 MiB rows use qualifying reruns. The macOS
+all-present workload verified the bytes, and its timing did not qualify.
