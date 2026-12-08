@@ -152,6 +152,9 @@ buffers directly for Classic single-parity XOR verification.
 In release builds, a workspace with matching parity count and shard length
 checks its prepared shape in constant time.
 [Workspace shape benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#check-prepared-workspace-shape-in-constant-time)
+Parallel Classic workspace verification dispatches after validating
+the input and preparing the parity buffers.
+[Parallel workspace validation benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-validated-inputs-in-parallel-workspace-verification)
 
 Leopard `verify` uses one contiguous parity scratch buffer. For a single
 64-byte parity shard or multiple parity shards totaling at most 1 KiB,
