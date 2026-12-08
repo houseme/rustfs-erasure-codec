@@ -593,6 +593,9 @@ Parallel reconstruction uses blocked XOR for eligible shards of at least
 In characteristic-two fields, Classic `fast_one_parity` data recovery
 borrows the all-ones parity row and skips inverse construction and lookup.
 [Classic single-parity planning benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-the-parity-row-in-classic-single-parity-plans)
+Serial Classic GF8 single-parity recovery also uses direct field addition
+for 64–256 B shards in 4–16 data-shard layouts.
+[Small Classic recovery benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#use-direct-xor-for-small-classic-single-parity-recovery)
 `encode_sep_par` and `encode_par` split eligible parity shards of at
 least 4 MiB across two Rayon tasks when the codec policy and active pool
 both allow two jobs.

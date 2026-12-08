@@ -2880,3 +2880,30 @@ On Linux all six comparisons per case passed both checks. On macOS
 each case had at least two qualifying A/A groups and two to six
 qualifying candidate comparisons. The ordinary matrix control retains
 its inverse-based plan and records a small slowdown in this probe.
+
+## Use direct XOR for small Classic single-parity recovery
+
+Serial Classic GF8 `fast_one_parity` recovery of 64–256 B shards
+uses the encoder's field-addition loop for layouts with 4–16 data
+shards. Each call writes the missing data or parity shard from the
+validated survivors. The loop uses field elements directly, so it
+also works when the field provides no GF8 byte views.
+
+Native paired release probes compared against `487cf01e` with SIMD
+enabled. Each build used serial `reconstruct` and a reusable
+`ShardSlot` destination and checked the recovered bytes before timing.
+Linux x86_64 used Rust 1.100.0 with affinity to one logical CPU.
+macOS ARM64 used Rust 1.100.1. Each sample is the median of five
+65 ms windows. The A/A and same-side ABBA or BAAB drift limit was 5%.
+
+| Classic serial data recovery | Linux elapsed change | Linux CPU change | macOS elapsed change | macOS CPU change |
+| --- | ---: | ---: | ---: | ---: |
+| 8+1, 64 B | −5.05% to −3.01% | −5.05% to −3.01% | −8.70% to −6.54% | −8.61% to −6.68% |
+| 16+1, 128 B | −18.01% to −16.57% | −18.00% to −16.57% | −11.27% to −7.13% | −10.83% to −6.99% |
+| 8+1, 129 B | −7.21% to −5.03% | −7.20% to −5.03% | −8.79% to −4.17% | −7.77% to −5.68% |
+| 16+1, 256 B | −12.71% to −11.34% | −12.71% to −11.33% | −5.24% to −1.15% | −5.18% to −1.28% |
+| 8+1, 512 B control | −0.67% to +3.85% | −0.68% to +3.85% | −1.33% to +1.65% | −1.35% to +1.51% |
+
+All six Linux comparisons per case passed both drift checks. The macOS
+cases each had at least one qualifying A/A group and three to six
+qualifying candidate comparisons.

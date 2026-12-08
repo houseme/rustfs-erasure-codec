@@ -488,3 +488,42 @@ fn inconsistent_safe_byte_views_fall_back_to_generic_classic() {
     native.encode_sep(&data, &mut expected).unwrap();
     assert_eq!(actual, expected);
 }
+
+#[test]
+fn short_fast_single_parity_recovers_unaligned_shards() {
+    fn check<F: Field<Elem = u8>>() {
+        let count = 8;
+        let codec = rustfs_erasure_codec::ReedSolomon::<F>::with_options(
+            count,
+            1,
+            CodecOptions::builder().fast_one_parity(true).build(),
+        )
+        .unwrap();
+        for len in [64, 129, 256] {
+            let mut backing = data_shards(count + 1, len + 2);
+            let mut data: Vec<_> = backing
+                .iter_mut()
+                .map(|shard| &mut shard[1..=len])
+                .collect();
+            codec.encode(&mut data).unwrap();
+            let mut slots: Vec<_> = data
+                .into_iter()
+                .map(rustfs_erasure_codec::ShardSlot::new_present)
+                .collect();
+            for missing in [count / 2, count] {
+                let original = slots[missing].as_inner().to_vec();
+                slots[missing].as_inner_mut().fill(0x5a);
+                slots[missing].mark_missing();
+                codec.reconstruct(&mut slots).unwrap();
+                assert_eq!(&**slots[missing].as_inner(), original.as_slice());
+            }
+            for (index, shard) in backing.iter().enumerate() {
+                assert_eq!(shard[0], (index * 71) as u8);
+                assert_eq!(shard[len + 1], (index * 71 + (len + 1) * 19) as u8);
+            }
+        }
+    }
+
+    check::<rustfs_erasure_codec::galois_8::Field>();
+    check::<ShortByteViews>();
+}

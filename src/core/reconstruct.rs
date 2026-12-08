@@ -339,19 +339,25 @@ impl<F: Field> ReedSolomon<F> {
     ) {
         // With one all-ones parity row over GF(2^8), every recovered shard
         // is the XOR of the surviving data and parity shards.
-        if self.fast_one_parity_enabled()
-            && outputs.len() == 1
-            && Self::try_code_blocked_xor(inputs, outputs, inputs[0].len())
-        {
-            #[cfg(all(feature = "std", feature = "benchmark-metrics"))]
-            self.runtime_profile_metrics.record_code_some(
-                false,
-                inputs[0].len(),
-                inputs.len(),
-                1,
-                inputs[0].len(),
-            );
-            return;
+        if self.fast_one_parity_enabled() && outputs.len() == 1 {
+            let shard_len = inputs[0].len();
+            let short = F::ORDER == 256
+                && (64..=256).contains(&shard_len)
+                && (4..=16).contains(&inputs.len());
+            if short {
+                self.encode_fast_one_parity(inputs, outputs);
+            }
+            if short || Self::try_code_blocked_xor(inputs, outputs, shard_len) {
+                #[cfg(all(feature = "std", feature = "benchmark-metrics"))]
+                self.runtime_profile_metrics.record_code_some(
+                    false,
+                    shard_len,
+                    inputs.len(),
+                    1,
+                    shard_len,
+                );
+                return;
+            }
         }
         #[cfg(feature = "experimental-pr1-kernels")]
         self.code_reconstruction_slices(rows, inputs, outputs);

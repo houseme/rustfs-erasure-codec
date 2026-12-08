@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Use direct XOR for serial Classic GF8 fast single-parity recovery of small shards.
 - Skip inverse construction and lookup for Classic fast single-parity data recovery.
 - Reuse blocked XOR for parallel Classic single-parity recovery of shards at least 4 MiB.
 - Use blocked XOR for serial Classic single-parity recovery of eligible large shards.
