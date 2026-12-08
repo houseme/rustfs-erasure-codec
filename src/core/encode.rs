@@ -878,12 +878,7 @@ impl<F: Field> ReedSolomon<F> {
         parity: &mut [U],
     ) {
         let first = data[0].as_ref();
-        if cfg!(any(target_arch = "aarch64", target_arch = "x86_64"))
-            && F::ORDER == 256
-            && first.len() >= CODE_SLICE_LARGE_CHUNK_BYTES
-            && (4..=16).contains(&data.len())
-            && Self::try_encode_blocked_xor(data, parity, first.len())
-        {
+        if Self::try_code_blocked_xor(data, parity, first.len()) {
             return;
         }
 
@@ -896,8 +891,21 @@ impl<F: Field> ReedSolomon<F> {
         }
     }
 
+    #[inline]
+    pub(super) fn try_code_blocked_xor<T: AsRef<[F::Elem]>, U: AsMut<[F::Elem]>>(
+        data: &[T],
+        output: &mut [U],
+        shard_len: usize,
+    ) -> bool {
+        cfg!(any(target_arch = "aarch64", target_arch = "x86_64"))
+            && F::ORDER == 256
+            && shard_len >= CODE_SLICE_LARGE_CHUNK_BYTES
+            && (4..=16).contains(&data.len())
+            && Self::try_code_blocked_xor_with_byte_views(data, output, shard_len)
+    }
+
     #[inline(never)]
-    fn try_encode_blocked_xor<T: AsRef<[F::Elem]>, U: AsMut<[F::Elem]>>(
+    fn try_code_blocked_xor_with_byte_views<T: AsRef<[F::Elem]>, U: AsMut<[F::Elem]>>(
         data: &[T],
         parity: &mut [U],
         shard_len: usize,

@@ -10,6 +10,7 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+- Use blocked XOR for serial Classic single-parity recovery of eligible large shards.
 - Stop remaining Classic XOR verification tiles after a parity mismatch.
 - Compare large Classic XOR parity in tiles in ordinary
   `verify_par`, using stack scratch for eligible two-task byte shards.

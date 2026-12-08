@@ -584,6 +584,9 @@ On x86_64 and AArch64, Classic `fast_one_parity` uses blocked XOR
 for 4–16 data shards of at least 256 KiB when the field provides
 validated GF8 byte views.
 [Large Classic XOR benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#block-large-classic-single-parity-xor)
+Serial reconstruction also uses blocked XOR to recover one missing data or
+parity shard under the same conditions.
+[Classic single-parity recovery benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#use-blocked-xor-for-classic-single-parity-recovery)
 `encode_sep_par` and `encode_par` split eligible parity shards of at
 least 4 MiB across two Rayon tasks when the codec policy and active pool
 both allow two jobs.

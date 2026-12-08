@@ -448,6 +448,8 @@ assert!(slots[5].is_present());
 x86_64 和 AArch64 上，Classic 启用 `fast_one_parity`、布局含 4–16 个数据分片、
 每片至少 256 KiB，且有限域提供通过验证的 GF8 字节视图时，编码器按块计算 XOR。
 [Classic 大分片 XOR 基准](docs/gf16-fft-final-pairs-2026-12-07.md#block-large-classic-single-parity-xor)
+串行重建在相同条件下也会按块计算 XOR，用于恢复一个缺失的数据分片或校验分片。
+[Classic 单校验分片重建基准](docs/gf16-fft-final-pairs-2026-12-07.md#use-blocked-xor-for-classic-single-parity-recovery)
 `encode_sep_par` 和 `encode_par` 在分片至少为 4 MiB、满足上述条件且编码器策略与当前 Rayon 池均允许两个任务时，
 将校验分片分成两个区间处理。
 [Classic 并行 XOR 基准](docs/gf16-fft-final-pairs-2026-12-07.md#parallelize-large-classic-single-parity-xor)

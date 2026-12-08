@@ -2788,3 +2788,33 @@ comparisons. The retest qualified in three comparisons for second-job
 corruption and five for 16+1 valid shards. The tail row uses the single
 qualifying original macOS comparison. Repeat benchmarks for the 8+1
 valid and tail cases had no qualifying macOS A/A baseline.
+
+## Use blocked XOR for Classic single-parity recovery
+
+With Classic `fast_one_parity`, one missing data or parity shard
+can be recovered by XORing all surviving shards. Serial reconstruction
+reuses the encoder's blocked XOR kernel on x86_64 and AArch64 for
+4–16 data shards of at least 256 KiB with valid GF8 byte views.
+The reconstruction plan still validates the layout and the destination
+before executing.
+
+The paired release probes compared against `fc67283f` with SIMD enabled.
+Each build used a prepared `ReconstructWorkspace` and a reusable
+`ShardSlot` destination. Both builds restored the exact original shard
+before timing. Linux x86_64 used Rust 1.100.0 with one logical CPU pinned.
+macOS ARM64 used Rust 1.100.1. Each sample is the median of five 65 ms
+windows. The macOS 256 KiB and parity cases used five 110 ms windows in
+the retest. The A/A and same-side ABBA or BAAB drift limit was 5%.
+
+| Classic serial recovery | Linux elapsed change | Linux CPU change | macOS elapsed change | macOS CPU change |
+| --- | ---: | ---: | ---: | ---: |
+| 8+1, data, 1 MiB + 13 bytes | −52.54% to −52.28% | −52.54% to −52.28% | −37.90% to −36.09% | −37.90% to −36.08% |
+| 16+1, data, 1 MiB + 13 bytes | −54.02% to −53.76% | −54.02% to −53.76% | −38.83% | −38.83% |
+| 8+1, parity, 1 MiB + 13 bytes | −52.53% to −52.29% | −52.54% to −52.29% | −39.03% to −36.47% | −38.98% to −36.52% |
+| 8+1, data, 256 KiB | −38.48% to −38.42% | −38.48% to −38.42% | −39.19% to −36.82% | −39.16% to −37.01% |
+| 8+1, data, 64 KiB control | +0.03% to +0.12% | +0.04% to +0.11% | −0.95% to +2.52% | −0.95% to +2.55% |
+| 8+1, data, ordinary matrix control, 1 MiB + 13 bytes | 0.00% to +0.27% | −0.01% to +0.27% | −3.64% to +2.27% | −3.09% to +2.52% |
+
+The macOS 16+1 result represents one qualifying comparison. The parity
+retest qualified in three of six comparisons, and the 256 KiB retest
+qualified in all six. The Linux cases qualified in all six comparisons.

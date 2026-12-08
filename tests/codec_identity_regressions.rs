@@ -122,6 +122,52 @@ fn large_fast_single_parity_covers_unaligned_shards_and_a_short_tail() {
             assert_eq!(&parity[1..=len], expected.as_slice());
             assert_eq!([parity[0], parity[len + 1]], [0xa5; 2]);
         }
+
+        let mut backing = backing;
+        backing.push(parity);
+        for missing in [count / 2, count] {
+            let original = backing[missing].clone();
+            backing[missing][1..=len].fill(0xcc);
+            let mut slots: Vec<_> = backing
+                .iter_mut()
+                .map(|shard| rustfs_erasure_codec::ShardSlot::new_present(&mut shard[1..=len]))
+                .collect();
+            slots[missing].mark_missing();
+            let plan = codec.prepare_reconstruct_workspace(&slots).unwrap();
+            codec.reconstruct_with_workspace(&mut slots, &plan).unwrap();
+            assert_eq!(backing[missing], original);
+        }
+    }
+}
+
+#[cfg(feature = "std")]
+#[test]
+fn large_fast_single_parity_recovers_option_workspace() {
+    let count = 8;
+    let len = 256 * 1024 + 13;
+    let codec = ReedSolomon::with_options(
+        count,
+        1,
+        CodecOptions::builder().fast_one_parity(true).build(),
+    )
+    .unwrap();
+    let mut encoded = data_shards(count + 1, len);
+    codec.encode(&mut encoded).unwrap();
+    for missing in [0, count] {
+        let mut shards: Vec<_> = encoded.iter().cloned().map(Some).collect();
+        shards[missing] = None;
+        let plan = codec.prepare_reconstruct_workspace(&shards).unwrap();
+        #[cfg(feature = "benchmark-metrics")]
+        codec.reset_runtime_profile_stats();
+        codec
+            .reconstruct_opt_with_workspace(&mut shards, &plan)
+            .unwrap();
+        assert_eq!(
+            shards[missing].as_deref(),
+            Some(encoded[missing].as_slice())
+        );
+        #[cfg(feature = "benchmark-metrics")]
+        assert_eq!(codec.runtime_profile_stats().code_some_serial_calls, 1);
     }
 }
 
