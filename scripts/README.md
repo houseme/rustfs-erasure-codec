@@ -68,29 +68,28 @@ No controller changes THP policy or claims physical-host exclusivity.
 1. Run `cargo xtask check-release --tag 9.2.1` and the package dry run from
    a clean checkout. The package, workspace dependency, exact `codec_new` pin
    and local lockfile entry must agree.
-2. In Actions, run CI on the candidate branch with `release_tag=9.2.1`.
-   Leave `release_preflight` off for ordinary CI. Manual runs never upload.
-   Main pushes and release rehearsals run the sustained stress test on
-   native Linux x86_64 and ARM64. Review both job summaries. The package dry
-   run on main reports the repository evidence setting separately. A missing
-   snapshot blocks tag publication even when the functional matrix is green.
-3. Collect [controlled evidence](../docs/release-evidence.md) for the final
-   candidate commit. Run CI again on that commit with `release_preflight`
-   enabled and the full evidence commit SHA in `evidence_ref`. Missing or
-   invalid evidence stops the release before the test matrix starts.
-4. After strict preflight passes, set the repository variable
-   `RSE_RELEASE_EVIDENCE_REF` to that same SHA. Manual inputs do not persist
-   into tag events. Confirm `CRATES_IO_TOKEN` is configured. Push only the
-   `9.2.1` tag at the tested commit when publication is authorized.
+2. Run `gh workflow run ci.yml --ref main -f release_tag=9.2.1` for a
+   non-publishing rehearsal. The default release gate checks the candidate
+   tag, functional and cross-version compatibility tests, native Linux x86_64
+   and ARM64 stress, platform builds, security, resource checks and packaging.
+   Main pushes run the same acceptance checks using the package version.
+3. Match `source_commit` and `tag` in the `functional-acceptance-<run>-<attempt>`
+   artifact to the intended release. Confirm `CRATES_IO_TOKEN` is configured.
+   Only an authorized tag push can upload the package. Push one tag at the
+   tested commit. The tag workflow repeats the checks and verifies the remote
+   tag before publication.
 
-The tag workflow repeats strict validation, checks the live remote tag and
-serializes registry uploads. A retry accepts an existing non-yanked version
+Controlled performance acceptance has its own [manual workflow](../.github/workflows/performance-acceptance.yml).
+It requires [complete evidence](../docs/release-evidence.md). Its result is
+independent of tag publication. Functional acceptance makes no performance claim.
+
+The workflow serializes registry uploads. A retry accepts an existing non-yanked version
 only if the local package, registry checksum and downloaded archive match.
 Inspect the `publication-<run>-<attempt>` artifact for the verified receipt.
 If the registry request fails after upload, retry the workflow on the same
 tag and commit. A mismatched archive requires investigation.
 
-## Strict release inputs
+## Strict performance inputs
 
 `VALIDATION_PROFILE=release` requires these readable, nonempty baseline files:
 

@@ -1,0 +1,262 @@
+name: Controlled performance acceptance
+
+on:
+  schedule:
+    - cron: "0 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      evidence_ref:
+        description: Verified snapshot commit SHA (defaults to RSE_RELEASE_EVIDENCE_REF)
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: performance-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_BASELINE_REF: 9891dbe4cfc0b8aaf46b1011bfe9d8de334b51b6
+
+jobs:
+  # The weekly run exercises the observers without claiming performance acceptance.
+  sampler-diagnostics:
+    needs: release-inputs
+    if: &run_diagnostics ${{ !cancelled() && (github.event_name == 'schedule' || needs.release-inputs.result == 'success') }}
+    name: Check sampler and storage observers
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      RUSTFLAGS: ""
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.1
+
+      - name: Check read-only Linux kernel memory policy provenance
+        run: |
+          cargo xtask memory-policy
+          cargo xtask runtime-context
+
+      - name: Check shared workers and real published-baseline input replay
+        run: |
+          git fetch --no-tags --depth=1 origin "$RELEASE_BASELINE_REF"
+          cargo xtask release-sampling --check --check-workers --baseline-ref "$RELEASE_BASELINE_REF"
+
+      - name: Check real stream views against both codec sources
+        run: cargo xtask diagnose-fixture-layout --check-stream-views --baseline-ref "$RELEASE_BASELINE_REF"
+
+      - name: Check ordinary verify scratch in both diagnostic source copies
+        run: cargo xtask verify-scratch-audit --check --output "$RUNNER_TEMP/verify-scratch-audit"
+
+      - name: Preserve ordinary verify scratch numeric observations
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: verify-scratch-observations
+          path: |
+            ${{ runner.temp }}/verify-scratch-audit/result.json
+            ${{ runner.temp }}/verify-scratch-audit/replay.json
+            ${{ runner.temp }}/verify-scratch-audit/diagnostic-status.json
+            ${{ runner.temp }}/verify-scratch-audit/*-smoke-*.json
+            ${{ runner.temp }}/verify-scratch-audit/*-small_file-*.json
+            ${{ runner.temp }}/verify-scratch-audit/*-journal.jsonl
+          if-no-files-found: ignore
+
+      - name: Check stream owner lifecycles in both diagnostic source copies
+        run: cargo xtask stream-core-audit --check --output "$RUNNER_TEMP/stream-core-audit"
+
+      - name: Verify page-controlled slice fixtures without performance capture
+        run: cargo xtask diagnose-verify-layout --check
+
+      - name: Verify ordinary sampler telemetry has no Rust heap activity
+        run: cargo xtask check-sampler-telemetry
+
+      - name: Compile and test the isolated ShardSlot diagnostic
+        run: cargo xtask diagnose-shard-slot --check
+
+      - name: Compile and test the post-construction CPU placement diagnostic
+        run: cargo xtask diagnose-cpu-placement --check
+
+  release-dynamic-audit:
+    needs: release-inputs
+    if: *run_diagnostics
+    name: Release dynamic storage audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    env:
+      RUSTFLAGS: ""
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2.9.1
+
+      - name: Fetch published baseline
+        run: git fetch --no-tags --depth=1 origin "$RELEASE_BASELINE_REF"
+
+      - name: Check remaining dynamic storage in both source copies
+        # Building both source copies and replaying all 516 workers can exceed 25 minutes.
+        timeout-minutes: 45
+        run: >-
+          cargo xtask diagnose-fixture-layout --check-dynamic
+          --baseline-ref "$RELEASE_BASELINE_REF" --output "$RUNNER_TEMP/dynamic-buffer-audit"
+
+  release-inputs:
+    if: github.event_name == 'workflow_dispatch'
+    name: Validate controlled performance evidence
+    runs-on: ubuntu-latest
+    outputs:
+      evidence_ref: ${{ steps.input.outputs.evidence_ref }}
+    env:
+      RUSTFLAGS: ""
+      RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+      EVIDENCE_REF: ${{ inputs.evidence_ref || vars.RSE_RELEASE_EVIDENCE_REF }}
+    steps:
+      - name: Require an immutable evidence commit
+        id: input
+        shell: bash
+        run: |
+          if [[ -z "$EVIDENCE_REF" ]]; then
+            echo '::error title=Missing release evidence::Set RSE_RELEASE_EVIDENCE_REF or supply evidence_ref with the full SHA of a verified evidence snapshot.'
+            exit 1
+          fi
+          if [[ ! "$EVIDENCE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error title=Invalid release evidence reference::Use the full 40-character lowercase SHA of the evidence commit.'
+            exit 1
+          fi
+          echo "evidence_ref=$EVIDENCE_REF" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout candidate and baseline history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Check candidate version before fetching evidence
+        run: |
+          if [[ -n "$RELEASE_TAG" ]]; then
+            cargo xtask check-release --tag "$RELEASE_TAG"
+          else
+            cargo xtask check-release
+          fi
+
+      - name: Checkout evidence data
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.input.outputs.evidence_ref }}
+          path: .release-evidence
+          persist-credentials: false
+
+      - name: Validate source, digests, complete profiles, drift and regressions
+        run: >-
+          cargo xtask release-evidence verify
+          --manifest .release-evidence/release-evidence/manifest.json
+          --report target/release-preflight/evidence-validation.json
+
+      - name: Record evidence input outcome
+        if: always()
+        env:
+          INPUT_STATUS: ${{ job.status }}
+        run: |
+          report=target/release-preflight/input.json
+          mkdir -p "$(dirname "$report")"
+          if [[ "$INPUT_STATUS" == success ]]; then
+            bash scripts/write-ci-status.sh input "$report"
+          else
+            # Rejected inputs can fail before checkout or Rust setup.
+            jq -n --arg status "$INPUT_STATUS" --arg candidate_commit "$GITHUB_SHA" \
+              --arg evidence_ref "$EVIDENCE_REF" --arg run_id "$GITHUB_RUN_ID" \
+              '{ $status, $candidate_commit, $evidence_ref, $run_id }' > "$report"
+          fi
+
+      - name: Summarize release inputs
+        if: always()
+        run: |
+          echo "### Release inputs" >> "$GITHUB_STEP_SUMMARY"
+          echo "Candidate commit \`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$EVIDENCE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Evidence commit \`$EVIDENCE_REF\`" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Supply a verified evidence commit using RSE_RELEASE_EVIDENCE_REF or evidence_ref. See docs/release-evidence.md.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload evidence validation report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/release-preflight/*.json
+          if-no-files-found: warn
+
+  release-preflight:
+    name: Replay strict performance gates
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    needs:
+      - release-inputs
+      - sampler-diagnostics
+      - release-dynamic-audit
+    env:
+      RUSTFLAGS: ""
+      VALIDATION_PROFILE: release
+      RSE_RELEASE_EVIDENCE: .release-evidence/release-evidence/manifest.json
+
+    steps:
+      - name: Checkout candidate and baseline history
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Checkout validated evidence data
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.release-inputs.outputs.evidence_ref }}
+          path: .release-evidence
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2.9.1
+
+      - name: Verify release versions and optional tag
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          if [[ "$REF_TYPE" == "tag" ]]; then
+            cargo xtask check-release --tag "$GITHUB_REF_NAME"
+          else
+            cargo xtask check-release
+          fi
+
+      - name: Release preflight checks
+        run: bash scripts/release-check.sh
+
+      - name: Record complete preflight outcome
+        if: always()
+        env:
+          PREFLIGHT_STATUS: ${{ job.status }}
+          EVIDENCE_REF: ${{ needs.release-inputs.outputs.evidence_ref }}
+        run: |
+          mkdir -p target/release-preflight
+          bash scripts/write-ci-status.sh preflight target/release-preflight/preflight.json
+
+      - name: Upload preflight report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-preflight-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/release-preflight/*.json
+          if-no-files-found: error

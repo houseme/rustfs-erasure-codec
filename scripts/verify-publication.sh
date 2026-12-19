@@ -61,7 +61,7 @@ curl --fail --silent --show-error --location --retry 3 --user-agent "$agent" \
     "$endpoint/download" --output "$publication/registry.crate"
 [[ "$(sha256sum "$publication/registry.crate" | cut -d ' ' -f 1)" == "$expected" ]]
 jq -n --arg version "$version" --arg tag "$tag" --arg source "$GITHUB_SHA" --arg checksum "$expected" \
-    '{version:$version,tag:$tag,source_commit:$source,registry_checksum:$checksum,registry_verified:true}' \
+    '{version:$version,tag:$tag,source_commit:$source,registry_checksum:$checksum,registry_verified:true,qualification:"functional-and-compatibility",performance_approved:false}' \
     > "$publication/receipt.json"
 if [[ "$1" == prepare ]]; then
     echo 'upload=false' >> "$GITHUB_OUTPUT"

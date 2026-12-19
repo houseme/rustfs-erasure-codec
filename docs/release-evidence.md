@@ -380,30 +380,29 @@ Empty, duplicate, missing, extra, malformed, non-finite, self-comparison
 or incompatible data fails closed. The snapshot is trusted maintainer-supplied
 measurement evidence; hashes detect changes, not fraudulent measurements.
 
-## Preflight before tagging
+## Independent performance acceptance
 
 ```bash
-gh workflow run ci.yml --ref <candidate-branch> \
-  -f release_preflight=true -f release_tag=9.2.1 -f evidence_ref=<full-data-commit>
+gh workflow run performance-acceptance.yml --ref <candidate-branch> \
+  -f evidence_ref=<full-data-commit>
 ```
 
-The normal CI matrix and strict release checks run. The four quantitative gates
-use verified recorded data from the reserved environment; they do not compare
-measurements from a different, shared Actions CPU. Correctness tests, golden
-vectors, backend consistency, SIMD override checks and the package dry-run still
-execute on the candidate. Reports identify the current source, measured source,
-data commit, digests, run and outcome; failed inputs and checks also upload reports.
+This manual workflow requires a complete, immutable data snapshot. It validates
+the source and measured data, then runs the strict release profile, including
+backend consistency, SIMD overrides and regression replay. Missing evidence or
+a failed threshold fails this workflow. It has no registry upload step.
+The weekly schedule exercises the sampler and storage diagnostics only.
+It does not grant performance acceptance.
 
-Manual preflight **never publishes**. After review and rebase merge, confirm the
-main tree matches the measured tree and the exact main commit passes CI. Only then
-create the requested version tag. A tag runs the same strict checks again and
-publishes only after their success, using the registry secret. A dry-run, ordinary
-CI success or presence of the variable alone is insufficient release acceptance.
+The [default publication workflow](../.github/workflows/ci.yml) uses functional
+and compatibility acceptance. Run `gh workflow run ci.yml --ref main -f release_tag=9.2.1`
+to rehearse. Only a tag push can publish. The release does not require
+`RSE_RELEASE_EVIDENCE_REF`. Neither successful publication nor a short benchmark
+campaign qualifies the controlled performance profile.
 
 Local `VALIDATION_PROFILE=release` also accepts `RSE_RELEASE_EVIDENCE=<manifest>`.
-Existing local baseline file inputs remain available for direct measurements;
-they do not replace the mandatory immutable snapshot input in release CI.
-
+Existing local baseline file inputs remain available for direct measurements.
+The independent Actions workflow requires the immutable snapshot.
 
 Formal verification and materialization require manifest schema 4 and the current
 sampling protocol (15). All acceptance thresholds remain unchanged; the new envelope makes the already required layout acceptance part of

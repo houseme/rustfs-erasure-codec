@@ -222,6 +222,8 @@ esac
                 .unwrap();
         assert_eq!(receipt["source_commit"], SOURCE);
         assert_eq!(receipt["registry_verified"], true);
+        assert_eq!(receipt["qualification"], "functional-and-compatibility");
+        assert_eq!(receipt["performance_approved"], false);
         assert!(fixture.run("prepare").status.success());
         assert_eq!(
             fs::read_to_string(dir.join("output")).unwrap(),
