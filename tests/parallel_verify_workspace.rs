@@ -244,9 +244,8 @@ fn large_classic_verification_bounds_scratch_and_checks_partial_stripes() {
         );
         if !fast {
             assert!(codec.verify_par(&shards).unwrap());
-            // In debug builds the policy's environment lookup can allocate
-            // on Windows. Charge it separately from the parity storage.
-            let (decision, policy) = measure(|| codec.parallel_policy(len, parity));
+            // Charge the matrix verification policy separately from parity storage.
+            let (decision, policy) = measure(|| codec.verify_parallel_policy(len));
             assert!(!decision.use_parallel);
             let (valid, adaptive) = measure(|| codec.verify_par(&shards));
             assert_eq!(valid, Ok(true));
@@ -305,7 +304,7 @@ fn workspace_follows_the_existing_parallel_and_leopard_dispatch() {
             )
             .unwrap();
             let mut shards = encoded(&codec, 512 * 1024 + 1);
-            let decision = codec.parallel_policy(shards[0].len(), 3);
+            let decision = codec.verify_parallel_policy(shards[0].len());
             assert!(decision.jobs <= 2);
             println!(
                 "VERIFY_WORKSPACE_DISPATCH field_order={} parallel={} jobs={}",
@@ -1109,7 +1108,7 @@ fn repeated_classic_opt_reuses_private_bounded_scratch() {
     for len in [65536, 2 * 1024 * 1024 + 17, 65536] {
         let mut shards = encoded(&codec, len);
         assert_eq!(codec.verify_opt(&shards), Ok(true));
-        let (_, policy) = measure(|| codec.parallel_policy(len, 2));
+        let (_, policy) = measure(|| codec.verify_parallel_policy(len));
         for offset in [0, len - 1] {
             shards[4][offset] ^= 1;
             let (valid, allocations) = measure(|| codec.verify_opt(&shards));

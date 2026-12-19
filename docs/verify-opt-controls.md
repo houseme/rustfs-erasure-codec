@@ -116,12 +116,13 @@ for round in 1 2; do
 done
 ```
 
-从仓库根目录回放已经归档的数据。退出码 0 表示全部短时检查通过，1 表示报告中有统计拒绝或延迟超限，2 表示输入或运行错误。不要把退出码 1 当成通过。
+从仓库根目录回放已经归档的数据。摘要绑定实测提交 `fc6491ee`，包括后来修正 Windows 调试分配对照的测试文件。核对时从该提交取出原始测试，保留现有工作区和归档校验值。退出码 0 表示全部短时检查通过，1 表示报告中有统计拒绝或延迟超限，2 表示输入或运行错误。不要把退出码 1 当成通过。
 
 ```bash
 dir=benchmarks/gf8-verify-opt/2026-12-19
-shasum -a 256 -c "$dir/SHA256SUMS" || exit 2
 out=$(mktemp -d)
+git show fc6491ee4c545e97484a75e31fffc41c71243083:tests/parallel_verify_workspace.rs > "$out/measured.rs" || exit 2
+sed "s|  tests/parallel_verify_workspace.rs$|  $out/measured.rs|" "$dir/SHA256SUMS" | shasum -a 256 -c - || exit 2
 for arch in x86_64 aarch64; do
   mkdir "$out/$arch"
   tar -xf "$dir/$arch/controls.tar.xz" -C "$out/$arch"

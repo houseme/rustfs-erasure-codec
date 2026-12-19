@@ -139,14 +139,17 @@ fn encoding_and_buffered_verification_borrow_parity_rows_without_allocating() {
                         "single-par-cycle" => data_count,
                         _ => 0,
                     };
-                    // Debug policy queries read a diagnostic environment key;
-                    // Windows converts that key through an allocated UTF-16
-                    // buffer. Measure the unchanged policy independently so it
-                    // cannot be mistaken for a coding-row allocation. Release
-                    // still requires absolute zero for both control and entry.
+                    // Only the encoding policy reads the debug environment key,
+                    // which can allocate a UTF-16 buffer on Windows. Measure
+                    // the policy actually used by this entry. Release still
+                    // requires absolute zero for both control and entry.
                     let policy_calls = allocations(|| {
                         for _ in 0..policy_decisions {
-                            std::hint::black_box(codec.parallel_policy(65, parity_count));
+                            std::hint::black_box(if entry == "verify-buffer-par" {
+                                codec.verify_parallel_policy(65)
+                            } else {
+                                codec.parallel_policy(65, parity_count)
+                            });
                         }
                     });
                     let calls = allocations(|| execute(&mut parity, &mut shards));
