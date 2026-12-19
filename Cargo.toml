@@ -128,6 +128,11 @@ name = "throughput_matrix"
 harness = false
 
 [[bench]]
+name = "classic_paths"
+harness = false
+required-features = ["std"]
+
+[[bench]]
 name = "galois_backend"
 harness = false
 

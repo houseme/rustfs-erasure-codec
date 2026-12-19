@@ -123,6 +123,23 @@ fn all_original_verify_cases_keep_every_observation_at_each_page_size() {
 }
 
 #[test]
+fn striped_verify_requires_the_scratch_shape_of_the_observed_revision() {
+    let full = scratch("verify:10:4:1048576", 2, 4096);
+    let mut striped = scratch("verify:10:4:262144", 2, 4096);
+    striped["case"] = full["case"].clone();
+    assert!(validate(striped.clone()).is_err());
+    striped["striped"] = json!(true);
+    assert!(validate(striped).is_ok());
+    let mut oversized = full;
+    oversized["striped"] = json!(true);
+    assert!(validate(oversized).is_err());
+
+    let mut small = scratch("verify:4:2:1024", 1, 4096);
+    small["striped"] = json!(true);
+    assert!(validate(small).is_ok());
+}
+
+#[test]
 fn scratch_order_storage_results_counters_and_required_fields_are_strict() {
     let original = scratch("verify:4:2:1024", 2, 4096);
     let event = &original["data"]["events"][1];

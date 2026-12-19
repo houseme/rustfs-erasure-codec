@@ -12,6 +12,55 @@ fn data_shards(count: usize, len: usize) -> Vec<Vec<u8>> {
         .collect()
 }
 
+#[test]
+fn in_place_encoding_checks_the_output_layout_once_before_writing() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Shard {
+        bytes: Vec<u8>,
+        reads: AtomicUsize,
+    }
+
+    impl AsRef<[u8]> for Shard {
+        fn as_ref(&self) -> &[u8] {
+            self.reads.fetch_add(1, Ordering::Relaxed);
+            &self.bytes
+        }
+    }
+
+    impl AsMut<[u8]> for Shard {
+        fn as_mut(&mut self) -> &mut [u8] {
+            &mut self.bytes
+        }
+    }
+
+    let codec = galois_8::ReedSolomon::new(4, 2).unwrap();
+    let data = data_shards(4, 65);
+    let mut expected = vec![vec![0; 65]; 2];
+    codec.encode_sep(&data, &mut expected).unwrap();
+    for entry in 0..3 {
+        let mut shards: Vec<_> = data
+            .iter()
+            .cloned()
+            .chain(vec![vec![0xa5; 65]; 2])
+            .map(|bytes| Shard {
+                bytes,
+                reads: AtomicUsize::new(0),
+            })
+            .collect();
+        match entry {
+            0 => codec.encode(&mut shards),
+            1 => codec.encode_par(&mut shards),
+            _ => codec.encode_opt(&mut shards),
+        }
+        .unwrap();
+        for (output, reference) in shards[4..].iter().zip(&expected) {
+            assert_eq!(output.reads.load(Ordering::Relaxed), 1, "entry {entry}");
+            assert_eq!(&output.bytes, reference);
+        }
+    }
+}
+
 // Each failure is a safe Field implementation. Classic must finish preparation
 // before any kernel write, then use ordinary field arithmetic on the original
 // elements when a native view is missing or inconsistent.

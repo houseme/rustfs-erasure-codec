@@ -51,6 +51,7 @@ impl Ledger {
         case: &str,
         iterations: u64,
         page: u64,
+        striped: bool,
         native: bool,
     ) -> Result<Value> {
         if !case.starts_with("verify:")
@@ -74,9 +75,17 @@ impl Ledger {
             return Err("incomplete scratch lifecycle".into());
         }
         let parts: Vec<_> = case.split(':').collect();
+        // The diagnostic covers GF8. The bound comes from the observed
+        // revision's allocation site, independently of the reported lengths.
+        let shard_len = parts[3].parse::<u64>()?;
+        let scratch_per_shard = if striped {
+            shard_len.min(256 * 1024)
+        } else {
+            shard_len
+        };
         let length = parts[2]
             .parse::<u64>()?
-            .checked_mul(parts[3].parse()?)
+            .checked_mul(scratch_per_shard)
             .ok_or("scratch length overflow")?;
         let mut clock = Clock::default();
         let mut inline_calls = 0;

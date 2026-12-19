@@ -1,6 +1,8 @@
 use super::source;
 use crate::Result;
 pub const MODULE: &str = "__rse_stream_core";
+pub const STRIPED_VERIFY: &str =
+    "        let stripe_len = slice_len.min(CODE_SLICE_LARGE_CHUNK_BYTES);";
 
 pub(super) const RECONSTRUCT_BLOCK_CALLS: [&str; 2] = [
     "            plan.reconstruct_block(&mut bufs, actual_len, &data_rows, &parity_rows);",
@@ -225,7 +227,7 @@ pub fn patch(text: &str) -> Result<String> {
 }
 
 pub fn verify_par(text: &str) -> Result<String> {
-    source::method(text, "    pub fn verify_par<T>", |_, edit| {
+    source::method(text, "    pub fn verify_par<T>", |body, edit| {
         let marker = "        let mut scratch: SmallVec<[F::Elem; VERIFY_INLINE_SCRATCH_ELEMS]> =";
         edit.replace(
             marker,
@@ -234,7 +236,22 @@ pub fn verify_par(text: &str) -> Result<String> {
         )?;
         let marker = "        scratch.resize(scratch_len, F::zero());";
         edit.replace(marker,&("        rse_probe.span(\"reserved\", 0, 0, scratch.as_ptr(), scratch.len(), scratch.capacity(), 0, true);\n".to_owned()+marker+"\n        rse_probe.span(\"initialized\", 0, 0, scratch.as_ptr(), scratch.len(), scratch.capacity(), scratch.len(), true);\n        let rse_scratch_range = (scratch.as_ptr(), scratch.len(), scratch.capacity());"),1)?;
-        edit.replace("        self.verify_with_buffer_par(slices, &mut buffer_views)","        let rse_result = self.verify_with_buffer_par(slices, &mut buffer_views);\n        rse_probe.span(\"coded\", 0, 0, rse_scratch_range.0, rse_scratch_range.1, rse_scratch_range.2, rse_scratch_range.1, true);\n        if let Ok(valid) = rse_result { rse_probe.complete(Some(valid)); }\n        rse_result",1)
+        let final_call = "        self.verify_with_buffer_par(slices, &mut buffer_views)";
+        let (start, end) = if body.contains("        if let Some(decision) = matrix_decision {") {
+            (
+                "        if let Some(decision) = matrix_decision {",
+                "            self.verify_with_validated_buffer_par(slices, &mut buffer_views, slice_len)\n        }",
+            )
+        } else {
+            (final_call, final_call)
+        };
+        let completed = ";\n        rse_probe.span(\"coded\", 0, 0, rse_scratch_range.0, rse_scratch_range.1, rse_scratch_range.2, rse_scratch_range.1, true);\n        if let Ok(valid) = rse_result { rse_probe.complete(Some(valid)); }\n        rse_result";
+        edit.after(end, completed)?;
+        edit.replace(
+            start,
+            &format!("        let rse_result = {}", start.trim_start()),
+            1,
+        )
     })
 }
 
@@ -248,6 +265,19 @@ pub fn verify(text: &str) -> Result<String> {
             edit.replace(marker,&("        let mut rse_probe = crate::__rse_verify_scratch::Guard::new(scratch_len);\n".to_owned()+marker),1)?;
             let marker = "        scratch.resize(scratch_len, F::zero());";
             edit.replace(marker,&("        rse_probe.reserved(scratch.as_ptr(), scratch.capacity(), !scratch.spilled());\n".to_owned()+marker+"\n        rse_probe.initialized(scratch.as_ptr(), scratch.len(), scratch.capacity());"),1)?;
+            if body.contains(STRIPED_VERIFY) {
+                // Observe the single scratch allocation for the whole call,
+                // including the early exit when a stripe fails verification.
+                edit.replace(
+                    "        if slice_len > CODE_SLICE_MIN_CHUNK_BYTES {",
+                    "        let rse_result = if slice_len > CODE_SLICE_MIN_CHUNK_BYTES {",
+                    1,
+                )?;
+                return edit.after(
+                    "            self.verify_with_validated_buffer(slices, &mut buffer_views)\n        }",
+                    ";\n        if let Ok(valid) = rse_result { rse_probe.verified(valid); }\n        rse_result",
+                );
+            }
             let (returned, computation) = if body
                 .contains("        self.check_classic_parity(data, to_check, &mut buffer_views)")
             {

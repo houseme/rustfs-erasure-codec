@@ -17,6 +17,18 @@ pub(super) enum Kind {
     Dynamic,
 }
 impl Kind {
+    fn current_layout(self, original: &BTreeMap<String, String>) -> bool {
+        match self {
+            Self::Verify => original
+                .get("src/core/verify.rs")
+                .is_some_and(|s| s.contains(crate::diagnostics::stream::STRIPED_VERIFY)),
+            Self::Stream => original
+                .get("src/core/stream.rs")
+                .is_some_and(|s| s.contains("struct StreamReadBuffer {")),
+            Self::Dynamic => false,
+        }
+    }
+
     fn variant(self) -> &'static str {
         match self {
             Self::Verify => "verify",
@@ -244,7 +256,7 @@ fn worker(
         );
     }
     let payload = match kind {
-        Kind::Verify => json!({"kind":"verify-scratch","ledger":data["scratch"]}),
+        Kind::Verify => json!({"kind":"verify-scratch","ledger":data["scratch"],"striped":current}),
         Kind::Stream => {
             json!({"kind":"stream-core","ledger":data["core"],"views":data["views"],"current":current})
         }
@@ -461,9 +473,7 @@ pub(super) fn check(
             let root = roots.remove(role).ok_or("missing private source copy")?;
             let source = report["sources"][role].clone();
             let (original, plan) = plans.remove(role).ok_or("missing source plan")?;
-            let current = original
-                .get("src/core/stream.rs")
-                .is_some_and(|text| text.contains("struct StreamReadBuffer {"));
+            let current = kind.current_layout(&original);
             let files = sampling::render(&root, Some(kind.variant()), false)?;
             let patch = Overlay::source(
                 context,
@@ -741,9 +751,7 @@ pub(super) fn verify(kind: Kind, output: &Path, repository: &Path) -> Result<Val
             return Err("original source identity differs".into());
         }
         let original = original(kind, repository, source)?;
-        let current = original
-            .get("src/core/stream.rs")
-            .is_some_and(|s| s.contains("struct StreamReadBuffer {"));
+        let current = kind.current_layout(&original);
         if report["source_overlays"][role] != source_plan(kind, &original)?["bindings"]
             || report["harness_sha256"][role] != release::harness(repository)?
             || report["overlay_sha256"][role]

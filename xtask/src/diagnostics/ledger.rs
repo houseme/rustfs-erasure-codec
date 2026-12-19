@@ -181,6 +181,8 @@ pub(crate) enum Request {
         iterations: u64,
         page: u64,
         #[serde(default)]
+        striped: bool,
+        #[serde(default)]
         native: bool,
     },
     StreamCore {
@@ -232,8 +234,9 @@ impl Request {
                 case,
                 iterations,
                 page,
+                striped,
                 native,
-            } => data.validate(&case, iterations, page, native),
+            } => data.validate(&case, iterations, page, striped, native),
             Self::StreamCore {
                 data,
                 case,

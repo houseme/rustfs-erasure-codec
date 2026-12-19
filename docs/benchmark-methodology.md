@@ -203,6 +203,33 @@ isolation. For isolated acceptance, prepare both binaries before measurement,
 reserve and verify the execution resources, and retain every phase's evidence;
 the convenience runner's Cargo/ref switching is not itself an isolation proof.
 
+### Classic operations and concurrent stress
+
+```bash
+cargo bench --locked --features simd-accel --bench classic_paths -- --test
+cargo bench --locked --features simd-accel --bench classic_paths -- 'classic_update/4x2/65536'
+cargo test --locked --test codec_stress
+RSE_STRESS_ROUNDS=128 cargo test --locked --release --features "simd-accel benchmark-metrics" \
+  --test codec_stress sustained_codec_stress -- --ignored --nocapture
+```
+
+`classic_paths` checks four GF8 layouts. The 8+1 case enables fast XOR.
+Encode and valid verification report logical data bytes. Corruption at
+the first or last parity byte and the five replacement patterns report
+latency. Update alternates forward and reverse changes in the same parity
+storage. Input generation, full reference encoding and result checks are
+outside the timed loop. Use identical harnesses for both revisions, prebuild
+the binaries and check both repeat drifts before attributing a timing change.
+
+`codec_stress` shares codecs across callers and reuses a separate verification
+workspace per worker. The regular test exercises short inputs. The ignored
+test runs four workers with 128 rounds each by default, through 1 MiB + 13
+bytes per shard, rounding Leopard sizes to a multiple of 64. Each round
+checks parity corruption, recoverable erasures, excess erasures and cache
+limits. Classic updates are checked against a fresh encoding. Leopard GF16
+is included on little-endian targets. The elapsed time includes fixture
+generation and assertions. Use Criterion for individual operation timings.
+
 ### Classic plan lifecycle diagnostic
 
 The standalone `reconstruct_plans` target shares the shape resource catalog and

@@ -166,6 +166,60 @@ fn tower_updates_match_full_encode_in_field_element_units() {
     check_updates::<rustfs_erasure_codec::galois_16::Field>();
 }
 
+#[test]
+fn sparse_updates_bound_work_inside_a_coding_chunk() {
+    fn check<F: Field>() {
+        let codec = ReedSolomon::<F>::new(4, 2).unwrap();
+        let len = 2 * 64 * 1024 + 513;
+        let original = data::<F>(4, len);
+        let inputs: Vec<_> = original.iter().map(Vec::as_slice).collect();
+        let mut parity = vec![vec![F::zero(); len]; 2];
+        codec.encode_sep(&inputs, &mut parity).unwrap();
+        let initial = parity.clone();
+        for positions in [
+            &[0][..],
+            &[255, 256],
+            &[32769],
+            &[65535, 65536],
+            &[len - 513],
+            &[len - 258],
+            &[len - 1],
+            &[0, 32768, 65535, len - 1],
+        ] {
+            let mut changed = original[2].clone();
+            for &offset in positions {
+                changed[offset] = F::add(changed[offset], F::one());
+            }
+            let mut updated = inputs.clone();
+            updated[2] = &changed;
+            let mut expected = initial.clone();
+            codec.encode_sep(&updated, &mut expected).unwrap();
+            let changes = [None, None, Some(changed.as_slice()), None];
+            let (result, requests) = counted(|| codec.update(&inputs, &changes, &mut parity));
+            result.unwrap();
+            assert_eq!(parity, expected, "positions={positions:?}");
+            if positions.len() == 1 {
+                eprintln!(
+                    "RSE_UPDATE_STORAGE order={} offset={} calls={} bytes={}",
+                    F::ORDER,
+                    positions[0],
+                    requests.calls,
+                    requests.bytes
+                );
+                assert!(
+                    requests.bytes <= 256 * size_of::<F::Elem>(),
+                    "{positions:?} {requests:?}"
+                );
+            }
+            let undo = [None, None, Some(inputs[2]), None];
+            codec.update(&updated, &undo, &mut parity).unwrap();
+            assert_eq!(parity, initial, "undo positions={positions:?}");
+        }
+    }
+    check::<rustfs_erasure_codec::galois_8::Field>();
+    check::<rustfs_erasure_codec::galois_16::Field>();
+}
+
 fn check_requests<F: Field>() {
     let codec = ReedSolomon::<F>::new(4, 2).unwrap();
     for (len, scratch_elements) in [
@@ -294,6 +348,22 @@ fn sparse_updates_compute_only_changed_chunks_and_initialize_no_zero_scratch() {
         zero_initializations, 0,
         "compute directly into initialized Vec elements"
     );
+
+    // Edit one interior element of a full 64 Ki-element chunk. Count both
+    // the delta additions and the elements handed to the two parity kernels.
+    let mut next = changed.clone();
+    next[0][32769] ^= 0xa5;
+    let refs: Vec<_> = changed.iter().map(Vec::as_slice).collect();
+    let changes = [Some(next[0].as_slice()), None, None, None];
+    codec.encode_sep(&next, &mut expected).unwrap();
+    WORK.with(|work| work.set((0, 0, 0)));
+    codec.update(&refs, &changes, &mut parity).unwrap();
+    assert_eq!(parity, expected);
+    let (adds, parity_inputs, zeroes) = WORK.with(Cell::get);
+    eprintln!("RSE_UPDATE_INTERIOR adds={adds} parity_input_elements={parity_inputs}");
+    assert!((1..=256).contains(&adds));
+    assert_eq!(parity_inputs, 2 * adds);
+    assert_eq!(zeroes, 0);
 }
 
 #[test]
@@ -380,6 +450,43 @@ fn complete_validation_precedes_empty_update_and_any_parity_write() {
             codec.update(&refs, &none, &mut parity),
             Err(Error::UnsupportedCodecFamily)
         );
+    }
+}
+
+#[test]
+fn update_uses_the_validated_replacement_view() {
+    struct View<'a>(&'a [u8], Cell<usize>);
+    impl AsRef<[u8]> for View<'_> {
+        fn as_ref(&self) -> &[u8] {
+            let remaining = self.1.get();
+            self.1.set(remaining.saturating_sub(1));
+            if remaining > 0 { self.0 } else { &[] }
+        }
+    }
+    for fast in [false, true] {
+        let parity_count = if fast { 1 } else { 2 };
+        let codec = rustfs_erasure_codec::galois_8::ReedSolomon::with_options(
+            4,
+            parity_count,
+            CodecOptions::builder().fast_one_parity(fast).build(),
+        )
+        .unwrap();
+        for len in [65, 65_537] {
+            let data = data::<rustfs_erasure_codec::galois_8::Field>(4, len);
+            let mut parity = vec![vec![0; len]; parity_count];
+            codec.encode_sep(&data, &mut parity).unwrap();
+            let mut changed = data.clone();
+            changed[2][len / 2] ^= 1;
+            let mut expected = parity.clone();
+            codec.encode_sep(&changed, &mut expected).unwrap();
+            let old: Vec<_> = data
+                .iter()
+                .map(|row| View(row, Cell::new(usize::MAX)))
+                .collect();
+            let changes = [None, None, Some(View(&changed[2], Cell::new(1))), None];
+            codec.update(&old, &changes, &mut parity).unwrap();
+            assert!(parity == expected, "fast={fast}, len={len}");
+        }
     }
 }
 

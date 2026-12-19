@@ -130,6 +130,14 @@ fn main() {
 Classic 1+1 布局的校验系数为 1 且分片不超过 16,384 个元素时，串行矩阵编码器直接复制校验分片。
 [Classic 小分片复制编码基准](docs/gf16-fft-final-pairs-2026-12-07.md#copy-small-classic-parity-shards-directly)
 
+Classic 的 `verify` 按段重算并比对校验片，每个校验片最多暂存 262,144 个有限域元素。
+Classic 矩阵路径的 `verify_par` 和 GF8 的 `verify_opt` 在调度为单任务时沿用这个上限。
+所有分片长度检查通过后，发现不匹配即可停止后续分段。调用方提供缓冲区或工作区时仍会重算完整校验片。
+Leopard 校验会在调整工作区之前拒绝长度不是 64 字节整数倍的分片。
+
+Classic 矩阵路径的 `update` 跳过未变化的分块，并以 256 个元素为单位跳过变化块两端相同的部分。
+单点修改最多需要 256 个元素的差值缓冲区。详见[基准与并发压测命令](docs/benchmark-methodology.md#classic-operations-and-concurrent-stress)。
+
 `verify_with_workspace` 先检查传入的分片，再准备并使用校验暂存区。
 Classic 单校验片启用 XOR 快速路径时，`verify_with_workspace_par` 也直接使用准备好的暂存区。
 [工作区校验基准](docs/gf16-fft-final-pairs-2026-12-07.md#reuse-validated-workspace-buffers)

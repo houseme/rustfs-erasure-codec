@@ -51,19 +51,6 @@ impl crate::ReedSolomon<super::Field> {
     }
 
     #[cfg(feature = "std")]
-    fn validate_opt_shards<T: AsRef<[u8]>>(&self, shards: &[T]) -> Result<usize, crate::Error> {
-        self.validate_opt_shard_count(shards.len())?;
-        let shard_len = shards[0].as_ref().len();
-        if shard_len == 0 {
-            return Err(crate::Error::EmptyShard);
-        }
-        if shards.iter().any(|shard| shard.as_ref().len() != shard_len) {
-            return Err(crate::Error::IncorrectShardSize);
-        }
-        Ok(shard_len)
-    }
-
-    #[cfg(feature = "std")]
     fn encode_leopard_gf8_opt<T, U>(&self, data: &[T], parity: &mut [U]) -> Result<(), crate::Error>
     where
         T: AsRef<[u8]> + Sync,
@@ -385,7 +372,7 @@ impl crate::ReedSolomon<super::Field> {
     {
         if self.is_leopard_gf8_family() {
             let slices = shards.as_mut();
-            self.validate_opt_shards(slices)?;
+            self.validated_shard_len(slices)?;
             let (data, parity) = slices.split_at_mut(self.data_shard_count());
             return self.encode_leopard_gf8_opt(&*data, parity);
         }

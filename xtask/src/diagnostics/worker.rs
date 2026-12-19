@@ -11,6 +11,8 @@ pub(crate) mod journal;
 enum Data {
     VerifyScratch {
         ledger: verify_scratch::Ledger,
+        #[serde(default)]
+        striped: bool,
     },
     StreamCore {
         ledger: stream_core::Ledger,
@@ -169,7 +171,7 @@ impl Request {
             native: self.cpus.is_some(),
         };
         let summary = match self.data {
-            Data::VerifyScratch { ledger } => {
+            Data::VerifyScratch { ledger, striped } => {
                 if self
                     .rows
                     .iter()
@@ -177,7 +179,7 @@ impl Request {
                 {
                     return Err("caller fixture changed inside diagnostic worker".into());
                 }
-                let report = ledger.validate(&self.case, 2, self.page, bindings.native)?;
+                let report = ledger.validate(&self.case, 2, self.page, striped, bindings.native)?;
                 ledger.bind(&bindings)?;
                 report
             }

@@ -145,6 +145,17 @@ The Classic 1+1 serial matrix encoder copies parity directly when its
 coefficient is one and the shard has at most 16,384 elements.
 [Classic parity copy encoding benchmarks](docs/gf16-fft-final-pairs-2026-12-07.md#copy-small-classic-parity-shards-directly)
 
+Classic `verify` regenerates and compares at most 262,144 field elements per
+parity shard at a time. Classic matrix `verify_par` and GF8 `verify_opt` use the
+same bound when the execution policy selects one job. A mismatch stops later
+stripes once all lengths have been validated. Caller-provided buffers and
+workspaces still receive complete parity. Leopard verification rejects lengths
+that are not multiples of 64 before resizing a workspace.
+
+Classic matrix `update` skips unchanged chunks and trims equal 256-element
+blocks at both ends of changed chunks. One isolated edit therefore needs at
+most 256 elements of delta storage. See the [benchmark and stress commands](docs/benchmark-methodology.md#classic-operations-and-concurrent-stress).
+
 `verify_with_workspace` validates the supplied shards before preparing and
 using the parity buffers. `verify_with_workspace_par` also uses the prepared
 buffers directly for Classic single-parity XOR verification.

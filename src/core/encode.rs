@@ -18,6 +18,30 @@ use super::{
 // Keep smaller shards on the existing streaming path.
 const AVX512_CODEGEN_MIN_SHARD_BYTES: usize = 32 * 1024;
 
+struct ShardChange<'a, E> {
+    index: usize,
+    old: &'a [E],
+    new: &'a [E],
+}
+
+// Compare blocks rather than individual elements so byte slices can use
+// optimized equality. Keep one contiguous kernel call per row even when
+// several disjoint writes land in the same coding chunk.
+fn changed_range<E: PartialEq>(old: &[E], new: &[E]) -> Option<core::ops::Range<usize>> {
+    const BLOCK: usize = 256;
+    if old == new {
+        return None;
+    }
+    if old.len() <= BLOCK {
+        return Some(0..old.len());
+    }
+    // Index both ends from the same boundary, even for an uneven final block.
+    let mut blocks = old.chunks(BLOCK).zip(new.chunks(BLOCK)).enumerate();
+    let (first, _) = blocks.find(|(_, (a, b))| a != b)?;
+    let last = blocks.rfind(|(_, (a, b))| a != b).map_or(first, |(i, _)| i);
+    Some(first * BLOCK..old.len().min((last + 1) * BLOCK))
+}
+
 /// Borrow contiguous or planned survivor inputs in coefficient-column order.
 trait CodingInputs<E> {
     type Shard: AsRef<[E]>;
@@ -1084,6 +1108,30 @@ impl<F: Field> ReedSolomon<F> {
         Ok(())
     }
 
+    // In-place encoding and verification share one count and length check.
+    // Reject invalid Leopard lengths before reserving parity scratch.
+    #[inline]
+    pub(crate) fn validated_shard_len<T: AsRef<[F::Elem]>>(
+        &self,
+        slices: &[T],
+    ) -> Result<usize, Error> {
+        check_piece_count!(all => self, slices);
+        let shard_len = slices[0].as_ref().len();
+        if shard_len == 0 {
+            return Err(Error::EmptyShard);
+        }
+        if slices[1..]
+            .iter()
+            .any(|shard| shard.as_ref().len() != shard_len)
+        {
+            return Err(Error::IncorrectShardSize);
+        }
+        if self.is_leopard_family() {
+            leopard::validate_leopard_shard_len(shard_len)?;
+        }
+        Ok(shard_len)
+    }
+
     /// Encode data shards in-place, filling parity shards.
     ///
     /// The first `data_shard_count` slices are data (read-only), the rest are parity (written).
@@ -1094,11 +1142,9 @@ impl<F: Field> ReedSolomon<F> {
     {
         let slices: &mut [U] = shards.as_mut();
 
-        check_piece_count!(all => self, slices);
-        check_slices!(multi => slices);
-
+        self.validated_shard_len(slices)?;
         let (input, output) = slices.split_at_mut(self.data_shard_count());
-        self.encode_sep(&*input, output)
+        self.encode_sep_validated(input, output)
     }
 
     /// Encode from separate data and parity slices.
@@ -1110,7 +1156,19 @@ impl<F: Field> ReedSolomon<F> {
         check_piece_count!(data => self, data);
         check_piece_count!(parity => self, parity);
         check_slices!(multi => data, multi => parity);
+        self.encode_sep_validated(data, parity)
+    }
 
+    #[inline]
+    pub(super) fn encode_sep_validated<T, U>(
+        &self,
+        data: &[T],
+        parity: &mut [U],
+    ) -> Result<(), Error>
+    where
+        T: AsRef<[F::Elem]>,
+        U: AsRef<[F::Elem]> + AsMut<[F::Elem]>,
+    {
         if self.is_leopard_gf8_family() {
             return self.encode_leopard_gf8_sep(data, parity);
         }
@@ -1123,20 +1181,6 @@ impl<F: Field> ReedSolomon<F> {
             return Ok(());
         }
 
-        self.encode_classic_matrix(data, parity)
-    }
-
-    /// Encode validated Classic matrix parity through the shared checked kernel.
-    /// Callers handle family dispatch, fast parity and public layout validation.
-    #[inline]
-    pub(super) fn encode_classic_matrix<
-        T: AsRef<[F::Elem]>,
-        U: AsRef<[F::Elem]> + AsMut<[F::Elem]>,
-    >(
-        &self,
-        data: &[T],
-        parity: &mut [U],
-    ) -> Result<(), Error> {
         let first = data[0].as_ref();
         let shard_len = first.len();
         if self.parity_shard_count() == 1
@@ -1228,8 +1272,9 @@ impl<F: Field> ReedSolomon<F> {
     /// All shard counts and lengths are validated before modifying parity, even
     /// when no shard changed. Delta scratch is bounded by the serial encoding
     /// chunk size and reused across changed shards. In the general matrix path,
-    /// identical chunks need no parity arithmetic and only changed chunks allocate
-    /// scratch. Single-parity fast mode retains its direct, scratch-free XOR path.
+    /// identical chunks need no parity arithmetic. Equal leading and trailing
+    /// blocks of 256 elements are skipped within changed chunks. Single-parity
+    /// fast mode retains its direct, scratch-free XOR path.
     pub fn update<T, U>(
         &self,
         old_data: &[T],
@@ -1254,24 +1299,26 @@ impl<F: Field> ReedSolomon<F> {
         if shard_len == 0 {
             return Err(Error::EmptyShard);
         }
-        let mut has_changes = false;
-        for new_shard in new_data.iter().flatten() {
-            if new_shard.as_ref().len() != shard_len {
+        // Keep the views we validate. A second AsRef call can expose a
+        // different length, silently truncating a zipped delta computation.
+        let mut changes = SmallVec::<[ShardChange<'_, F::Elem>; 16]>::new();
+        for (index, new) in new_data.iter().enumerate() {
+            let Some(new) = new else { continue };
+            let old = old_data[index].as_ref();
+            let new = new.as_ref();
+            if old.len() != shard_len || new.len() != shard_len {
                 return Err(Error::IncorrectShardSize);
             }
-            has_changes = true;
+            changes.push(ShardChange { index, old, new });
         }
-        if !has_changes {
+        if changes.is_empty() {
             return Ok(());
         }
 
         if self.fast_one_parity_enabled() {
             let parity = parity[0].as_mut();
-            for (old, new) in old_data.iter().zip(new_data) {
-                let Some(new) = new else { continue };
-                for ((dst, old_byte), new_byte) in
-                    parity.iter_mut().zip(old.as_ref()).zip(new.as_ref())
-                {
+            for &ShardChange { old, new, .. } in &changes {
+                for ((dst, old_byte), new_byte) in parity.iter_mut().zip(old).zip(new) {
                     *dst = F::add(*dst, F::add(*old_byte, *new_byte));
                 }
             }
@@ -1284,31 +1331,28 @@ impl<F: Field> ReedSolomon<F> {
         // size so custom fields and larger shards retain the existing path.
         #[cfg(feature = "experimental-small-update")]
         if shard_len <= 256 && core::mem::size_of::<F::Elem>() <= 3 {
-            self.update_small_delta(old_data, new_data, parity, chunk_len);
+            self.update_small_delta(&changes, parity);
             return Ok(());
         }
         let mut delta = Vec::new();
 
-        for (i_data, (old, new)) in old_data.iter().zip(new_data).enumerate() {
-            let Some(new) = new else { continue };
-            for (chunk_index, (old, new)) in old
-                .as_ref()
-                .chunks(chunk_len)
-                .zip(new.as_ref().chunks(chunk_len))
-                .enumerate()
+        for &ShardChange { index, old, new } in &changes {
+            for (chunk_index, (old, new)) in
+                old.chunks(chunk_len).zip(new.chunks(chunk_len)).enumerate()
             {
-                if old == new {
+                let Some(range) = changed_range(old, new) else {
                     continue;
-                }
+                };
+                let start = chunk_index * chunk_len + range.start;
+                let (old, new) = (&old[range.clone()], &new[range]);
                 // Grow only for the active changed range and reuse its capacity.
                 // Clear also excludes stale elements when the next chunk is short.
                 delta.clear();
                 delta.reserve_exact(old.len());
                 delta.extend(old.iter().zip(new).map(|(&old, &new)| F::add(old, new)));
-                let start = chunk_index * chunk_len;
                 let end = start + delta.len();
                 for (row, output) in parity.iter_mut().enumerate() {
-                    let coefficient = matrix.get(self.data_shard_count() + row, i_data);
+                    let coefficient = matrix.get(self.data_shard_count() + row, index);
                     F::mul_slice_add(coefficient, &delta, &mut output.as_mut()[start..end]);
                 }
             }
@@ -1319,40 +1363,22 @@ impl<F: Field> ReedSolomon<F> {
 
     #[cfg(feature = "experimental-small-update")]
     #[inline(never)]
-    fn update_small_delta<T, U>(
-        &self,
-        old_data: &[T],
-        new_data: &[Option<T>],
-        parity: &mut [U],
-        chunk_len: usize,
-    ) where
-        T: AsRef<[F::Elem]>,
-        U: AsRef<[F::Elem]> + AsMut<[F::Elem]>,
+    fn update_small_delta<U>(&self, changes: &[ShardChange<'_, F::Elem>], parity: &mut [U])
+    where
+        U: AsMut<[F::Elem]>,
     {
         let matrix = self.encoding_format().matrix();
         let mut delta: SmallVec<[F::Elem; 256]> = SmallVec::new();
 
-        for (i_data, (old, new)) in old_data.iter().zip(new_data).enumerate() {
-            let Some(new) = new else { continue };
-            for (chunk_index, (old, new)) in old
-                .as_ref()
-                .chunks(chunk_len)
-                .zip(new.as_ref().chunks(chunk_len))
-                .enumerate()
-            {
-                if old == new {
-                    continue;
-                }
-                // Grow only for the active changed range and reuse its capacity.
-                // Clear also excludes stale elements when the next chunk is short.
-                delta.clear();
-                delta.extend(old.iter().zip(new).map(|(&old, &new)| F::add(old, new)));
-                let start = chunk_index * chunk_len;
-                let end = start + delta.len();
-                for (row, output) in parity.iter_mut().enumerate() {
-                    let coefficient = matrix.get(self.data_shard_count() + row, i_data);
-                    F::mul_slice_add(coefficient, &delta, &mut output.as_mut()[start..end]);
-                }
+        for &ShardChange { index, old, new } in changes {
+            if old == new {
+                continue;
+            }
+            delta.clear();
+            delta.extend(old.iter().zip(new).map(|(&old, &new)| F::add(old, new)));
+            for (row, output) in parity.iter_mut().enumerate() {
+                let coefficient = matrix.get(self.data_shard_count() + row, index);
+                F::mul_slice_add(coefficient, &delta, output.as_mut());
             }
         }
     }
@@ -1368,7 +1394,22 @@ impl<F: Field> ReedSolomon<F> {
         check_piece_count!(data => self, data);
         check_piece_count!(parity => self, parity);
         check_slices!(multi => data, multi => parity);
+        self.encode_sep_par_validated(data, parity, data[0].as_ref().len())
+    }
 
+    #[cfg(feature = "std")]
+    #[inline]
+    pub(super) fn encode_sep_par_validated<T, U>(
+        &self,
+        data: &[T],
+        parity: &mut [U],
+        shard_len: usize,
+    ) -> Result<(), Error>
+    where
+        F::Elem: Send + Sync,
+        T: AsRef<[F::Elem]> + Sync,
+        U: AsRef<[F::Elem]> + AsMut<[F::Elem]> + Send,
+    {
         if self.is_leopard_gf8_family() {
             return self.encode_leopard_gf8_sep(data, parity);
         }
@@ -1381,24 +1422,23 @@ impl<F: Field> ReedSolomon<F> {
             return Ok(());
         }
 
-        let shard_len = data[0].as_ref().len();
-        self.encode_classic_sep_par_validated(data, parity, shard_len)
+        let decision = self.parallel_policy(shard_len, parity.len());
+        self.encode_classic_matrix_with_decision(data, parity, shard_len, decision)
     }
 
     #[cfg(feature = "std")]
-    #[inline]
-    pub(super) fn encode_classic_sep_par_validated<T, U>(
+    pub(super) fn encode_classic_matrix_with_decision<T, U>(
         &self,
         data: &[T],
         parity: &mut [U],
         shard_len: usize,
+        decision: super::ParallelDecision,
     ) -> Result<(), Error>
     where
         F::Elem: Send + Sync,
         T: AsRef<[F::Elem]> + Sync,
         U: AsRef<[F::Elem]> + AsMut<[F::Elem]> + Send,
     {
-        let decision = self.parallel_policy(shard_len, parity.len());
         // GFNI row selection respects the active backend, including explicit
         // overrides. Table-based generated-kernel eligibility stays separate.
         #[cfg(all(feature = "experimental-parallel-multi-output", rse_x86_gfni))]
@@ -1549,11 +1589,9 @@ impl<F: Field> ReedSolomon<F> {
     {
         let slices: &mut [U] = shards.as_mut();
 
-        check_piece_count!(all => self, slices);
-        check_slices!(multi => slices);
-
+        let shard_len = self.validated_shard_len(slices)?;
         let (input, output) = slices.split_at_mut(self.data_shard_count());
-        self.encode_sep_par(&*input, output)
+        self.encode_sep_par_validated(input, output, shard_len)
     }
 }
 

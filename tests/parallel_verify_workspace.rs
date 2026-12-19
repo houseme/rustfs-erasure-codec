@@ -177,6 +177,100 @@ fn invalid_inputs_do_not_resize_or_overwrite_the_workspace() {
 }
 
 #[test]
+fn misaligned_leopard_verification_rejects_before_allocating_or_resizing() {
+    for family in [CodecFamily::LeopardGF8, CodecFamily::LeopardGF16] {
+        if family == CodecFamily::LeopardGF16 && cfg!(target_endian = "big") {
+            continue;
+        }
+        let codec = rustfs_erasure_codec::galois_8::ReedSolomon::with_options(
+            4,
+            2,
+            CodecOptions::builder().codec_family(family).build(),
+        )
+        .unwrap();
+        let mut workspace = VerifyWorkspace::new(&codec, 64);
+        assert!(
+            codec
+                .verify_with_workspace(&encoded(&codec, 64), &mut workspace)
+                .unwrap()
+        );
+        let before = workspace.clone();
+        let shard = vec![0xa5; 256 * 1024 + 1];
+        let invalid = [shard.as_slice(); 6];
+        for entry in 0..4 {
+            let (result, allocated) = measure(|| match entry {
+                0 => codec.verify_with_workspace(&invalid, &mut workspace),
+                1 => codec.verify_with_workspace_par(&invalid, &mut workspace),
+                2 => codec.verify(&invalid),
+                _ => codec.verify_par(&invalid),
+            });
+            assert_eq!(result, Err(Error::IncorrectShardSize));
+            assert_eq!(allocated, (0, 0), "{family:?} entry {entry}");
+            assert_eq!(workspace, before);
+        }
+    }
+}
+
+#[test]
+fn large_classic_verification_bounds_scratch_and_checks_partial_stripes() {
+    fn check<F: Field>(fast: bool)
+    where
+        F::Elem: Send + Sync,
+    {
+        let parity = if fast { 1 } else { 2 };
+        let codec = ReedSolomon::<F>::with_options(
+            4,
+            parity,
+            CodecOptions::builder()
+                .fast_one_parity(fast)
+                .max_parallel_jobs(1)
+                .build(),
+        )
+        .unwrap();
+        let stripe = 256 * 1024;
+        let len = 2 * stripe + 17;
+        let mut shards = encoded(&codec, len);
+        let mut buffer = vec![vec![F::zero(); len]; parity];
+        assert!(codec.verify(&shards).unwrap());
+        let (valid, (calls, bytes)) = measure(|| codec.verify(&shards));
+        assert_eq!(valid, Ok(true));
+        eprintln!(
+            "RSE_CLASSIC_VERIFY order={} parity={parity} len={len} calls={calls} bytes={bytes}",
+            F::ORDER
+        );
+        assert!(
+            calls <= 1 && bytes <= stripe * parity * size_of::<F::Elem>(),
+            "{calls} allocations, {bytes} bytes"
+        );
+        if !fast {
+            assert!(codec.verify_par(&shards).unwrap());
+            // In debug builds the policy's environment lookup can allocate
+            // on Windows. Charge it separately from the parity storage.
+            let (decision, policy) = measure(|| codec.parallel_policy(len, parity));
+            assert!(!decision.use_parallel);
+            let (valid, adaptive) = measure(|| codec.verify_par(&shards));
+            assert_eq!(valid, Ok(true));
+            assert_eq!(adaptive, (calls + policy.0, bytes + policy.1));
+        }
+        for (row, offset) in [(4, 0), (0, stripe - 1), (4, stripe), (3 + parity, len - 1)] {
+            let saved = shards[row][offset];
+            shards[row][offset] = F::add(saved, F::one());
+            assert_eq!(codec.verify(&shards), Ok(false), "{row} at {offset}");
+            assert_eq!(codec.verify_par(&shards), Ok(false), "{row} at {offset}");
+            assert_eq!(codec.verify_with_buffer(&shards, &mut buffer), Ok(false));
+            shards[row][offset] = saved;
+        }
+        shards[4][0] = F::add(shards[4][0], F::one());
+        shards.last_mut().unwrap().pop();
+        assert_eq!(codec.verify(&shards), Err(Error::IncorrectShardSize));
+    }
+    for fast in [false, true] {
+        check::<rustfs_erasure_codec::galois_8::Field>(fast);
+        check::<rustfs_erasure_codec::galois_16::Field>(fast);
+    }
+}
+
+#[test]
 fn small_verify_validates_late_lengths_before_reporting_corruption() {
     fn check<F: Field>() {
         let codec = ReedSolomon::<F>::new(4, 2).unwrap();

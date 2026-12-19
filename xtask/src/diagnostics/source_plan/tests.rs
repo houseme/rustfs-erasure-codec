@@ -29,16 +29,16 @@ fn complete_plans_bind_generated_bytes_and_every_written_member() {
     for (variant, expected) in [
         (
             "verify-scratch",
-            "0c8b81711c846db3c13902773397a064cbcbddd01a298f12aee57a88ab97a9e9",
+            "e153752f41c3b27950505299aeb58f6ae0601daa17566b5a15769ab54062e4a5",
         ),
         (
             "stream-core",
-            "23b0f3a39dac32c8b37cea5e0a40372a14723e4bbbcf7fa02ac8b070b8e0e533",
+            "23a60320389f7ec1a819a13aae50a87044cce07dbfb8b994df0019e4393f8559",
         ),
         (
             // Current production source, including bounded caches and parallel workspaces.
             "dynamic",
-            "43b603618ac7c8cfc18208f45104f5759f146dc64744bffe3c8292c212fd7a0b",
+            "0d7f0f989fc4a82ec85b51775a1630c35a02a27c54732d15e9a91a2374d54f24",
         ),
     ] {
         let original = original(root, variant);
@@ -213,6 +213,11 @@ fn observer_source_adapters_leave_other_apis_initialization_and_publication_unch
     );
     assert!(changed.contains("rse_probe.verified(valid)"));
     assert!(changed.contains("Guard::new(scratch_len)"));
+    assert!(changed.contains("let rse_result = if slice_len > CODE_SLICE_MIN_CHUNK_BYTES"));
+    let parallel = stream::verify_par(&original).unwrap();
+    assert!(parallel.contains("let rse_result = if let Some(decision) = matrix_decision"));
+    assert!(stream::verify_par(&parallel).is_err());
+    assert!(stream::verify(&changed).is_err());
     assert!(
         stream::verify(
             &original.replace("scratch.resize(scratch_len, F::zero());", "unexpected();")

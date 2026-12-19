@@ -68,7 +68,7 @@ impl Journal {
                 }),
                 2 if index == 0 => {
                     let expected = match data {
-                        Data::VerifyScratch { ledger } => serde_json::to_value(ledger)?,
+                        Data::VerifyScratch { ledger, .. } => serde_json::to_value(ledger)?,
                         Data::StreamCore { ledger, .. } => serde_json::to_value(ledger)?,
                         Data::Dynamic { ledger, .. } => serde_json::to_value(ledger)?,
                     };
