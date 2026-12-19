@@ -70,6 +70,10 @@ No controller changes THP policy or claims physical-host exclusivity.
    and local lockfile entry must agree.
 2. In Actions, run CI on the candidate branch with `release_tag=9.2.1`.
    Leave `release_preflight` off for ordinary CI. Manual runs never upload.
+   Main pushes and release rehearsals run the sustained stress test on
+   native Linux x86_64 and ARM64. Review both job summaries. The package dry
+   run on main reports the repository evidence setting separately. A missing
+   snapshot blocks tag publication even when the functional matrix is green.
 3. Collect [controlled evidence](../docs/release-evidence.md) for the final
    candidate commit. Run CI again on that commit with `release_preflight`
    enabled and the full evidence commit SHA in `evidence_ref`. Missing or

@@ -197,6 +197,24 @@ jobs:
       - name: Verify the actual distributable without uploading
         run: cargo publish --dry-run --locked --registry crates-io --package rustfs-erasure-codec
 
+      - name: Report publication readiness separately from package checks
+        if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
+        env:
+          EVIDENCE_REF: ${{ vars.RSE_RELEASE_EVIDENCE_REF }}
+        run: |
+          version=$(cargo metadata --locked --no-deps --format-version 1 |
+            jq -er '.packages[] | select(.name == "rustfs-erasure-codec") | .version')
+          {
+            echo "### Package dry run passed for $version"
+            echo "Candidate commit \`$GITHUB_SHA\`"
+            if [[ "$EVIDENCE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+              echo 'A repository evidence reference exists. Only a successful strict preflight verifies its contents for this candidate.'
+            else
+              echo 'Tag publication is blocked. Set RSE_RELEASE_EVIDENCE_REF to the verified snapshot commit before pushing a tag.'
+            fi
+            echo "Run CI on this commit with release_preflight enabled and release_tag=$version. Manual runs never publish."
+          } >> "$GITHUB_STEP_SUMMARY"
+
   release-dynamic-audit:
     needs: release-inputs
     if: *validation_allowed
@@ -413,6 +431,26 @@ jobs:
         run: >-
           cargo test --locked -p rustfs-erasure-codec --all-features --lib
           --test parallel_codegen_regressions --test parallel_gfni_rows
+
+      - name: Stress the release candidate on both native Linux architectures
+        if: >-
+          matrix.toolchain == 'stable' &&
+          (matrix.platform == 'Linux' || matrix.platform == 'Linux ARM64') &&
+          ((github.event_name == 'push' && (github.ref_type == 'tag' || github.ref == 'refs/heads/main')) ||
+           (github.event_name == 'workflow_dispatch' && (inputs.release_preflight || inputs.release_tag != '')))
+        env:
+          RSE_STRESS_ROUNDS: '2048'
+        shell: bash
+        run: |
+          cargo test --locked --release -p rustfs-erasure-codec --features 'simd-accel benchmark-metrics' \
+            --test codec_stress sustained_codec_stress -- --exact --ignored --nocapture 2>&1 |
+            tee "$RUNNER_TEMP/codec-stress.log"
+          grep -Fq 'test result: ok. 1 passed; 0 failed' "$RUNNER_TEMP/codec-stress.log"
+          {
+            echo "### Codec stress passed on $(uname -m)"
+            echo "Candidate commit \`$GITHUB_SHA\`"
+            grep -F 'rounds_per_worker=' "$RUNNER_TEMP/codec-stress.log"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   test-windows-native:
     needs: release-inputs
