@@ -11,7 +11,21 @@ The [GF16 recovery table work-count diagnostic](recovery-table-work/2026-10-28/)
 contains a source-bound test-only patch and functional counts; it contains no
 timing or release-acceptance evidence.
 
-The current JSON inventory contains **570 benchmark files**:
+The [dual-architecture GF8 screen](gf8-isa/2026-12-19/) retains two raw
+captures per machine and a checksum list. See the [experiment record](../docs/gf8-isa-acceptance-2026-12-19.md)
+for the worker, compiler, environment, refused cases and replay commands.
+
+The [native follow-up](gf8-isa/2026-12-19-native/) includes two ISA runs,
+same-buffer and parallel diagnostics, and the seven-case Criterion records
+per architecture. The [runbook](../docs/gf8-native-2026-12-19.md) explains
+the separate version and execution-mode comparisons.
+
+[Classic GF8 verification controls](gf8-verify-opt/2026-12-19/) retain the
+initial and revised runs separately, including verification, aligned and
+misaligned slice operations, exchanged output buffers and process counters.
+See [replay instructions and the dispatch correction](../docs/verify-opt-controls.md).
+
+Selected historical JSON archives are listed below. Run the audit for the current inventory.
 
 | Directory | JSON files | Contents |
 | --- | ---: | --- |
@@ -25,11 +39,8 @@ The current JSON inventory contains **570 benchmark files**:
 | [stream-path](stream-path/) | 0 | Historical stream evidence retained in other formats |
 | [x86_64-simd](x86_64-simd/) | 12 | Machine summaries, run metadata and raw benchmark arrays |
 
-The rest of the project has two historical JSON backtest files in `docs/`,
-three required WASM configuration/lockfiles, and one active shared tool contract
-in `xtask/contracts/benchmark.json`. None is a codec runtime input. The shared
-contract is compiled into `xtask` and read by the remaining Python capture
-library; WASM configuration remains JSON for its JavaScript build tooling.
+The shared benchmark contract in `xtask/contracts/benchmark.json` is compiled
+into the Rust replay tools. It is separate from codec runtime inputs.
 
 ```bash
 cargo xtask audit-json

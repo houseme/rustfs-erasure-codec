@@ -21,6 +21,33 @@ env:
   RELEASE_BASELINE_REF: 9891dbe4cfc0b8aaf46b1011bfe9d8de334b51b6
 
 jobs:
+  # Hosted runners check dispatch and data integrity only. Timing needs a reserved CPU.
+  isa-contract:
+    needs: release-inputs
+    if: ${{ !cancelled() && (github.event_name == 'schedule' || needs.release-inputs.result == 'success') }}
+    name: Check native GF8 dispatch on ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2.9.1
+      - name: Check scalar, supported SIMD overrides and automatic selection
+        run: cargo run --locked --release -p rse-release-compatibility --example isa_matrix -- --check
+      - name: Check serial and parallel Classic parity and corruption detection
+        env:
+          RAYON_NUM_THREADS: "2"
+        run: |
+          cargo test --locked --release -p rse-release-compatibility --example parallel_paths
+          cargo run --locked --release -p rse-release-compatibility --example parallel_paths -- --check
+          cargo run --locked --release -p rse-release-compatibility --example verify_control -- --check
+
   # The weekly run exercises the observers without claiming performance acceptance.
   sampler-diagnostics:
     needs: release-inputs
@@ -204,6 +231,7 @@ jobs:
     runs-on: ubuntu-latest
     needs:
       - release-inputs
+      - isa-contract
       - sampler-diagnostics
       - release-dynamic-audit
     env:

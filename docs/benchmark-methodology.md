@@ -157,7 +157,71 @@ The optional `throughput-profile-report` now uses schema 2, adds the full
 lifetimes; `case` alone describes geometry. These counter records are separate
 from Criterion timing samples and from formal release evidence.
 
-Backend kernels:
+### Native GF8 instruction-set screen
+
+Use the [dual-version worker](../scripts/release-compatibility/examples/isa_matrix.rs)
+for low-cost Linux screening before reserving a full release environment. It
+links the workspace's locked `codec_old` and `codec_new` with `std simd-accel`.
+The [controlled release protocol](release-evidence.md) still owns release
+approval. The screen has a smaller catalog, shorter intervals and a single
+logical CPU. The scheduled workflow only exercises the functional check.
+
+```bash
+export RUSTUP_TOOLCHAIN=stable
+export RSE_ISA_REVISION=$(git rev-parse HEAD)
+git diff --exit-code HEAD -- src build.rs Cargo.toml
+cargo build --locked --release -p rse-release-compatibility --example isa_matrix
+target/release/examples/isa_matrix --check
+# Choose an idle CPU and keep its SMT sibling idle too.
+taskset -c 2 target/release/examples/isa_matrix --capture target/isa-raw.json
+cargo xtask replay-isa --input target/isa-raw.json --arch "$(uname -m)" \
+  --revision "$RSE_ISA_REVISION" --report target/isa-report.json
+
+# Repeat the entire matrix on the same reserved CPU, preserving both captures.
+taskset -c 2 target/release/examples/isa_matrix --capture target/isa-repeat.json
+cargo xtask replay-isa --input target/isa-raw.json --repeat target/isa-repeat.json \
+  --arch "$(uname -m)" --revision "$RSE_ISA_REVISION" --report target/isa-pair.json
+```
+
+Use new file names on every run. Archive the raw bytes, lockfile and worker
+source hashes, exact compiler and flags, host CPU model, affinity and load
+observations. The compiled revision identifies codec source and is supplied
+by the builder. Verify the expected revision and binary digest independently.
+CPU pinning alone cannot guarantee a quiet physical host.
+
+* Each supported override, scalar and auto runs in its own process. Both
+  versions must actually select the expected backend. Automatic dispatch can
+  enable specialized paths that explicit overrides disable. Compare like modes.
+* Each backend has nine cases. The two GF8 slice operations cover 64 KiB,
+  1 MiB and 4 MiB with coefficients 173 and 91. Classic 4+2 covers encode,
+  valid verify and reconstruction of data shard zero at 64 KiB per shard.
+  Reconstruction drops and replaces an owned shard each iteration. The worker
+  checks byte arithmetic, parity equality, cross-verification, rejection of
+  corrupted parity and recovered bytes outside the timed loops.
+* Each case calibrates both versions to a common count targeting 130 ms on the
+  faster version. Each A1/B1/B2/A2 phase retains three warmups and nine timed
+  batches. A denotes the published crate and B the local codec. All nine samples
+  must reach 100 ms. The width (eighth minus second sorted sample divided by
+  median) must be at most 10%, and both repeats must drift by at most 5%.
+* One unstable case suppresses all version deltas for that backend. Each stable
+  backend checks the slowest B median against the fastest A median for each case.
+  The screen uses a 10% kernel latency limit and the shared encode, verify and
+  reconstruct_data limits of 10%, 12% and 15%. The diagnostic rate uses the
+  average of B1/B2 median times and either slice bytes or four data shards.
+  It remains descriptive when the gate fails.
+* Replay requires all backends implied by the recorded CPU features and the
+  full ordered case catalog. Exit 0 means the entire screen passed, 1 means
+  the report records instability or regression, and 2 indicates invalid
+  input or an operational error. Retain failed runs alongside repeats.
+* With `--repeat` the two runs must agree on revision, architecture, CPU number
+  and flags. Identical backend results are rejected. Compare corresponding
+  phase medians per call, accounting for independently calibrated counts.
+  A backend passes only when both runs pass and every cross-run drift is
+  at most 5%. The paired report preserves both original assessments, including
+  any single-run signals that fail to reproduce. Use independent host records
+  to confirm both runs used the same machine and executable.
+
+### Backend kernels
 
 ```bash
 cargo bench --bench galois_backend --features std
@@ -174,36 +238,50 @@ RSE_ABBA_COOLDOWN_SECONDS=20 \
 bash scripts/run_galois_backend_abba.sh <baseline-ref> <candidate-ref>
 ```
 
-The script switches refs in `A1 / B1 / B2 / A2` order, extracts raw Criterion
-mean estimates immediately after every stage, and writes `estimates.csv`,
-`summary.json`, `summary.md`, logs, and run metadata under
-`target/benchmark-smoke/galois-backend-abba-*`. Treat the performance conclusion
-as invalid when the A1→A2 baseline drift gate fails; in that case report only
-the validation status and rerun under better resource isolation.
+The script resolves both commits once, checks identical harness inputs and builds
+locked executables in separate temporary Git archives before A1. It requires
+`jq` and either `sha256sum` or `shasum`. The original checkout stays in place.
+Each phase uses a fresh Criterion directory. Extraction reads full names from
+`benchmark.json` even when Criterion shortens the directory. Every stage
+must contain both operations at all three sizes for a single backend.
+The new output directory retains binaries, digests, phase logs, raw samples,
+estimates, metadata and JSON/Markdown summaries. Set `RSE_ABBA_CPUSET` on Linux
+for explicit affinity. Reserve the underlying resources separately.
 
 SIMD smoke (when available):
 
 ```bash
 cargo test --features "std simd-accel" --test benchmark_smoke benchmark_smoke_matrix_runs_and_exports_results -- --ignored --nocapture
 ```
-Use `--ignored` here as well because the artifact-producing smoke benchmark is intentionally not part of the default `cargo test` surface:
-
-```bash
-cargo test --features "std simd-accel" --test benchmark_smoke benchmark_smoke_matrix_runs_and_exports_results -- --ignored --nocapture
-```
-
-
-The analyzer rejects empty/incomplete campaigns, duplicate case/stage estimates,
+The kernel ABBA analyzer rejects empty/incomplete campaigns, duplicate case/stage estimates,
 invalid numeric values, inconsistent resolved revisions and conflicting backend
 provenance. Both A1/A2 and B1/B2 must pass the configured drift limit. A failure
 in any case withholds candidate attribution for the entire campaign, writes an
 explicit failed report and returns nonzero. It does not add a speedup/regression
 threshold. Passing these structural checks still does not establish resource
-isolation. For isolated acceptance, prepare both binaries before measurement,
-reserve and verify the execution resources, and retain every phase's evidence;
-the convenience runner's Cargo/ref switching is not itself an isolation proof.
+isolation. For controlled acceptance use the complete release collector.
 
 ### Classic operations and concurrent stress
+
+Use the [verification control procedure](verify-opt-controls.md) to measure
+`verify_opt` on valid, head-, middle- and tail-corrupted inputs. Its kernel
+controls compare the same addresses before testing misaligned and exchanged
+outputs. Each case needs both complete ABBA rounds. Keep the initial and
+revised archives separate even when they use the same baseline.
+
+For a [native two-CPU comparison](gf8-native-2026-12-19.md), build the
+`parallel_paths` example in `rse-release-compatibility`. Use `--check` for
+functional coverage, `--classic` for paired serial, parallel and workspace
+latencies, or `--kernel` with an explicit diagnostic backend for a same-buffer
+comparison. The reported job count describes the codec's scheduling decision.
+It does not count threads observed running concurrently.
+
+For the seven-case 9.2.0 comparison use `cargo xtask replay-classic --input DIR`.
+Preserve the A1, B1, B2 and A2 Criterion directories. Replay checks all
+20 per-call samples in each of 28 distributions against the reported means.
+A repeat drift over 5% suppresses all deltas. The exit code reports input
+validity and repeatability only. A lower time means that invocation completed
+sooner, with no inference about unrelated API paths or fleet throughput.
 
 ```bash
 cargo bench --locked --features simd-accel --bench classic_paths -- --test

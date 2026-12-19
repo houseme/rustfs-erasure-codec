@@ -135,6 +135,17 @@ Classic 矩阵路径的 `verify_par` 和 GF8 的 `verify_opt` 在调度为单任
 所有分片长度检查通过后，发现不匹配即可停止后续分段。调用方提供缓冲区或工作区时仍会重算完整校验片。
 Leopard 校验会在调整工作区之前拒绝长度不是 64 字节整数倍的分片。
 
+启用 `std` 时，Classic GF8 的 `verify_opt` 对多数据片、总片数不超过 32、单片大于
+16 KiB 的矩阵布局，按调用线程复用校验区。每个线程最多保留 4 MiB 校验数据和少量向量元数据。
+当单片至少 512 KiB 且策略选择并行时，先串行校验 16 KiB，再并行处理剩余部分。
+快速 XOR 与 Leopard 保持原有路径。需要临时存储可使用 `verify_par`，
+需要控制生命周期可使用显式工作区。
+
+`CodecOptions::builder().min_parallel_verify_shard_bytes(bytes)` 只提高 Classic 矩阵校验的
+并行门槛，0 表示沿用通用配置，编码和恢复策略不受影响。可用
+`verify_parallel_policy(shard_len)` 按有限域元素数查询调度决策。
+详见[原机对照与复现方法](docs/verify-opt-controls.md)。
+
 Classic 矩阵路径的 `update` 跳过未变化的分块，并以 256 个元素为单位跳过变化块两端相同的部分。
 单点修改最多需要 256 个元素的差值缓冲区。详见[基准与并发压测命令](docs/benchmark-methodology.md#classic-operations-and-concurrent-stress)。
 
@@ -587,7 +598,9 @@ RSE_ABBA_MEASUREMENT_TIME=2 \
 bash scripts/run_galois_backend_abba.sh <baseline-ref> <candidate-ref>
 ```
 
-如果 A1/A2 baseline drift gate 失败，不应发布性能提升或退化结论。
+脚本在 A1 前完成两版预编译。A1/A2 或 B1/B2 任一漂移超限时，整轮不做性能归因。
+x86_64 和 aarch64 的指令集对照请参阅[双架构实测与回放](docs/gf8-isa-acceptance-2026-12-19.md)。
+原始数据可用 `cargo xtask replay-isa` 离线复核。
 
 推荐参考：
 

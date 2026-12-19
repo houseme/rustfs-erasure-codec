@@ -67,6 +67,8 @@ pub(crate) const PARALLEL_MIN_SHARD_BYTES: usize = 256 * 1024;
 // setup. Keep only the settings consulted by execution and its caches here.
 #[derive(Debug, Clone, Copy)]
 struct ExecutionOptions {
+    #[cfg(feature = "std")]
+    min_parallel_verify_shard_bytes: usize,
     fast_one_parity: bool,
     inversion_cache: bool,
     inversion_cache_capacity: usize,
@@ -77,6 +79,8 @@ struct ExecutionOptions {
 impl From<CodecOptions> for ExecutionOptions {
     fn from(options: CodecOptions) -> Self {
         Self {
+            #[cfg(feature = "std")]
+            min_parallel_verify_shard_bytes: options.min_parallel_verify_shard_bytes,
             fast_one_parity: options.fast_one_parity,
             inversion_cache: options.inversion_cache,
             inversion_cache_capacity: options.inversion_cache_capacity,

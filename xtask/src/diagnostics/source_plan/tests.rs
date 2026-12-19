@@ -29,16 +29,16 @@ fn complete_plans_bind_generated_bytes_and_every_written_member() {
     for (variant, expected) in [
         (
             "verify-scratch",
-            "e153752f41c3b27950505299aeb58f6ae0601daa17566b5a15769ab54062e4a5",
+            "8f723f3f1bf84f878f2bff85c5526855473db2d252c9b6cbc7c85458c19eb0a6",
         ),
         (
             "stream-core",
-            "23a60320389f7ec1a819a13aae50a87044cce07dbfb8b994df0019e4393f8559",
+            "a1d28880870c7c8ea293b0e97ea19b4f876a0515393d64dcea5709cb2f4025c8",
         ),
         (
             // Current production source, including bounded caches and parallel workspaces.
             "dynamic",
-            "0d7f0f989fc4a82ec85b51775a1630c35a02a27c54732d15e9a91a2374d54f24",
+            "72f2d30601ce4d6c407211fde89de908dcaa937e9222f84775cf974da34e1050",
         ),
     ] {
         let original = original(root, variant);

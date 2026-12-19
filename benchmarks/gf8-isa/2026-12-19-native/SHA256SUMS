@@ -1,0 +1,14 @@
+f1c24c99d51d9e8f4b2332c9afaf3fd7f4d5ed3a70bbd545b74a26ba7da6e8f8  scripts/release-compatibility/Cargo.toml
+12bbac5135f685cb3b8f64e94dfaab0bfee46dd370bb2785656b3a2511150f6c  scripts/release-compatibility/examples/isa_matrix.rs
+4b56f86069c277c5a7963ad8e2b37e9b24e9bef6141cce7b07ba8cf16c253c30  scripts/release-compatibility/examples/parallel_paths.rs
+3c3164670b9069acb6bad6a4d1a1815d53f5719819b2249d8349e9fb3d0ad561  xtask/src/isa/contract.rs
+ffde1b0f3b7d1dea8e7baf746b331333bbb25183bd06d6b6c133468a24e07ea9  Cargo.lock
+05d46246906b3916523052a804ee039caccaade425982108ace39ebe7274dd6d  benches/classic_paths.rs
+f8c8f132c5ed19921da43bfed1d3710120b46d426e2c64b034fbea7c8a5894db  benchmarks/gf8-isa/2026-12-19-native/aarch64/capture.json
+36e6c7e9a6fcd74128ae93c1687e0fca919d7fc739cb5eb675b9d29934ac4dbc  benchmarks/gf8-isa/2026-12-19-native/aarch64/classic.tar.xz
+541bd1bcfec7e18ed156ce671c5ad0980cb19b10b16e48d0719d138916ad4393  benchmarks/gf8-isa/2026-12-19-native/aarch64/extra.tar.xz
+80487923fccf470b79345e216f39828ac4a395664154b5836d5a44bad5d3e241  benchmarks/gf8-isa/2026-12-19-native/aarch64/repeat.json
+756bae797fa5a0a640bc5515d1f2a617356c4f133442827b7aadd018adb3c721  benchmarks/gf8-isa/2026-12-19-native/x86_64/capture.json
+f01482965f580c9548a795ed5775632ac2aa3bb1517adae5365899a170089dea  benchmarks/gf8-isa/2026-12-19-native/x86_64/classic.tar.xz
+b2d530c4676ea171cb45337cba0dd01c48e99e6b35314576ea303e5e57098424  benchmarks/gf8-isa/2026-12-19-native/x86_64/extra.tar.xz
+7afc0a684e5a1e38d845d6a6d120daea62239745d617e76fcbb70d58f3aa554d  benchmarks/gf8-isa/2026-12-19-native/x86_64/repeat.json

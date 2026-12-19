@@ -415,19 +415,6 @@ impl crate::ReedSolomon<super::Field> {
     }
 
     #[cfg(feature = "std")]
-    pub fn verify_opt<T>(&self, slices: &[T]) -> Result<bool, crate::Error>
-    where
-        T: AsRef<[u8]> + Sync,
-    {
-        if self.is_leopard_gf8_family() {
-            return self.verify(slices);
-        }
-        // Encoding selects the execution policy and generated kernels together.
-        // An outer serial branch would bypass that shared native dispatch.
-        self.verify_par(slices)
-    }
-
-    #[cfg(feature = "std")]
     pub fn verify_with_buffer_opt<T, U>(
         &self,
         slices: &[T],

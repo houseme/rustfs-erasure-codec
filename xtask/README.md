@@ -18,6 +18,9 @@ cargo xtask audit-workspace
 
 | Command | Purpose |
 | --- | --- |
+| `replay-isa` | Replay one or two [native GF8 backend screens](../docs/benchmark-methodology.md#native-gf8-instruction-set-screen) with full backend coverage, distribution, drift and latency checks |
+| `replay-classic` | Recompute the seven Classic means from twenty samples per stage and withhold all deltas on either repeat failure |
+| `replay-verify-control` | Replay paired [GF8 verification and buffer placement controls](../docs/verify-opt-controls.md) on the two reference CPU configurations |
 | `release-sampling --check --check-workers` | Compile the shared overlay and check all 23 smoke/hotspot workers at one iteration |
 | `release-evidence capture` | Complete controlled baseline/candidate ABBA and paired layout collection |
 | `release-evidence qualify-baseline` | Same-version full-catalog baseline control; no release approval |

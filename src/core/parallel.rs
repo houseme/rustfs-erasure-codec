@@ -6,7 +6,7 @@ use super::{
 };
 
 #[cfg(feature = "std")]
-pub const PARALLEL_POLICY_VERSION: u32 = 3;
+pub const PARALLEL_POLICY_VERSION: u32 = 4;
 #[cfg(feature = "std")]
 const RS_PARALLEL_POLICY_MIN_PARALLEL_SHARD_BYTES_ENV: &str =
     "RS_PARALLEL_POLICY_MIN_PARALLEL_SHARD_BYTES";
@@ -362,6 +362,25 @@ impl<F: Field> ReedSolomon<F> {
     #[cfg(feature = "std")]
     pub fn effective_parallel_policy(&self) -> ParallelPolicy {
         self.policy_cache.data
+    }
+
+    /// Scheduling decision for Classic matrix verification. The shard length
+    /// is in field elements. Leopard and fast XOR have separate execution paths.
+    pub fn verify_parallel_policy(&self, shard_len: usize) -> ParallelDecision {
+        let mut policy = self.effective_parallel_policy();
+        policy.min_parallel_shard_bytes = policy
+            .min_parallel_shard_bytes
+            .max(self.options.min_parallel_verify_shard_bytes);
+        let decision = policy.decide_for_elements(
+            shard_len,
+            core::mem::size_of::<F::Elem>(),
+            self.data_shard_count(),
+            self.parity_shard_count(),
+            self.policy_cache.available_parallelism,
+        );
+        self.runtime_profile_metrics
+            .record_parallel_policy(decision);
+        decision
     }
 
     #[cfg(feature = "std")]

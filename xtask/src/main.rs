@@ -9,6 +9,7 @@ mod control;
 mod criterion;
 mod diagnostics;
 mod fingerprint;
+mod isa;
 mod manifest;
 mod memory_policy;
 mod metadata;
@@ -42,6 +43,7 @@ impl Args {
             }
             let value = if [
                 "--write-header",
+                "--require-kernel-matrix",
                 "--summary",
                 "--allow-missing-cases",
                 "--allow-missing-provenance",
@@ -101,6 +103,12 @@ impl Args {
 }
 
 const COMMANDS: &[(&str, &[&str])] = &[
+    ("replay-classic", &["--input"]),
+    ("replay-verify-control", &["--input", "--arch"]),
+    (
+        "replay-isa",
+        &["--input", "--repeat", "--report", "--arch", "--revision"],
+    ),
     (
         "collect-plan-statistics",
         &[
@@ -222,6 +230,7 @@ const COMMANDS: &[(&str, &[&str])] = &[
             "--jsonl",
             "--write-header",
             "--updated-after-epoch",
+            "--require-kernel-matrix",
         ],
     ),
     (
@@ -338,7 +347,10 @@ fn run() -> Result<bool> {
             manifest::check(&args.root(), args.0.get("--tag").map(String::as_str))?
         ),
         "extract-criterion" => criterion::extract(&args)?,
+        "replay-classic" => return criterion::replay_classic(&args),
+        "replay-verify-control" => return isa::controls::run(&args),
         "analyze-abba" => return abba::run(&args),
+        "replay-isa" => return isa::run(&args),
         "freeze-plan-bench" => {
             plan_bench::freeze(&args)?;
             return Ok(true);

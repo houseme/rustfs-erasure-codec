@@ -1,0 +1,8 @@
+f1c24c99d51d9e8f4b2332c9afaf3fd7f4d5ed3a70bbd545b74a26ba7da6e8f8  scripts/release-compatibility/Cargo.toml
+12bbac5135f685cb3b8f64e94dfaab0bfee46dd370bb2785656b3a2511150f6c  scripts/release-compatibility/examples/isa_matrix.rs
+3c3164670b9069acb6bad6a4d1a1815d53f5719819b2249d8349e9fb3d0ad561  xtask/src/isa/contract.rs
+ffde1b0f3b7d1dea8e7baf746b331333bbb25183bd06d6b6c133468a24e07ea9  Cargo.lock
+fee1da23820c1db9c7678c4cb9c32bdb5c7a171a2b5d537fc53a735a1c80fe05  benchmarks/gf8-isa/2026-12-19/aarch64/capture.json
+dee6cefc764c7b0ed4e24410826d7497a06f3e75e922ed2c2b2f47f9be959040  benchmarks/gf8-isa/2026-12-19/aarch64/repeat.json
+937cdfbcf39bdced43e436f610766b5f30420d857aa9874f90e26c38e0831de2  benchmarks/gf8-isa/2026-12-19/x86_64/capture.json
+ec97be440b3dd66719316be3a4b23913877db3597d38d5a2216230096ec4993d  benchmarks/gf8-isa/2026-12-19/x86_64/repeat.json

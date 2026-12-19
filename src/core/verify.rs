@@ -247,7 +247,17 @@ impl<F: Field> ReedSolomon<F> {
         }
 
         let (data, to_check) = slices.split_at(self.data_shard_count());
-        self.encode_sep_par_validated(data, buffer, shard_len)?;
+        if !self.is_leopard_family() && !self.fast_one_parity_enabled() {
+            self.encode_classic_matrix_with_decision(
+                data,
+                buffer,
+                shard_len,
+                self.verify_parallel_policy(shard_len),
+                0,
+            )?;
+        } else {
+            self.encode_sep_par_validated(data, buffer, shard_len)?;
+        }
         if self.is_leopard_gf16_family() {
             let jobs = self
                 .options
@@ -444,7 +454,7 @@ impl<F: Field> ReedSolomon<F> {
         {
             // Decide once for the original shard. A single job can reuse the
             // serial scratch budget. Parallel jobs keep their full input span.
-            let decision = self.parallel_policy(slice_len, self.parity_shard_count());
+            let decision = self.verify_parallel_policy(slice_len);
             if !decision.use_parallel {
                 stripe_len = slice_len.min(CODE_SLICE_LARGE_CHUNK_BYTES);
             }
@@ -464,7 +474,13 @@ impl<F: Field> ReedSolomon<F> {
         if let Some(decision) = matrix_decision {
             self.verify_stripes(slices, slice_len, &mut buffer_views, |stripe, outputs| {
                 let (data, parity) = stripe.split_at(self.data_shard_count());
-                self.encode_classic_matrix_with_decision(data, outputs, data[0].len(), decision)?;
+                self.encode_classic_matrix_with_decision(
+                    data,
+                    outputs,
+                    data[0].len(),
+                    decision,
+                    0,
+                )?;
                 Ok(outputs
                     .iter()
                     .zip(parity)
@@ -477,5 +493,101 @@ impl<F: Field> ReedSolomon<F> {
         } else {
             self.verify_with_validated_buffer_par(slices, &mut buffer_views, slice_len)
         }
+    }
+}
+
+#[cfg(feature = "std")]
+std::thread_local! {
+    // Take ownership during verification. Nested Rayon work on the same
+    // thread must never borrow or overwrite the outer operation's scratch.
+    static GF8_VERIFY: core::cell::Cell<Option<VerifyWorkspace<crate::galois_8::Field>>> =
+        const { core::cell::Cell::new(None) };
+}
+
+#[cfg(feature = "std")]
+impl ReedSolomon<crate::galois_8::Field> {
+    /// Verify GF8 shards with the codec's verification policy.
+    ///
+    /// Classic matrix layouts of up to 32 shards reuse at most 4 MiB of
+    /// parity payload per calling thread. Use `verify_with_workspace_par`
+    /// for explicit ownership and lifetime, or `verify_par` for transient
+    /// scratch. A mismatch may stop work before the remaining bytes are read.
+    pub fn verify_opt<T: AsRef<[u8]> + Sync>(&self, slices: &[T]) -> Result<bool, Error> {
+        const MAX_SCRATCH: usize = 4 * 1024 * 1024;
+        if self.is_leopard_gf8_family() {
+            return self.verify(slices);
+        }
+        if self.is_leopard_family()
+            || self.fast_one_parity_enabled()
+            || self.data_shard_count() == 1
+            || self.total_shard_count() > 32
+        {
+            return self.verify_par(slices);
+        }
+        check_piece_count!(all => self, slices);
+        // Snapshot the input views once. A custom AsRef may change lengths
+        // between calls. Validate even the last parity before any early exit.
+        let views: SmallVec<[&[u8]; 32]> = slices.iter().map(AsRef::as_ref).collect();
+        let len = self.validated_shard_len(&views)?;
+        if len <= CODE_SLICE_MIN_CHUNK_BYTES {
+            return self.verify_par(&views);
+        }
+        let decision = self.verify_parallel_policy(len);
+        let parity = self.parity_shard_count();
+        // Avoid scheduling the full body when the first verification chunk
+        // already disagrees. Smaller inputs keep a single matrix execution.
+        let prefix = if decision.use_parallel && len >= 2 * CODE_SLICE_LARGE_CHUNK_BYTES {
+            CODE_SLICE_MIN_CHUNK_BYTES
+        } else {
+            0
+        };
+        let mut width = (len - prefix).min(MAX_SCRATCH / parity);
+        if !decision.use_parallel {
+            width = width.min(CODE_SLICE_LARGE_CHUNK_BYTES);
+        }
+        let mut workspace = GF8_VERIFY
+            .try_with(core::cell::Cell::take)
+            .ok()
+            .flatten()
+            .filter(|w| w.parity_shards() == parity && w.shard_len().is_some_and(|n| n >= width))
+            .unwrap_or_else(|| VerifyWorkspace::new(self, width));
+        let mut start = 0;
+        let mut valid = true;
+        while start < len {
+            let leading = start == 0 && prefix != 0;
+            let size = (len - start).min(if leading { prefix } else { width });
+            let end = start + size;
+            let stripe: SmallVec<[&[u8]; 32]> = views.iter().map(|s| &s[start..end]).collect();
+            let mut outputs: SmallVec<[&mut [u8]; 32]> = workspace
+                .as_mut_shards()
+                .iter_mut()
+                .map(|s| &mut s[..size])
+                .collect();
+            if leading || size <= CODE_SLICE_MIN_CHUNK_BYTES {
+                valid = self.verify_with_validated_buffer(&stripe, &mut outputs)?;
+            } else {
+                let (data, actual) = stripe.split_at(self.data_shard_count());
+                // A short final tile of a larger operation must qualify on
+                // its own. Only the first body directly follows the prefix.
+                let verified_prefix = if start == prefix { prefix } else { 0 };
+                self.encode_classic_matrix_with_decision(
+                    data,
+                    &mut outputs,
+                    size,
+                    decision,
+                    verified_prefix,
+                )?;
+                valid = outputs
+                    .iter()
+                    .zip(actual)
+                    .all(|(out, input)| *out == *input);
+            }
+            if !valid {
+                break;
+            }
+            start = end;
+        }
+        let _ = GF8_VERIFY.try_with(|cache| cache.set(Some(workspace)));
+        Ok(valid)
     }
 }

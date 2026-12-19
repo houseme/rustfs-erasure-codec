@@ -152,6 +152,20 @@ stripes once all lengths have been validated. Caller-provided buffers and
 workspaces still receive complete parity. Leopard verification rejects lengths
 that are not multiples of 64 before resizing a workspace.
 
+With `std`, GF8 `verify_opt` reuses private parity storage on the calling
+thread for Classic matrix layouts with multiple data shards, up to 32 total
+shards and more than 16 KiB per shard. It can retain up to 4 MiB of parity
+bytes per thread, plus vector metadata. Fast XOR and Leopard keep their
+existing paths. For eligible parallel shards of at least 512 KiB it checks
+the first 16 KiB serially and schedules only the remaining data. Use
+`verify_par` for transient storage or an explicit workspace for lifetime control.
+
+`CodecOptions::builder().min_parallel_verify_shard_bytes(bytes)` can raise
+the Classic matrix verification threshold independently of encoding and
+recovery. Zero inherits the general threshold. Use
+`verify_parallel_policy(shard_len)` to inspect the decision, passing a
+length in field elements. See the [native verification controls](docs/verify-opt-controls.md).
+
 Classic matrix `update` skips unchanged chunks and trims equal 256-element
 blocks at both ends of changed chunks. One isolated edit therefore needs at
 most 256 elements of delta storage. See the [benchmark and stress commands](docs/benchmark-methodology.md#classic-operations-and-concurrent-stress).
@@ -773,8 +787,10 @@ RSE_ABBA_MEASUREMENT_TIME=2 \
 bash scripts/run_galois_backend_abba.sh <baseline-ref> <candidate-ref>
 ```
 
-Treat performance conclusions as invalid when the A1/A2 baseline drift gate
-fails.
+The runner prebuilds both commits before A1. Withhold performance conclusions
+if either A1/A2 or B1/B2 exceeds the drift limit. For native x86_64 and
+AArch64 comparisons, follow the [GF8 instruction-set screen](docs/benchmark-methodology.md#native-gf8-instruction-set-screen).
+Its raw captures can be replayed offline with `cargo xtask replay-isa`.
 
 Useful references:
 

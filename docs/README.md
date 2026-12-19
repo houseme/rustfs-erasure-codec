@@ -11,6 +11,9 @@ This directory contains development documentation, design documents, benchmark r
 | [ec-formal-delivery-summary-2026-05-28.md](ec-formal-delivery-summary-2026-05-28.md) | Formal delivery handoff summary |
 | [ec-improvement-master-plan.md](ec-improvement-master-plan.md) | Master improvement plan (Chinese) |
 | [benchmark-methodology.md](benchmark-methodology.md) | How to run and interpret benchmarks |
+| [GF8 双架构性能验收](gf8-isa-acceptance-2026-12-19.md) | 阿里云 x86_64 与 AArch64 后端实测、重复性与原始数据回放 |
+| [GF8 原机编译与并行路径](gf8-native-2026-12-19.md) | 9.2.0 专项复测、串并行对照、工作区复用与同地址内核诊断 |
+| [Classic GF8 校验优化](verify-opt-controls.md) | 线程私有工作区、独立校验门槛、首段早停与 SIMD 正反向布局对照 |
 | [release-9.1.0-preparation-2026-10-27.md](release-9.1.0-preparation-2026-10-27.md) | Current release preparation, package verification and explicit remaining evidence/preflight gates |
 | [release-9.1.0-notes.md](release-9.1.0-notes.md) | Draft release notes, compatibility boundaries and performance scope |
 | [global-module-review-2026-10-26.md](global-module-review-2026-10-26.md) | Current module review, stream metadata consolidation, and validation limits |

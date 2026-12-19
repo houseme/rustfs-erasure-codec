@@ -311,8 +311,19 @@ mod tests {
             body(&original["src/core/reconstruct.rs"], builder),
             "only the declared submatrix observation may change the inverse builder"
         );
+        // verify_opt now owns private GF8 scratch in core/verify.rs.
+        // Dynamic instrumentation must not replace that file. The two
+        // scratch observers may edit their own methods only.
+        let verify = source::read(root.join("src/core/verify.rs")).unwrap();
+        assert!(!observed.contains_key("src/core/verify.rs"));
+        let entry = "    pub fn verify_opt<T: AsRef<[u8]> + Sync>";
+        for overlay in [
+            super::super::stream::verify(&verify).unwrap(),
+            super::super::stream::verify_par(&verify).unwrap(),
+        ] {
+            assert_eq!(body(&overlay, entry), body(&verify, entry));
+        }
         for entry in [
-            "    pub fn verify_opt<T>",
             "    pub fn verify_with_buffer_opt<T, U>",
             "    pub fn verify_with_workspace_opt(",
         ] {
@@ -376,7 +387,7 @@ mod tests {
         let original = dynamic_source_files(root);
         assert_eq!(
             digest(dynamic::patch(&original, root).unwrap(), root),
-            "0d7f0f989fc4a82ec85b51775a1630c35a02a27c54732d15e9a91a2374d54f24"
+            "72f2d30601ce4d6c407211fde89de908dcaa937e9222f84775cf974da34e1050"
         );
     }
 }

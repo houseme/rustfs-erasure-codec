@@ -47,7 +47,8 @@ source stamps, original-byte readers and frozen Rust replay.
 - `release-check.sh`: fast, extended or strict release validation.
 - `verify-x86_64.sh`: portable verification and local smoke summaries.
 - `check_backend_consistency.sh`: forced backend consistency.
-- `run_galois_backend_abba.sh`: source-bound backend ABBA collection.
+- `run_galois_backend_abba.sh` prebuilds two locked kernel binaries and collects six Criterion cells in each isolated phase directory.
+- [`isa_matrix`](release-compatibility/examples/isa_matrix.rs) runs the [native GF8 instruction-set screen](../docs/benchmark-methodology.md#native-gf8-instruction-set-screen) for x86_64 and AArch64. Use `cargo xtask replay-isa` on the raw captures.
 - `collect_x86_simd_benchmarks.sh`, `archive_x86_simd_machine.sh`: machine reports.
 - `run-no-std-gf16-compat.sh {wasm|native} EXTRACTED_CANDIDATE_CRATE`: run the
   pinned 9.0.0 and candidate GF16 probe without enabling either codec's `std`

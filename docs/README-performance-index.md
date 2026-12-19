@@ -6,6 +6,12 @@ published crate. Use `cargo xtask audit-json` to refresh the file inventory.
 
 ## Current Useful References
 
+- [Optimized verification and SIMD placement controls](verify-opt-controls.md)
+
+- [Native compilation, Classic API scaling and same-buffer GF8 controls](gf8-native-2026-12-19.md)
+
+- [GF8 backend acceptance on Linux x86_64 and AArch64](gf8-isa-acceptance-2026-12-19.md)
+
 - [Streaming compact JSON digests](compact-json-hash-2026-10-27.md)
 
 - [Shared statistical model ownership](statistical-model-ownership-2026-10-27.md)

@@ -1470,3 +1470,141 @@ fn regression_gates_bind_both_original_json_inputs_without_changing_valid_report
         }
     }
 }
+
+#[test]
+fn kernel_extraction_uses_full_criterion_identity_and_rejects_incomplete_stages() {
+    let f = Fixture::new();
+    let backend = "rust-gfni-avx512";
+    let mut expected = Vec::new();
+    for operation in ["mul_slice", "mul_slice_xor"] {
+        let group = format!(
+            "galois_{operation}_rust-gfni-avx512_RustGfniAvx512_RustSimd_override_{backend}"
+        );
+        for len in [65536, 1048576, 4194304] {
+            let path =
+                f.0.join(format!("criterion/{}/len_{len}/new", &group[..64]));
+            fs::create_dir_all(&path).unwrap();
+            fs::write(
+                path.join("benchmark.json"),
+                json!({"group_id":group,"function_id":format!("len_{len}")}).to_string(),
+            )
+            .unwrap();
+            fs::write(path.join("estimates.json"),r#"{"mean":{"point_estimate":10,"confidence_interval":{"lower_bound":9,"upper_bound":11}}}"#).unwrap();
+            expected.push((group.clone(), path));
+        }
+    }
+    let extract = |override_name: &str| {
+        f.command("extract-criterion")
+            .args([
+                "--criterion-root",
+                "criterion",
+                "--stage",
+                "A1",
+                "--commit",
+                "aaaa111",
+                "--backend-override",
+                override_name,
+                "--csv",
+                "estimates.csv",
+                "--jsonl",
+                "estimates.jsonl",
+                "--updated-after-epoch",
+                "0",
+                "--require-kernel-matrix",
+            ])
+            .output()
+            .unwrap()
+    };
+    let output = extract(backend);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let csv = fs::read_to_string(f.0.join("estimates.csv")).unwrap();
+    assert_eq!(csv.lines().count(), 6);
+    for (group, _) in &expected {
+        assert!(csv.contains(group));
+    }
+    assert!(!extract("rust-avx2").status.success());
+    let metadata = expected[0].1.join("benchmark.json");
+    let original = fs::read(&metadata).unwrap();
+    fs::write(
+        &metadata,
+        json!({"group_id":expected[0].0,"function_id":"len_42"}).to_string(),
+    )
+    .unwrap();
+    assert!(!extract(backend).status.success());
+    fs::write(&metadata, original).unwrap();
+    fs::remove_file(expected[0].1.join("estimates.json")).unwrap();
+    assert!(!extract(backend).status.success());
+    assert_eq!(fs::read_to_string(f.0.join("estimates.csv")).unwrap(), csv);
+}
+
+#[test]
+fn classic_replay_checks_all_samples_and_withholds_unstable_deltas() {
+    let f = Fixture::new();
+    let run = || {
+        f.command("replay-classic")
+            .args(["--input", "classic"])
+            .output()
+            .unwrap()
+    };
+    let mut last = PathBuf::new();
+    for stage in ["A1", "B1", "B2", "A2"] {
+        for id in [
+            "classic/4x2/128/encode",
+            "classic/10x4/1048589/verify",
+            "classic_corrupt/10x4/1048589/head",
+            "classic_corrupt/10x4/1048589/tail",
+            "classic_update/4x2/65536/dense",
+            "classic_update/4x2/65536/middle",
+            "classic_update/4x2/65536/unchanged",
+        ] {
+            let (group, op) = id.rsplit_once('/').unwrap();
+            let dir = format!("{}/{}", group.replace('/', "_"), op);
+            last = f.0.join("classic").join(stage).join(&dir).join("new");
+            fs::create_dir_all(&last).unwrap();
+            let mean = if stage.starts_with('A') { 100.0 } else { 75.0 };
+            fs::write(
+                last.join("benchmark.json"),
+                json!({"full_id":id,"directory_name":dir}).to_string(),
+            )
+            .unwrap();
+            fs::write(
+                last.join("sample.json"),
+                json!({"iters":vec![1;20],"times":vec![mean;20]}).to_string(),
+            )
+            .unwrap();
+            fs::write(last.join("estimates.json"),json!({"mean":{"point_estimate":mean,"confidence_interval":{"lower_bound":mean,"upper_bound":mean}}}).to_string()).unwrap();
+        }
+    }
+    let good = run();
+    assert!(
+        good.status.success(),
+        "{}",
+        String::from_utf8_lossy(&good.stderr)
+    );
+    let report: Value = serde_json::from_slice(&good.stdout).unwrap();
+    assert_eq!(report["cases"][0]["delta"], -0.25);
+    assert_eq!(report["release_approval"], false);
+    fs::write(
+        last.join("sample.json"),
+        json!({"iters":vec![1;20],"times":vec![106;20]}).to_string(),
+    )
+    .unwrap();
+    assert_eq!(run().status.code(), Some(2));
+    fs::write(last.join("estimates.json"),json!({"mean":{"point_estimate":106,"confidence_interval":{"lower_bound":105,"upper_bound":107}}}).to_string()).unwrap();
+    let bad = run();
+    assert_eq!(bad.status.code(), Some(1));
+    let report: Value = serde_json::from_slice(&bad.stdout).unwrap();
+    assert!(
+        report["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|r| r["delta"].is_null())
+    );
+    fs::remove_file(last.join("estimates.json")).unwrap();
+    assert_eq!(run().status.code(), Some(2));
+}

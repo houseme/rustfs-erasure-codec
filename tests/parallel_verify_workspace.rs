@@ -1097,3 +1097,202 @@ fn classic_parallel_verify_falls_back_when_the_parity_byte_view_is_unavailable()
         assert!(bytes >= LEN);
     });
 }
+
+#[test]
+fn repeated_classic_opt_reuses_private_bounded_scratch() {
+    let codec = rustfs_erasure_codec::galois_8::ReedSolomon::with_options(
+        4,
+        2,
+        CodecOptions::builder().max_parallel_jobs(1).build(),
+    )
+    .unwrap();
+    for len in [65536, 2 * 1024 * 1024 + 17, 65536] {
+        let mut shards = encoded(&codec, len);
+        assert_eq!(codec.verify_opt(&shards), Ok(true));
+        let (_, policy) = measure(|| codec.parallel_policy(len, 2));
+        for offset in [0, len - 1] {
+            shards[4][offset] ^= 1;
+            let (valid, allocations) = measure(|| codec.verify_opt(&shards));
+            assert_eq!(valid, Ok(false));
+            assert_eq!(
+                allocations, policy,
+                "warmed verify_opt must not reserve scratch at {len}"
+            );
+            shards[4][offset] ^= 1;
+            assert_eq!(codec.verify_opt(&shards), Ok(true));
+        }
+    }
+}
+
+#[test]
+fn opt_checks_prefix_body_tail_and_late_validation_before_returning() {
+    use rustfs_erasure_codec::galois_8::ReedSolomon;
+    let codec =
+        ReedSolomon::with_options(10, 4, CodecOptions::builder().max_parallel_jobs(2).build())
+            .unwrap();
+    let len = 2 * 1024 * 1024 + 16384 + 13;
+    let mut shards = encoded(&codec, len);
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(2)
+        .build()
+        .unwrap();
+    pool.install(|| {
+        let decision = codec.verify_parallel_policy(len);
+        assert_eq!(codec.verify_opt(&shards), Ok(true));
+        for (row, pos) in [
+            (10, 0),
+            (0, 16383),
+            (11, 16384),
+            (9, 16385),
+            (12, len / 2),
+            (11, 16384 + 1024 * 1024 - 1),
+            (12, 16384 + 1024 * 1024),
+            (13, len - 1),
+        ] {
+            shards[row][pos] ^= 1;
+            #[cfg(feature = "benchmark-metrics")]
+            codec.reset_runtime_profile_stats();
+            assert_eq!(codec.verify_opt(&shards), Ok(false), "row {row}, pos {pos}");
+            #[cfg(feature = "benchmark-metrics")]
+            if decision.use_parallel && pos < 16384 {
+                let stats = codec.runtime_profile_stats();
+                assert_eq!(stats.parallel_policy_calls, 1);
+                assert_eq!(
+                    stats.code_some_parallel_calls, 0,
+                    "no parallel body on a bad prefix"
+                );
+            }
+            shards[row][pos] ^= 1;
+            assert_eq!(codec.verify_opt(&shards), Ok(true));
+        }
+        assert!(decision.jobs <= 2);
+        shards[10][0] ^= 1;
+        shards.last_mut().unwrap().pop();
+        assert_eq!(codec.verify_opt(&shards), Err(Error::IncorrectShardSize));
+        assert_eq!(codec.verify_opt(&shards[..13]), Err(Error::TooFewShards));
+    });
+}
+
+#[test]
+fn verify_threshold_changes_only_matrix_verification() {
+    use rustfs_erasure_codec::galois_8::ReedSolomon;
+    let len = 512 * 1024 + 1;
+    let base = CodecOptions::builder()
+        .min_parallel_shard_bytes(65536)
+        .max_parallel_jobs(2);
+    let regular = ReedSolomon::with_options(4, 3, base.build()).unwrap();
+    let limited =
+        ReedSolomon::with_options(4, 3, base.min_parallel_verify_shard_bytes(len + 1).build())
+            .unwrap();
+    assert_eq!(
+        regular.parallel_policy(len, 3),
+        limited.parallel_policy(len, 3)
+    );
+    assert_eq!(
+        regular.verify_parallel_policy(len),
+        regular.parallel_policy(len, 3)
+    );
+    assert!(!limited.verify_parallel_policy(len).use_parallel);
+    assert_eq!(
+        limited.verify_parallel_policy(len + 1),
+        regular.parallel_policy(len + 1, 3)
+    );
+    let mut shards = encoded(&regular, len);
+    let mut output = vec![vec![0; len]; 3];
+    let mut workspace = VerifyWorkspace::new(&limited, 1);
+    for expected in [true, false] {
+        #[cfg(feature = "benchmark-metrics")]
+        limited.reset_runtime_profile_stats();
+        assert_eq!(limited.verify_opt(&shards), Ok(expected));
+        assert_eq!(limited.verify_par(&shards), Ok(expected));
+        assert_eq!(
+            limited.verify_with_workspace_par(&shards, &mut workspace),
+            Ok(expected)
+        );
+        assert_eq!(
+            limited.verify_with_buffer_par(&shards, &mut output),
+            Ok(expected)
+        );
+        #[cfg(feature = "benchmark-metrics")]
+        {
+            let stats = limited.runtime_profile_stats();
+            assert_eq!(stats.parallel_policy_calls, 4);
+            assert_eq!(stats.parallel_policy_parallel, 0);
+        }
+        shards[4][0] ^= 1;
+    }
+    assert_eq!(output, shards[4..]);
+}
+
+#[test]
+fn adaptive_verification_accepts_only_stable_validated_views() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct OnceView(Vec<u8>, AtomicUsize);
+    impl AsRef<[u8]> for OnceView {
+        fn as_ref(&self) -> &[u8] {
+            assert_eq!(self.1.fetch_add(1, Ordering::Relaxed), 0);
+            &self.0
+        }
+    }
+    let codec = rustfs_erasure_codec::galois_8::ReedSolomon::new(4, 2).unwrap();
+    let shards: Vec<_> = encoded(&codec, 524301)
+        .into_iter()
+        .map(|s| OnceView(s, AtomicUsize::new(0)))
+        .collect();
+    assert_eq!(codec.verify_opt(&shards), Ok(true));
+}
+
+#[test]
+fn concurrent_opt_uses_independent_scratch_for_alternating_layouts() {
+    use rustfs_erasure_codec::galois_8::ReedSolomon;
+    let codecs = [
+        ReedSolomon::new(4, 2).unwrap(),
+        ReedSolomon::new(10, 4).unwrap(),
+    ];
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(3)
+        .build()
+        .unwrap();
+    pool.scope(|scope| {
+        for i in 0..6 {
+            let codec = &codecs[i % 2];
+            scope.spawn(move |_| {
+                for len in [65536, 524301, 65537] {
+                    let mut shards = encoded(codec, len);
+                    let row = codec.data_shard_count();
+                    shards[1][i] ^= 1;
+                    codec.encode(&mut shards).unwrap();
+                    assert_eq!(codec.verify_opt(&shards), Ok(true));
+                    shards[row][len - 1] ^= 1;
+                    assert_eq!(codec.verify_opt(&shards), Ok(false));
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn opt_cold_scratch_is_bounded_and_wide_layouts_fall_back() {
+    use rustfs_erasure_codec::galois_8::ReedSolomon;
+    std::thread::spawn(|| {
+        let codec = ReedSolomon::new(4, 4).unwrap();
+        let len = 2 * 1024 * 1024 + 17;
+        let mut shards = encoded(&codec, len);
+        // A bad prefix keeps the allocation observation local to this thread.
+        shards[4][0] ^= 1;
+        let (_, policy) = measure(|| codec.verify_parallel_policy(len));
+        let (valid, (_, bytes)) = measure(|| codec.verify_opt(&shards));
+        assert_eq!(valid, Ok(false));
+        assert!(
+            bytes <= 4 * 1024 * 1024 + 4 * size_of::<Vec<u8>>() + policy.1,
+            "{bytes} bytes reserved"
+        );
+        let wide = ReedSolomon::new(31, 2).unwrap();
+        let mut shards = encoded(&wide, 16385);
+        assert_eq!(wide.verify_opt(&shards), Ok(true));
+        shards[32][16384] ^= 1;
+        assert_eq!(wide.verify_opt(&shards), Ok(false));
+    })
+    .join()
+    .unwrap();
+}

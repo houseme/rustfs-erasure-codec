@@ -784,6 +784,8 @@ version = "0.0.0"
 dependencies = [
  "rustfs-erasure-codec 9.0.0",
  "rustfs-erasure-codec 9.2.1",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

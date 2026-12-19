@@ -9,6 +9,10 @@ Release 9.1.0 uses published **9.0.0** (`9891dbe4cfc0b8aaf46b1011bfe9d8de334b51b
 as its baseline. No accepted snapshot has been configured merely by adding this
 workflow. Ordinary CI and mocked tooling tests do not establish performance.
 
+For a short dual-architecture check, use the [GF8 instruction-set screen](benchmark-methodology.md#native-gf8-instruction-set-screen).
+Its portable raw records and repeat reports have separate schemas. They cannot
+replace the complete campaign or its isolation and layout evidence.
+
 The current native controller and worker use protocol 15. Version references
 below identify when individual workload/observation contracts were introduced;
 protocol 15 retains them and declares the uniform duration policy before

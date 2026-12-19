@@ -1423,7 +1423,7 @@ impl<F: Field> ReedSolomon<F> {
         }
 
         let decision = self.parallel_policy(shard_len, parity.len());
-        self.encode_classic_matrix_with_decision(data, parity, shard_len, decision)
+        self.encode_classic_matrix_with_decision(data, parity, shard_len, decision, 0)
     }
 
     #[cfg(feature = "std")]
@@ -1433,6 +1433,7 @@ impl<F: Field> ReedSolomon<F> {
         parity: &mut [U],
         shard_len: usize,
         decision: super::ParallelDecision,
+        verified_prefix: usize,
     ) -> Result<(), Error>
     where
         F::Elem: Send + Sync,
@@ -1470,7 +1471,9 @@ impl<F: Field> ReedSolomon<F> {
             && let Some(execution) = NativeEncodeExecution::for_parallel_decision(
                 self.data_shard_count(),
                 self.parity_shard_count(),
-                shard_len,
+                // Keep the original eligibility at the 1 MiB NEON boundary.
+                // Only the remaining byte views may be validated and executed.
+                shard_len + verified_prefix,
                 decision,
             )
             && let Some(result) = self.try_native_encode(data, parity, shard_len, execution)

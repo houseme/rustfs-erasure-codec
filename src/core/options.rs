@@ -134,6 +134,10 @@ pub struct CodecOptions {
     /// the backend default or `RS_PARALLEL_POLICY_MIN_PARALLEL_SHARD_BYTES`.
     /// Mirrors `klauspost/reedsolomon`'s `WithMinSplitSize`. Default: `0`.
     pub min_parallel_shard_bytes: usize,
+    /// Additional minimum shard size in bytes for parallel Classic matrix
+    /// verification. Zero inherits the encoding threshold. A higher value
+    /// delays verification parallelism without changing encoding or recovery.
+    pub min_parallel_verify_shard_bytes: usize,
     /// Minimum bytes processed per parallel job when partitioning work.
     /// Applies to Classic operations and Leopard reconstruction. `0` uses
     /// the backend default or `RS_PARALLEL_POLICY_MIN_BYTES_PER_JOB`.
@@ -153,6 +157,7 @@ impl Default for CodecOptions {
             matrix_mode: MatrixMode::Vandermonde,
             max_parallel_jobs: 0,
             min_parallel_shard_bytes: 0,
+            min_parallel_verify_shard_bytes: 0,
             min_bytes_per_job: 0,
         }
     }
@@ -232,6 +237,13 @@ impl CodecOptionsBuilder {
     /// `WithMinSplitSize`.
     pub fn min_parallel_shard_bytes(mut self, bytes: usize) -> Self {
         self.options.min_parallel_shard_bytes = bytes;
+        self
+    }
+
+    /// Raise the parallel threshold for Classic matrix verification only.
+    /// Zero inherits the general policy. Job and cache limits still apply.
+    pub fn min_parallel_verify_shard_bytes(mut self, bytes: usize) -> Self {
+        self.options.min_parallel_verify_shard_bytes = bytes;
         self
     }
 
