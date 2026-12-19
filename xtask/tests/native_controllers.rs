@@ -66,7 +66,7 @@ mod publication_tests {
             fs::create_dir(base.join("bin")).unwrap();
             fs::create_dir(base.join("state")).unwrap();
             fs::create_dir_all(base.join("target/package")).unwrap();
-            let package = base.join("fixture/rustfs-erasure-codec-9.1.0");
+            let package = base.join("fixture/rustfs-erasure-codec-9.2.1");
             fs::create_dir_all(&package).unwrap();
             fs::write(
                 package.join(".cargo_vcs_info.json"),
@@ -80,7 +80,7 @@ mod publication_tests {
                     .arg(&archive)
                     .arg("-C")
                     .arg(base.join("fixture"))
-                    .arg("rustfs-erasure-codec-9.1.0")
+                    .arg("rustfs-erasure-codec-9.2.1")
                     .status()
                     .unwrap()
                     .success()
@@ -107,16 +107,14 @@ git)
     'rev-parse HEAD') printf '%s\n' "$GITHUB_SHA" ;;
     'rev-parse FETCH_HEAD^{commit}') printf '%s\n' "${TAG_SOURCE:-$GITHUB_SHA}" ;;
     'status --porcelain') ;;
-    'ls-remote --exit-code') [ -f "$STATE/tag" ] || exit 2 ;;
-    'fetch --quiet') ;;
+    'fetch --quiet') [ "${MISSING_TAG:-0}" = 0 ] ;;
     *) exit 90 ;;
   esac ;;
 cargo)
   case "$*" in
-    'xtask check-release --tag 9.1.0') [ "${FAIL_VERSION:-0}" = 0 ] ;;
-    'publish --dry-run'*) mkdir -p "$CARGO_TARGET_DIR/package/tmp-crate"; cp "$FIXTURE" "$CARGO_TARGET_DIR/package/tmp-crate/rustfs-erasure-codec-9.1.0.crate" ;;
-    'package --locked'*) cp "$FIXTURE" "$CARGO_TARGET_DIR/package/rustfs-erasure-codec-9.1.0.crate" ;;
-    'publish --locked'*) [ "${FAIL_UPLOAD:-0}" = 0 ]; touch "$STATE/published" ;;
+    'xtask check-release --tag 9.2.1') [ "${FAIL_VERSION:-0}" = 0 ] ;;
+    'publish --dry-run'*) mkdir -p "$CARGO_TARGET_DIR/package/tmp-crate"; cp "$FIXTURE" "$CARGO_TARGET_DIR/package/tmp-crate/rustfs-erasure-codec-9.2.1.crate" ;;
+    'package --locked'*) cp "$FIXTURE" "$CARGO_TARGET_DIR/package/rustfs-erasure-codec-9.2.1.crate" ;;
     *) exit 91 ;;
   esac ;;
 curl)
@@ -132,8 +130,12 @@ curl)
   case "$url" in
     */download) cp "$FIXTURE" "$output" ;;
     *)
+      if [ -n "${REGISTRY_STATUS:-}" ]; then
+        printf '%s' "$REGISTRY_STATUS"
+        exit 0
+      fi
       if [ -f "$STATE/published" ]; then
-        printf '{"version":{"checksum":"%s"}}\n' "$REGISTRY_CHECKSUM" > "$output"
+        printf '{"version":{"num":"9.2.1","crate":"rustfs-erasure-codec","yanked":false,"checksum":"%s"}}\n' "$REGISTRY_CHECKSUM" > "$output"
         printf '200'
       else
         printf '{}\n' > "$output"
@@ -141,19 +143,10 @@ curl)
       fi ;;
   esac ;;
 sha256sum) exec shasum -a 256 "$@" ;;
-gh)
-  case "$1 $2" in
-    'api --method') touch "$STATE/tag" ;;
-    'release view')
-      [ -f "$STATE/release" ] || exit 1
-      printf '{"isDraft":false,"isPrerelease":false,"tagName":"9.1.0","url":"https://example.test/release"}\n' ;;
-    'release create'|'release edit') touch "$STATE/release" ;;
-    *) exit 92 ;;
-  esac ;;
 *) exit 93 ;;
 esac
 "#;
-            for name in ["git", "cargo", "curl", "sha256sum", "gh"] {
+            for name in ["git", "cargo", "curl", "sha256sum"] {
                 let path = base.join("bin").join(name);
                 fs::write(&path, stub).unwrap();
                 fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
@@ -162,9 +155,10 @@ esac
             for (key, value) in [
                 ("GITHUB_SHA", SOURCE.to_owned()),
                 ("GITHUB_REPOSITORY", "example/codec".into()),
-                ("GITHUB_REF", "refs/heads/main".into()),
-                ("CARGO_REGISTRY_TOKEN", "test-token".into()),
-                ("GH_TOKEN", "test-token".into()),
+                ("GITHUB_REF", "refs/tags/9.2.1".into()),
+                ("GITHUB_REF_NAME", "9.2.1".into()),
+                ("GITHUB_EVENT_NAME", "push".into()),
+                ("GITHUB_OUTPUT", base.join("output").display().to_string()),
                 ("TRACE", base.join("trace").display().to_string()),
                 ("STATE", base.join("state").display().to_string()),
                 ("FIXTURE", archive.display().to_string()),
@@ -172,10 +166,6 @@ esac
                 (
                     "CARGO_TARGET_DIR",
                     base.join("target").display().to_string(),
-                ),
-                (
-                    "GITHUB_STEP_SUMMARY",
-                    base.join("summary").display().to_string(),
                 ),
                 (
                     "PATH",
@@ -194,9 +184,10 @@ esac
             }
         }
 
-        fn run(&self) -> Output {
+        fn run(&self, mode: &str) -> Output {
             Command::new("bash")
-                .arg(root().join("scripts/publish-9.1.0.sh"))
+                .arg(root().join("scripts/verify-publication.sh"))
+                .arg(mode)
                 .current_dir(&self.directory.0)
                 .env_clear()
                 .envs(&self.environment)
@@ -210,75 +201,82 @@ esac
     }
 
     #[test]
-    fn publication_verifies_registry_before_tagging_and_retries_without_upload() {
+    fn publication_checks_the_uploaded_archive_and_skips_a_matching_retry() {
         let fixture = Publication::new();
-        let first = fixture.run();
+        let dir = &fixture.directory.0;
+        let first = fixture.run("prepare");
         assert!(
             first.status.success(),
             "{}",
             String::from_utf8_lossy(&first.stderr)
         );
-        let trace = fixture.trace();
-        assert!(
-            trace.find("cargo publish --locked").unwrap()
-                < trace.find("gh api --method POST").unwrap()
+        assert_eq!(
+            fs::read_to_string(dir.join("output")).unwrap(),
+            "upload=true\n"
         );
-        let receipt: serde_json::Value = serde_json::from_slice(
-            &fs::read(fixture.directory.0.join("target/publication/receipt.json")).unwrap(),
-        )
-        .unwrap();
+        assert!(!dir.join("target/publication/receipt.json").exists());
+        fs::write(dir.join("state/published"), "").unwrap();
+        assert!(fixture.run("confirm").status.success());
+        let receipt: serde_json::Value =
+            serde_json::from_slice(&fs::read(dir.join("target/publication/receipt.json")).unwrap())
+                .unwrap();
         assert_eq!(receipt["source_commit"], SOURCE);
         assert_eq!(receipt["registry_verified"], true);
-        let retry = fixture.run();
-        assert!(
-            retry.status.success(),
-            "{}",
-            String::from_utf8_lossy(&retry.stderr)
+        assert!(fixture.run("prepare").status.success());
+        assert_eq!(
+            fs::read_to_string(dir.join("output")).unwrap(),
+            "upload=true\nupload=false\n"
         );
-        assert_eq!(fixture.trace().matches("cargo publish --locked").count(), 1);
-        assert_eq!(fixture.trace().matches("gh api --method POST").count(), 1);
+        assert_eq!(
+            fixture.trace().matches("cargo publish --dry-run").count(),
+            1
+        );
+        assert!(!fixture.trace().contains("cargo publish --locked"));
     }
 
     #[test]
-    fn conflicting_tag_refuses_upload() {
-        let mut fixture = Publication::new();
-        fs::write(fixture.directory.0.join("state/tag"), "").unwrap();
-        fixture.environment.insert(
-            "TAG_SOURCE".into(),
-            "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(),
-        );
-        assert!(!fixture.run().status.success());
-        assert!(!fixture.trace().contains("cargo publish"));
+    fn publication_rejects_wrong_events_and_missing_or_moved_tags() {
+        for (name, value) in [
+            ("GITHUB_EVENT_NAME", "workflow_dispatch"),
+            ("GITHUB_REF", "refs/heads/main"),
+            ("TAG_SOURCE", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"),
+            ("MISSING_TAG", "1"),
+            ("FAIL_VERSION", "1"),
+            ("REGISTRY_STATUS", "403"),
+            ("REGISTRY_STATUS", "503"),
+        ] {
+            let mut fixture = Publication::new();
+            fixture.environment.insert(name.into(), value.into());
+            assert!(!fixture.run("prepare").status.success(), "{name}");
+            assert!(!fixture.directory.0.join("output").exists());
+            assert!(
+                !fixture
+                    .directory
+                    .0
+                    .join("target/publication/receipt.json")
+                    .exists()
+            );
+        }
     }
 
     #[test]
-    fn registry_checksum_failure_refuses_tag_and_release() {
+    fn registry_checksum_failure_refuses_both_retry_and_receipt() {
         let mut fixture = Publication::new();
         fs::write(fixture.directory.0.join("state/published"), "").unwrap();
         fixture
             .environment
             .insert("REGISTRY_CHECKSUM".into(), "0".repeat(64));
-        let result = fixture.run();
+        for mode in ["prepare", "confirm"] {
+            assert!(!fixture.run(mode).status.success());
+        }
+        assert!(!fixture.directory.0.join("output").exists());
         assert!(
-            !result.status.success(),
-            "stdout={} stderr={} trace={}",
-            String::from_utf8_lossy(&result.stdout),
-            String::from_utf8_lossy(&result.stderr),
-            fixture.trace()
+            !fixture
+                .directory
+                .0
+                .join("target/publication/receipt.json")
+                .exists()
         );
-        let trace = fixture.trace();
-        assert!(!trace.contains("cargo publish --locked"));
-        assert!(!trace.contains("gh api --method POST"));
-        assert!(!trace.contains("gh release create"));
-    }
-
-    #[test]
-    fn failed_upload_refuses_tag_and_release() {
-        let mut fixture = Publication::new();
-        fixture.environment.insert("FAIL_UPLOAD".into(), "1".into());
-        assert!(!fixture.run().status.success());
-        assert!(!fixture.trace().contains("gh api --method POST"));
-        assert!(!fixture.trace().contains("gh release create"));
     }
 }
 #[cfg(unix)]

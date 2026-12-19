@@ -384,7 +384,7 @@ measurement evidence; hashes detect changes, not fraudulent measurements.
 
 ```bash
 gh workflow run ci.yml --ref <candidate-branch> \
-  -f release_preflight=true -f evidence_ref=<full-data-commit>
+  -f release_preflight=true -f release_tag=9.2.1 -f evidence_ref=<full-data-commit>
 ```
 
 The normal CI matrix and strict release checks run. The four quantitative gates

@@ -18,7 +18,7 @@ cargo xtask audit-workspace
 
 | Workflow | Command |
 | --- | --- |
-| Manifest/tag consistency | `cargo xtask check-release --tag 9.1.0` |
+| Manifest/tag consistency | `cargo xtask check-release --tag 9.2.1` |
 | Benchmark regression | `cargo xtask check-benchmark --baseline OLD --current NEW` |
 | Hotspot regression | `cargo xtask check-hotspot --baseline OLD --current NEW` |
 | Complete release evidence | `cargo xtask release-evidence verify --manifest FILE --report REPORT` |
@@ -62,6 +62,29 @@ source stamps, original-byte readers and frozen Rust replay.
 requires the Linux facilities described in its corresponding guide. Live MSR
 reads are read-only and require the device permissions supplied by the operator.
 No controller changes THP policy or claims physical-host exclusivity.
+
+## Preparing the 9.2.1 tag
+
+1. Run `cargo xtask check-release --tag 9.2.1` and the package dry run from
+   a clean checkout. The package, workspace dependency, exact `codec_new` pin
+   and local lockfile entry must agree.
+2. In Actions, run CI on the candidate branch with `release_tag=9.2.1`.
+   Leave `release_preflight` off for ordinary CI. Manual runs never upload.
+3. Collect [controlled evidence](../docs/release-evidence.md) for the final
+   candidate commit. Run CI again on that commit with `release_preflight`
+   enabled and the full evidence commit SHA in `evidence_ref`. Missing or
+   invalid evidence stops the release before the test matrix starts.
+4. After strict preflight passes, set the repository variable
+   `RSE_RELEASE_EVIDENCE_REF` to that same SHA. Manual inputs do not persist
+   into tag events. Confirm `CRATES_IO_TOKEN` is configured. Push only the
+   `9.2.1` tag at the tested commit when publication is authorized.
+
+The tag workflow repeats strict validation, checks the live remote tag and
+serializes registry uploads. A retry accepts an existing non-yanked version
+only if the local package, registry checksum and downloaded archive match.
+Inspect the `publication-<run>-<attempt>` artifact for the verified receipt.
+If the registry request fails after upload, retry the workflow on the same
+tag and commit. A mismatched archive requires investigation.
 
 ## Strict release inputs
 

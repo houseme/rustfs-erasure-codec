@@ -28,6 +28,10 @@ on:
         description: Run strict preflight with controlled evidence (off runs ordinary CI; never publishes)
         type: boolean
         default: false
+      release_tag:
+        description: Optional tag to validate before tagging main (for example 9.2.1)
+        type: string
+        required: false
       evidence_ref:
         description: Full 40-character SHA of the evidence snapshot (defaults to RSE_RELEASE_EVIDENCE_REF)
         type: string
@@ -38,17 +42,19 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && inputs.release_preflight && 'release-preflight' || 'validation' }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 env:
   RUSTFLAGS: -C link-dead-code
   RELEASE_BASELINE_REF: 9891dbe4cfc0b8aaf46b1011bfe9d8de334b51b6
 
 jobs:
+  # Ordinary CI skips release-inputs. A failed release input stops the matrix.
   typos:
+    needs: release-inputs
+    if: ${{ !cancelled() && github.event_name != 'schedule' && (needs.release-inputs.result == 'success' || needs.release-inputs.result == 'skipped') }}
     name: Typos
     runs-on: ubuntu-latest
-    if: github.event_name != 'schedule'
 
     steps:
       - name: Checkout
@@ -58,6 +64,8 @@ jobs:
         uses: crate-ci/typos@v1.46.2 # v1.46.2
 
   security:
+    needs: release-inputs
+    if: &validation_allowed ${{ !cancelled() && (needs.release-inputs.result == 'success' || needs.release-inputs.result == 'skipped') }}
     name: Security (cargo-audit)
     runs-on: ubuntu-latest
 
@@ -78,6 +86,8 @@ jobs:
         run: cargo audit
 
   release-tooling:
+    needs: release-inputs
+    if: *validation_allowed
     name: Release tooling and package dry-run
     runs-on: ubuntu-latest
     env:
@@ -93,14 +103,21 @@ jobs:
         uses: Swatinem/rust-cache@v2.9.1
 
       - name: Test benchmark and release gates
+        env:
+          PROPOSED_TAG: ${{ inputs.release_tag }}
         run: |
-          cargo xtask check-release
+          if [[ -n "$PROPOSED_TAG" ]]; then
+            cargo xtask check-release --tag "$PROPOSED_TAG"
+          else
+            cargo xtask check-release
+          fi
           cargo test --locked --package xtask
           cargo xtask audit-json
           cargo xtask audit-package
           cargo xtask audit-workspace
           cargo xtask audit-no-python
           bash -n scripts/release-check.sh
+          bash -n scripts/verify-publication.sh
 
       - name: Check read-only Linux kernel memory policy provenance
         run: |
@@ -181,6 +198,8 @@ jobs:
         run: cargo publish --dry-run --locked --registry crates-io --package rustfs-erasure-codec
 
   release-dynamic-audit:
+    needs: release-inputs
+    if: *validation_allowed
     name: Release dynamic storage audit
     runs-on: ubuntu-latest
     timeout-minutes: 55
@@ -207,6 +226,8 @@ jobs:
           --baseline-ref "$RELEASE_BASELINE_REF" --output "$RUNNER_TEMP/dynamic-buffer-audit"
 
   wasm-integration:
+    needs: release-inputs
+    if: *validation_allowed
     name: WASM generated bindings (Node and Chromium)
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -259,6 +280,8 @@ jobs:
         run: npm run test:browser
 
   build-windows-gnu-targets:
+    needs: release-inputs
+    if: *validation_allowed
     name: Build Windows GNU Target (${{ matrix.toolchain }}, ${{ matrix.target }})
     runs-on: ubuntu-latest
     strategy:
@@ -292,6 +315,8 @@ jobs:
         run: cargo check --locked --workspace --exclude rustfs-erasure-codec-fuzz --target ${{ matrix.target }} --features simd-accel
 
   build-ppc64le-vsx:
+    needs: release-inputs
+    if: *validation_allowed
     name: Build ppc64le VSX (nightly)
     runs-on: ubuntu-latest
     steps:
@@ -322,6 +347,8 @@ jobs:
         run: cargo clippy --locked -p "$(cargo pkgid --manifest-path Cargo.toml)" --target powerpc64le-unknown-linux-gnu --features simd-vsx -- -D warnings
 
   test-unix:
+    needs: release-inputs
+    if: *validation_allowed
     name: Test ${{ matrix.platform }} (${{ matrix.toolchain }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
@@ -388,6 +415,8 @@ jobs:
           --test parallel_codegen_regressions --test parallel_gfni_rows
 
   test-windows-native:
+    needs: release-inputs
+    if: *validation_allowed
     name: Test Windows Native (${{ matrix.toolchain }})
     runs-on: windows-latest
     timeout-minutes: 30
@@ -433,6 +462,7 @@ jobs:
       evidence_ref: ${{ steps.input.outputs.evidence_ref }}
     env:
       RUSTFLAGS: ""
+      RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || inputs.release_tag }}
       EVIDENCE_REF: ${{ inputs.evidence_ref || vars.RSE_RELEASE_EVIDENCE_REF }}
     steps:
       - name: Require an immutable evidence commit
@@ -454,15 +484,23 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Check candidate version before fetching evidence
+        run: |
+          if [[ -n "$RELEASE_TAG" ]]; then
+            cargo xtask check-release --tag "$RELEASE_TAG"
+          else
+            cargo xtask check-release
+          fi
+
       - name: Checkout evidence data
         uses: actions/checkout@v7
         with:
           ref: ${{ steps.input.outputs.evidence_ref }}
           path: .release-evidence
           persist-credentials: false
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
 
       - name: Validate source, digests, complete profiles, drift and regressions
         run: >-
@@ -484,6 +522,17 @@ jobs:
             jq -n --arg status "$INPUT_STATUS" --arg candidate_commit "$GITHUB_SHA" \
               --arg evidence_ref "$EVIDENCE_REF" --arg run_id "$GITHUB_RUN_ID" \
               '{ $status, $candidate_commit, $evidence_ref, $run_id }' > "$report"
+          fi
+
+      - name: Summarize release inputs
+        if: always()
+        run: |
+          echo "### Release inputs" >> "$GITHUB_STEP_SUMMARY"
+          echo "Candidate commit \`$GITHUB_SHA\`" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$EVIDENCE_REF" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Evidence commit \`$EVIDENCE_REF\`" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Supply a verified evidence commit using RSE_RELEASE_EVIDENCE_REF before tagging. See scripts/README.md.' >> "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload evidence validation report
@@ -565,6 +614,10 @@ jobs:
 
   publish:
     name: Publish to crates.io
+    timeout-minutes: 30
+    concurrency:
+      group: crates-io-rustfs-erasure-codec
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     needs:
@@ -574,23 +627,32 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7 # v7
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Install Rust
-        uses: dtolnay/rust-toolchain@master # v1
-        with:
-          toolchain: stable
+        uses: dtolnay/rust-toolchain@stable
 
-      - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2.9.1 # v2.9.1
+      - name: Check live tag, package and registry
+        id: publication
+        run: bash scripts/verify-publication.sh prepare
 
-      - name: Verify release tag and versions
-        run: cargo xtask check-release --tag "$GITHUB_REF_NAME"
-
-      - name: Verify package
-        run: cargo publish --dry-run --locked --registry crates-io --package rustfs-erasure-codec
-
-      - name: Publish
+      - name: Publish new version
+        if: steps.publication.outputs.upload == 'true'
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
-        run: cargo publish --locked --registry crates-io --package rustfs-erasure-codec
+        run: |
+          : "${CARGO_REGISTRY_TOKEN:?Configure CRATES_IO_TOKEN before publishing}"
+          cargo publish --locked --registry crates-io --package rustfs-erasure-codec
+
+      - name: Verify uploaded archive
+        if: steps.publication.outputs.upload == 'true'
+        run: bash scripts/verify-publication.sh confirm
+
+      - name: Preserve verified publication receipt
+        uses: actions/upload-artifact@v7
+        with:
+          name: publication-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/publication/receipt.json
+          if-no-files-found: error

@@ -10,6 +10,10 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+## 9.2.1
+
+- Validate release inputs before starting the test matrix and verify the published crate against the tagged source on retries.
+
 - Reuse validated shard layouts across in-place encoding and verification. Reject misaligned Leopard inputs before resizing verification workspaces.
 - Bound Classic serial verification scratch to 262,144 elements per parity shard, including single-job matrix verification through parallel APIs. Reuse stable shard views across chunks and stop on corruption.
 - Keep validated replacement views in Classic updates and skip unchanged 256-element blocks at the edges of each matrix delta.

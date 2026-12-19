@@ -18,6 +18,7 @@ struct Dependency {
 struct Dependencies {
     #[serde(rename = "rustfs-erasure-codec")]
     core: Dependency,
+    codec_new: Dependency,
 }
 #[derive(Deserialize)]
 struct Workspace {
@@ -42,6 +43,9 @@ fn validate(manifest: &str, lock: &str, tag: Option<&str>) -> Result<String> {
     }
     if manifest.workspace.dependencies.core.version != package.version {
         return Err("core package and workspace dependency versions differ".into());
+    }
+    if manifest.workspace.dependencies.codec_new.version != format!("={}", package.version) {
+        return Err("codec_new must pin the exact local release version".into());
     }
     let locked: Vec<_> = lock
         .package
@@ -80,10 +84,18 @@ mod tests {
     fn documents(version: &str, workspace: &str, locked: &str) -> (String, String) {
         (
             format!(
-                "[package]\nname='{CORE}'\nversion='{version}'\n[workspace.dependencies]\nother='1'\n{CORE}={{version='{workspace}',path='.'}}"
+                "[package]\nname='{CORE}'\nversion='{version}'\n[workspace.dependencies]\ncodec_new={{version='={version}'}}\n{CORE}={{version='{workspace}',path='.'}}"
             ),
             format!("[[package]]\nname='{CORE}'\nversion='{locked}'"),
         )
+    }
+
+    #[test]
+    fn compatibility_candidate_must_be_pinned_to_the_release() {
+        let (manifest, lock) = documents("9.2.1", "9.2.1", "9.2.1");
+        for wrong in ["=9.2.0", "9.2.1", "^9.2.1"] {
+            assert!(validate(&manifest.replace("=9.2.1", wrong), &lock, Some("9.2.1")).is_err());
+        }
     }
 
     #[test]
