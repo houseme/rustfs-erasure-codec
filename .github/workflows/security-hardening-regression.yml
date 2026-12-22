@@ -42,7 +42,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -50,30 +50,30 @@ jobs:
           components: rustfmt, clippy
 
       - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2.9.1
+        uses: Swatinem/rust-cache@v2.9.3
 
       - name: Run fmt check
         run: cargo fmt --all -- --check
 
       - name: Run clippy
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
       - name: Run clippy (all features)
-        run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 
       - name: Run check
-        run: cargo check --all-targets
+        run: cargo check --locked --all-targets
 
       - name: matrix regression
-        run: cargo test matrix -- --nocapture
+        run: cargo test --locked -p rustfs-erasure-codec matrix -- --nocapture
 
       - name: reconstruct regression
-        run: cargo test reconstruct -- --nocapture
+        run: cargo test --locked -p rustfs-erasure-codec reconstruct -- --nocapture
 
       - name: galois zero-division regression
         run: |
-          cargo test div_a_is_0 -- --nocapture
-          cargo test div_b_is_0 -- --nocapture
+          cargo test --locked -p rustfs-erasure-codec div_a_is_0 -- --nocapture
+          cargo test --locked -p rustfs-erasure-codec div_b_is_0 -- --nocapture
 
   panic-regression-p1:
     name: P1 Feature-complete regression
@@ -84,25 +84,25 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2.9.1
+        uses: Swatinem/rust-cache@v2.9.3
 
       - name: matrix regression (all-features)
-        run: cargo test matrix --all-features -- --nocapture
+        run: cargo test --locked -p rustfs-erasure-codec matrix --all-features -- --nocapture
 
       - name: reconstruct regression (all-features)
-        run: cargo test reconstruct --all-features -- --nocapture
+        run: cargo test --locked -p rustfs-erasure-codec reconstruct --all-features -- --nocapture
 
       - name: matrix-mode regression
         run: |
-          cargo test test_codec_options_accepts_cauchy_matrix_mode -- --nocapture
-          cargo test test_jerasure_like_matrix_mode_roundtrips_and_differs_from_vandermonde -- --nocapture
-          cargo test test_with_custom_matrix_rejects_too_few_rows -- --nocapture
+          cargo test --locked -p rustfs-erasure-codec test_codec_options_accepts_cauchy_matrix_mode -- --nocapture
+          cargo test --locked -p rustfs-erasure-codec test_jerasure_like_matrix_mode_roundtrips_and_differs_from_vandermonde -- --nocapture
+          cargo test --locked -p rustfs-erasure-codec test_with_custom_matrix_rejects_too_few_rows -- --nocapture
 
   panic-regression-p2:
     name: P2 Backend override regression
@@ -122,19 +122,18 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2.9.1
+        uses: Swatinem/rust-cache@v2.9.3
 
       - name: Backend override reconstruct regression
         env:
           RSE_BACKEND_OVERRIDE: ${{ matrix.backend_override }}
-        run: |
-          cargo test reconstruct -- --nocapture
+        run: cargo test --locked -p rustfs-erasure-codec --features simd-accel reconstruct -- --nocapture
 
   asan-simd:
     name: AddressSanitizer (x86_64 SIMD)
@@ -143,7 +142,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7.0.1
 
       - name: Install Rust nightly
         uses: dtolnay/rust-toolchain@nightly
@@ -151,7 +150,7 @@ jobs:
           components: rust-src
 
       - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2.9.1
+        uses: Swatinem/rust-cache@v2.9.3
 
       # Runs the GF16 encode/decode round-trip tests under AddressSanitizer on a
       # real x86_64 host (AVX2 available), so the AVX2 SIMD paths — including the

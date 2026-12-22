@@ -33,11 +33,11 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2.9.1
+      - uses: Swatinem/rust-cache@v2.9.3
       - name: Check scalar, supported SIMD overrides and automatic selection
         run: cargo run --locked --release -p rse-release-compatibility --example isa_matrix -- --check
       - name: Check serial and parallel Classic parity and corruption detection
@@ -58,9 +58,9 @@ jobs:
     env:
       RUSTFLAGS: ""
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
       - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2.9.1
+      - uses: Swatinem/rust-cache@v2.9.3
 
       - name: Check read-only Linux kernel memory policy provenance
         run: |
@@ -80,7 +80,7 @@ jobs:
 
       - name: Preserve ordinary verify scratch numeric observations
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: verify-scratch-observations
           path: |
@@ -117,13 +117,13 @@ jobs:
       RUSTFLAGS: ""
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2.9.1
+        uses: Swatinem/rust-cache@v2.9.3
 
       - name: Fetch published baseline
         run: git fetch --no-tags --depth=1 origin "$RELEASE_BASELINE_REF"
@@ -161,7 +161,7 @@ jobs:
           echo "evidence_ref=$EVIDENCE_REF" >> "$GITHUB_OUTPUT"
 
       - name: Checkout candidate and baseline history
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -178,7 +178,7 @@ jobs:
           fi
 
       - name: Checkout evidence data
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           ref: ${{ steps.input.outputs.evidence_ref }}
           path: .release-evidence
@@ -219,7 +219,7 @@ jobs:
 
       - name: Upload evidence validation report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: release-evidence-${{ github.run_id }}-${{ github.run_attempt }}
           path: target/release-preflight/*.json
@@ -241,13 +241,13 @@ jobs:
 
     steps:
       - name: Checkout candidate and baseline history
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
       - name: Checkout validated evidence data
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           ref: ${{ needs.release-inputs.outputs.evidence_ref }}
           path: .release-evidence
@@ -257,7 +257,7 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2.9.1
+        uses: Swatinem/rust-cache@v2.9.3
 
       - name: Verify release versions and optional tag
         env:
@@ -283,7 +283,7 @@ jobs:
 
       - name: Upload preflight report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: release-preflight-${{ github.run_id }}-${{ github.run_attempt }}
           path: target/release-preflight/*.json

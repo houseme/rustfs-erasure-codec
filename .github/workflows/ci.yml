@@ -49,29 +49,33 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7 # v7
+        uses: actions/checkout@v7.0.1
 
       - name: Run typos
-        uses: crate-ci/typos@v1.46.2 # v1.46.2
+        uses: crate-ci/typos@v1.53.0
 
   security:
     needs: release-inputs
     if: &validation_allowed ${{ !cancelled() && (needs.release-inputs.result == 'success' || needs.release-inputs.result == 'skipped') }}
     name: Security (cargo-audit)
     runs-on: ubuntu-latest
+    env:
+      CARGO_AUDIT_VERSION: '0.23.0'
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7 # v7
+        uses: actions/checkout@v7.0.1
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable # v1
 
       - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2.9.1 # v2.9.1
+        uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: cargo-audit-${{ env.CARGO_AUDIT_VERSION }}
 
       - name: Install cargo-audit
-        run: cargo install cargo-audit --locked
+        run: cargo install cargo-audit --version "=$CARGO_AUDIT_VERSION" --locked
 
       - name: Run cargo-audit
         run: cargo audit
@@ -85,13 +89,13 @@ jobs:
       RUSTFLAGS: ""
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2.9.1
+        uses: Swatinem/rust-cache@v2.9.3
 
       - name: Test benchmark and release gates
         run: |
@@ -119,7 +123,7 @@ jobs:
           --test serial_local_elements -- --nocapture
 
       - name: Preserve codec resource comparison (not release performance evidence)
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: codec-resource-counts-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/codec-resources-*.json
@@ -150,7 +154,7 @@ jobs:
         working-directory: wasm
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Install Rust with WASM target
         uses: dtolnay/rust-toolchain@stable
@@ -158,14 +162,14 @@ jobs:
           targets: wasm32-unknown-unknown
 
       - name: Install Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@v7.2.0
         with:
           node-version: '26'
           cache: npm
           cache-dependency-path: wasm/package-lock.json
 
       - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2.9.1
+        uses: Swatinem/rust-cache@v2.9.3
 
       - name: Install matching wasm-bindgen CLI
         working-directory: .
@@ -204,7 +208,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7 # v7
+        uses: actions/checkout@v7.0.1
 
       - name: Install Rust with target
         uses: dtolnay/rust-toolchain@master # v1
@@ -215,7 +219,7 @@ jobs:
       # These checks emit metadata and exclude the C++ fuzz package, so they
       # need no target linker. Native Windows jobs build and run executables.
       - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2.9.1 # v2.9.1
+        uses: Swatinem/rust-cache@v2.9.3
 
       - name: Check target build (default features)
         run: cargo check --locked --workspace --exclude rustfs-erasure-codec-fuzz --target ${{ matrix.target }}
@@ -233,7 +237,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7 # v7
+        uses: actions/checkout@v7.0.1
 
       # The VSX backend is gated on `target_arch = "powerpc64"` and uses
       # still-unstable PowerPC intrinsics, so it only compiles on nightly for this
@@ -247,7 +251,7 @@ jobs:
           components: clippy
 
       - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2.9.1 # v2.9.1
+        uses: Swatinem/rust-cache@v2.9.3
 
       - name: Check VSX backend (no_std)
         run: cargo check --locked -p rustfs-erasure-codec --target powerpc64le-unknown-linux-gnu --no-default-features --features simd-vsx
@@ -256,7 +260,7 @@ jobs:
         run: cargo check --locked -p rustfs-erasure-codec --target powerpc64le-unknown-linux-gnu --features simd-vsx
 
       - name: Clippy VSX backend
-        run: cargo clippy --locked -p "$(cargo pkgid --manifest-path Cargo.toml)" --target powerpc64le-unknown-linux-gnu --features simd-vsx -- -D warnings
+        run: cargo clippy --locked -p rustfs-erasure-codec --target powerpc64le-unknown-linux-gnu --features simd-vsx -- -D warnings
 
   test-unix:
     needs: release-inputs
@@ -289,7 +293,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7 # v7
+        uses: actions/checkout@v7.0.1
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master # v1
@@ -297,7 +301,7 @@ jobs:
           toolchain: ${{ matrix.toolchain }}
 
       - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2.9.1 # v2.9.1
+        uses: Swatinem/rust-cache@v2.9.3
 
       - name: Build workspace with default features
         if: matrix.platform == 'Linux'
@@ -368,7 +372,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7 # v7
+        uses: actions/checkout@v7.0.1
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master # v1
@@ -376,7 +380,7 @@ jobs:
           toolchain: ${{ matrix.toolchain }}
 
       - name: Cache Rust artifacts
-        uses: Swatinem/rust-cache@v2.9.1 # v2.9.1
+        uses: Swatinem/rust-cache@v2.9.3
 
       - name: Build workspace with default features
         run: cargo build --locked --workspace --exclude rustfs-erasure-codec-fuzz
@@ -401,7 +405,7 @@ jobs:
     outputs:
       tag: ${{ steps.version.outputs.tag }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
@@ -450,7 +454,7 @@ jobs:
             echo "Candidate commit \`$GITHUB_SHA\`"
             echo 'Controlled performance acceptance runs separately. Only a tag push can publish.'
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@v7.0.2
         with:
           name: functional-acceptance-${{ github.run_id }}-${{ github.run_attempt }}
           path: acceptance.json
@@ -471,7 +475,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
@@ -495,7 +499,7 @@ jobs:
         run: bash scripts/verify-publication.sh confirm
 
       - name: Preserve verified publication receipt
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: publication-${{ github.run_id }}-${{ github.run_attempt }}
           path: target/publication/receipt.json
