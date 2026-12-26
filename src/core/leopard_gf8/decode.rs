@@ -375,7 +375,7 @@ fn reconstruct_with_plan(
     let DecodePlan { err_locs, .. } = plan;
 
     // Work lane and inverse locator for each compact output, in output order.
-    let missing: smallvec::SmallVec<[(usize, u8); 32]> = outputs
+    let missing: smallvec::SmallVec<(usize, u8), 32> = outputs
         .iter()
         .map(|&(index, _)| {
             let lane = if index >= data_shards {

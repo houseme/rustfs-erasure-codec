@@ -616,7 +616,7 @@ impl<P: std::borrow::Borrow<ClassicReconstructPlan<crate::galois_8::Field>>>
         shard_len: usize,
         data_rows: &ClassicReconstructRows<'_, crate::galois_8::Field>,
         parity_rows: &ClassicReconstructRows<'_, crate::galois_8::Field>,
-        data_outputs: &mut SmallVec<[Vec<u8>; 32]>,
+        data_outputs: &mut SmallVec<Vec<u8>, 32>,
     ) {
         let plan = self.plan.borrow();
         let missing_data = plan.data_targets().len();
@@ -650,7 +650,7 @@ impl<P: std::borrow::Borrow<ClassicReconstructPlan<crate::galois_8::Field>>>
                 available,
             );
             if decision.use_parallel {
-                let inputs: SmallVec<[&[u8]; 32]> = plan
+                let inputs: SmallVec<&[u8], 32> = plan
                     .shape
                     .valid_indices
                     .iter()
@@ -687,7 +687,7 @@ impl<P: std::borrow::Borrow<ClassicReconstructPlan<crate::galois_8::Field>>>
             let decision =
                 parity_policy.decide(shard_len, data_shard_count, missing_parity, available);
             if decision.use_parallel {
-                let mut parity_outputs: SmallVec<[&mut [u8]; 32]> =
+                let mut parity_outputs: SmallVec<&mut [u8], 32> =
                     SmallVec::with_capacity(missing_parity);
                 let mut remaining = parity.iter_mut();
                 let mut next = 0usize;
@@ -950,9 +950,9 @@ impl super::ReedSolomon<crate::galois_8::Field> {
         // An inconsistent layout must keep its existing block-by-block error
         // and partial-output behavior, so it receives no capacity hint.
         let output_len = if equal_lengths { known_len } else { 0 };
-        let mut readers: SmallVec<[Option<&mut std::io::Cursor<Vec<u8>>>; 32]> =
+        let mut readers: SmallVec<Option<&mut std::io::Cursor<Vec<u8>>>, 32> =
             SmallVec::with_capacity(total);
-        let mut writers: SmallVec<[Option<RecoveryVecWriter<'_>>; 32]> =
+        let mut writers: SmallVec<Option<RecoveryVecWriter<'_>>, 32> =
             SmallVec::with_capacity(total);
         for shard in shards {
             // Each cursor contributes only one mutable reference. Writing via
@@ -1030,7 +1030,7 @@ impl super::ReedSolomon<crate::galois_8::Field> {
         if self.is_leopard_gf8_family() || self.is_leopard_gf16_family() {
             return Err(StreamError::codec(0, crate::Error::UnsupportedCodecFamily));
         }
-        let mut missing_indices: SmallVec<[usize; 32]> = SmallVec::new();
+        let mut missing_indices: SmallVec<usize, 32> = SmallVec::new();
         for (index, (reader, writer)) in readers.iter().zip(writers.iter()).enumerate() {
             if reader.is_some() == writer.is_some() {
                 return Err(StreamError::codec(index, crate::Error::InvalidShardFlags));
@@ -1070,7 +1070,7 @@ impl super::ReedSolomon<crate::galois_8::Field> {
 
         let plan = StreamReconstructPlan::new(self, &missing_indices, actual_len, false)
             .map_err(|e| StreamError::codec(0, e))?;
-        let mut data_outputs: SmallVec<[Vec<u8>; 32]> =
+        let mut data_outputs: SmallVec<Vec<u8>, 32> =
             SmallVec::with_capacity(plan.plan.data_targets().len());
         let rows = plan.plan.row_views(self);
         let (data_rows, parity_rows) = rows.split_at(plan.plan.data_targets().len());
@@ -1135,8 +1135,8 @@ impl super::ReedSolomon<crate::galois_8::Field> {
             return Err(StreamError::codec(0, crate::Error::UnsupportedCodecFamily));
         }
 
-        let mut missing_indices: SmallVec<[usize; 32]> = SmallVec::new();
-        let mut missing_data_indices: SmallVec<[usize; 32]> = SmallVec::new();
+        let mut missing_indices: SmallVec<usize, 32> = SmallVec::new();
+        let mut missing_data_indices: SmallVec<usize, 32> = SmallVec::new();
         for (index, reader) in readers.iter().enumerate() {
             if index < data_count {
                 if reader.is_some() == writers[index].is_some() {
@@ -1188,7 +1188,7 @@ impl super::ReedSolomon<crate::galois_8::Field> {
 
         let plan = StreamReconstructPlan::new(self, &missing_indices, actual_len, true)
             .map_err(|e| StreamError::codec(0, e))?;
-        let mut data_outputs: SmallVec<[Vec<u8>; 32]> =
+        let mut data_outputs: SmallVec<Vec<u8>, 32> =
             SmallVec::with_capacity(plan.plan.data_targets().len());
         let rows = plan.plan.row_views(self);
         let (data_rows, parity_rows) = rows.split_at(plan.plan.data_targets().len());

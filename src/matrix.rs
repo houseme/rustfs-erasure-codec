@@ -42,9 +42,9 @@ pub struct Matrix<F: Field> {
     // Row-major storage; the opt-in variant limits inline storage for wide
     // field elements at the cost of spilling more matrix shapes to the heap.
     #[cfg(not(feature = "experimental-matrix-inline512"))]
-    data: SmallVec<[F::Elem; 1024]>,
+    data: SmallVec<F::Elem, 1024>,
     #[cfg(feature = "experimental-matrix-inline512")]
-    data: SmallVec<[F::Elem; 512]>,
+    data: SmallVec<F::Elem, 512>,
 }
 
 /// Static row access for either borrowed matrix ranges or existing decode views.
@@ -130,7 +130,7 @@ impl<F: Field> Matrix<F> {
     }
 
     pub fn new(rows: usize, cols: usize) -> Matrix<F> {
-        let data = SmallVec::from_elem(F::zero(), rows * cols);
+        let data = smallvec::from_elem(F::zero(), rows * cols);
 
         Matrix {
             row_count: rows,

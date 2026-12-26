@@ -144,7 +144,7 @@ impl FlatWork16 {
         debug_assert!(size <= self.lane_len);
         debug_assert!(lanes <= self.lanes);
 
-        let mut views: SmallVec<[&mut [u16]; 96]> = (0..lanes)
+        let mut views: SmallVec<&mut [u16], 96> = (0..lanes)
             .map(|i| {
                 let start = i * self.lane_len;
                 // SAFETY: i in 0..lanes with lanes <= self.lanes and size <= lane_len, so each start=i*lane_len yields a distinct, non-overlapping, in-bounds range of length size; the collected &mut slices are disjoint.

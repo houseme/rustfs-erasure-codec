@@ -43,7 +43,7 @@ macro_rules! shards {
 ///     convert_2D_slices!(array =>to_mut_vec &mut [u8]);
 /// # }
 /// ```
-/// ## Byte arrays on stack to `SmallVec<[&mut [u8]; 32]>` (borrow mutably)
+/// ## Byte arrays on stack to `SmallVec<&mut [u8], 32>` (borrow mutably)
 /// ```rust
 /// # #[macro_use] extern crate rustfs_erasure_codec;
 /// # extern crate smallvec;
@@ -52,12 +52,12 @@ macro_rules! shards {
 /// let mut array: [[u8; 3]; 2] = [[1, 2, 3],
 ///                                [4, 5, 6]];
 ///
-/// let refs: SmallVec<[&mut [u8]; 32]> =
-///     convert_2D_slices!(array =>to_mut SmallVec<[&mut [u8]; 32]>,
+/// let refs: SmallVec<&mut [u8], 32> =
+///     convert_2D_slices!(array =>to_mut SmallVec<&mut [u8], 32>,
 ///                        SmallVec::with_capacity);
 /// # }
 /// ```
-/// ## Shard array to `SmallVec<[&mut [u8]; 32]>` (borrow mutably)
+/// ## Shard array to `SmallVec<&mut [u8], 32>` (borrow mutably)
 /// ```rust
 /// # #[macro_use] extern crate rustfs_erasure_codec;
 /// # extern crate smallvec;
@@ -66,12 +66,12 @@ macro_rules! shards {
 /// let mut shards = shards!([1, 2, 3],
 ///                          [4, 5, 6]);
 ///
-/// let refs: SmallVec<[&mut [u8]; 32]> =
-///     convert_2D_slices!(shards =>to_mut SmallVec<[&mut [u8]; 32]>,
+/// let refs: SmallVec<&mut [u8], 32> =
+///     convert_2D_slices!(shards =>to_mut SmallVec<&mut [u8], 32>,
 ///                        SmallVec::with_capacity);
 /// # }
 /// ```
-/// ## Shard array to `Vec<&mut [u8]>` (borrow mutably) into `SmallVec<[&mut [u8]; 32]>` (move)
+/// ## Shard array to `Vec<&mut [u8]>` (borrow mutably) into `SmallVec<&mut [u8], 32>` (move)
 /// ```rust
 /// # #[macro_use] extern crate rustfs_erasure_codec;
 /// # extern crate smallvec;
@@ -82,8 +82,8 @@ macro_rules! shards {
 ///
 /// let refs1 = convert_2D_slices!(shards =>to_mut_vec &mut [u8]);
 ///
-/// let refs2: SmallVec<[&mut [u8]; 32]> =
-///     convert_2D_slices!(refs1 =>into SmallVec<[&mut [u8]; 32]>,
+/// let refs2: SmallVec<&mut [u8], 32> =
+///     convert_2D_slices!(refs1 =>into SmallVec<&mut [u8], 32>,
 ///                        SmallVec::with_capacity);
 /// # }
 /// ```

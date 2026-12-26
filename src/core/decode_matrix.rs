@@ -17,7 +17,7 @@ pub(crate) enum DecodeMatrix<F: Field> {
 #[derive(Debug)]
 pub(crate) struct CompactDecodeMatrix<F: Field> {
     data_shards: usize,
-    missing: SmallVec<[usize; 4]>,
+    missing: SmallVec<usize, 4>,
     coefficients: Vec<F::Elem>,
     zero: F::Elem,
     one: F::Elem,
@@ -49,7 +49,7 @@ impl<F: Field> DecodeMatrix<F> {
         debug_assert_eq!(coefficients.len(), missing.len() * data_shards);
         Self::Compact(Arc::new(CompactDecodeMatrix {
             data_shards,
-            missing: SmallVec::from_slice(missing),
+            missing: SmallVec::from(missing),
             coefficients,
             zero: F::zero(),
             one: F::one(),

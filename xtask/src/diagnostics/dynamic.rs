@@ -146,12 +146,14 @@ pub fn decode(text: &str) -> Result<String> {
             "    fn reconstruct_leopard_impl<"
         };
         text = source::method(&text, staging, |original, edit| {
-            let spans = if original.contains("let mut recovered_indices: SmallVec<[usize; 32]>") {
+            let spans = if original.contains("let mut recovered_indices: SmallVec<") {
                 Some((
                     "recovered_indices.iter().zip(recovered.chunks_exact(shard_len))",
                     "bytes.len()",
                 ))
-            } else if original.contains("let mut recovered: SmallVec<[(usize, Vec<u8>); 32]>") {
+            } else if original.contains("let mut recovered: SmallVec<(usize, Vec<u8>), 32>")
+                || original.contains("let mut recovered: SmallVec<[(usize, Vec<u8>); 32]>")
+            {
                 Some(("&recovered", "bytes.capacity()"))
             } else {
                 None
@@ -162,10 +164,12 @@ pub fn decode(text: &str) -> Result<String> {
                         "        for (index, bytes) in {spans} {{ {LIB}span(\"leopard_decoded\",\"{phase}\",*index,bytes.as_ptr(),bytes.len(),Some({capacity}),\"heap\",true); }}"
                     )
                 };
-                edit.before(
-                    "        let mut outputs: SmallVec<[DecodeOutput<'_>; 32]> =",
-                    &format!("{}\n", observe("prepared")),
-                )?;
+                let prepared = if original.contains("SmallVec<[DecodeOutput<'_>; 32]>") {
+                    "        let mut outputs: SmallVec<[DecodeOutput<'_>; 32]> ="
+                } else {
+                    "        let mut outputs: SmallVec<DecodeOutput<'_>, 32> ="
+                };
+                edit.before(prepared, &format!("{}\n", observe("prepared")))?;
                 return edit.after(
                     "        drop(input_data);",
                     &format!("\n{}", observe("decoded")),

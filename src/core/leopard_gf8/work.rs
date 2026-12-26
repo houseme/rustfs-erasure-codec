@@ -129,7 +129,7 @@ impl FlatWork {
 
         // Build view pointers. We use a SmallVec on the stack because the views
         // contain mutable references that cannot be cached across calls.
-        let mut views: SmallVec<[&mut [u8]; 96]> = (0..lanes)
+        let mut views: SmallVec<&mut [u8], 96> = (0..lanes)
             .map(|i| {
                 let start = i * self.lane_len;
                 // SAFETY: each lane is at a distinct offset, no overlap.

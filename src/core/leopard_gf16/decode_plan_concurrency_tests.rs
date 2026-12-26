@@ -47,7 +47,7 @@ impl BuildGate {
 }
 
 fn dense_key(data: usize, missing: usize) -> DecodePlanKey {
-    let mut present = SmallVec::from_elem(true, data + 4);
+    let mut present = smallvec::from_elem(true, data + 4);
     present[missing] = false;
     (data, 4, DecodeErasures::Dense(present))
 }

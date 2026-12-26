@@ -83,7 +83,7 @@ fn exercise_reuse<F: Field>() {
                 let mut cycle = || {
                     // Encode into the same caller-owned parity buffers.
                     {
-                        let mut views: SmallVec<[&mut [F::Elem]; 16]> = slots
+                        let mut views: SmallVec<&mut [F::Elem], 16> = slots
                             .iter_mut()
                             .map(|slot| slot.as_inner_mut().as_mut_slice())
                             .collect();
@@ -99,7 +99,7 @@ fn exercise_reuse<F: Field>() {
                         slots[index].mark_missing();
                     }
                     codec.reconstruct_data(&mut slots).unwrap();
-                    let views: SmallVec<[&[F::Elem]; 16]> = slots
+                    let views: SmallVec<&[F::Elem], 16> = slots
                         .iter()
                         .map(|slot| slot.as_inner().as_slice())
                         .collect();

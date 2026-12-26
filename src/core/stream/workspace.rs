@@ -64,9 +64,9 @@ pub struct StreamWorkspace {
     read_buffers: Vec<StreamReadBuffer>,
     parity_buffers: Vec<Vec<u8>>,
     recovery_buffers: Vec<Vec<u8>>,
-    missing_indices: SmallVec<[usize; 32]>,
+    missing_indices: SmallVec<usize, 32>,
     recovery_plan: Option<CachedRecoveryPlan>,
-    data_outputs: SmallVec<[Vec<u8>; 32]>,
+    data_outputs: SmallVec<Vec<u8>, 32>,
 }
 
 impl StreamWorkspace {
@@ -430,9 +430,9 @@ impl ReedSolomon {
             return Err(StreamError::codec(0, crate::Error::TooFewShardsPresent));
         }
         let output_len = if equal_lengths { known_len } else { 0 };
-        let mut readers: SmallVec<[Option<&mut std::io::Cursor<Vec<u8>>>; 32]> =
+        let mut readers: SmallVec<Option<&mut std::io::Cursor<Vec<u8>>>, 32> =
             SmallVec::with_capacity(total);
-        let mut writers: SmallVec<[Option<RecoveryVecWriter<'_>>; 32]> =
+        let mut writers: SmallVec<Option<RecoveryVecWriter<'_>>, 32> =
             SmallVec::with_capacity(total);
         for shard in shards {
             if shard.get_ref().is_empty() {
@@ -489,7 +489,7 @@ impl ReedSolomon {
         }
 
         let mut missing_count = 0usize;
-        let mut missing_data_indices: SmallVec<[usize; 32]> = SmallVec::new();
+        let mut missing_data_indices: SmallVec<usize, 32> = SmallVec::new();
         for (index, reader) in readers.iter().enumerate() {
             if index < data_count {
                 if reader.is_some() == writers[index].is_some() {

@@ -174,7 +174,7 @@ impl ReedSolomon<crate::galois_8::Field> {
             .or_else(|| plan.parity_targets().first())
             .copied()
             .unwrap();
-        self.execute_short_option_erasure(shards, missing, plan.data_only);
+        self.execute_short_option_erasure(shards, missing, plan.data_only());
         Ok(())
     }
 
@@ -205,7 +205,7 @@ impl ReedSolomon<crate::galois_8::Field> {
     ) -> Result<(), Error> {
         if !plan.has_outputs() {
             self.runtime_profile_metrics.record_reconstruct(
-                plan.data_only,
+                plan.data_only(),
                 0,
                 0,
                 plan.shape.invalid_indices.is_empty(),
@@ -277,7 +277,7 @@ impl ReedSolomon<crate::galois_8::Field> {
         else {
             return Ok(());
         };
-        let present: SmallVec<[bool; 32]> = shards.iter().map(Option::is_some).collect();
+        let present: SmallVec<bool, 32> = shards.iter().map(Option::is_some).collect();
         // Decode used to happen before any Option was published. Restore that
         // state on both returned errors and unwinding, including partial writes.
         struct Rollback<'a, R: Fn(usize) -> bool> {
@@ -308,9 +308,9 @@ impl ReedSolomon<crate::galois_8::Field> {
                 *shard = Some(vec![0; len]);
             }
         }
-        let mut inputs: SmallVec<[Option<&[u8]>; 32]> =
+        let mut inputs: SmallVec<Option<&[u8]>, 32> =
             SmallVec::with_capacity(rollback.shards.len());
-        let mut outputs: SmallVec<[DecodeOutput<'_>; 32]> =
+        let mut outputs: SmallVec<DecodeOutput<'_>, 32> =
             SmallVec::with_capacity(requested_outputs);
         for (index, shard) in rollback.shards.iter_mut().enumerate() {
             if present[index] {
@@ -578,7 +578,7 @@ impl<F: Field> ReedSolomon<F> {
     ) -> Result<(), Error> {
         #[cfg(feature = "std")]
         self.runtime_profile_metrics.record_reconstruct(
-            plan.data_only,
+            plan.data_only(),
             plan.data_targets().len(),
             plan.parity_targets().len(),
             plan.shape.invalid_indices.is_empty(),
@@ -589,9 +589,9 @@ impl<F: Field> ReedSolomon<F> {
         let data_rows = plan.data_rows(self);
         let data_target_count = plan.data_targets().len();
         let parity_target_count = plan.parity_targets().len();
-        let mut data_destinations: SmallVec<[&mut T; 32]> =
+        let mut data_destinations: SmallVec<&mut T, 32> =
             SmallVec::with_capacity(data_target_count);
-        let mut parity_destinations: SmallVec<[&mut T; 32]> =
+        let mut parity_destinations: SmallVec<&mut T, 32> =
             SmallVec::with_capacity(parity_target_count);
         // Only ordinary mixed recovery reads completed data outputs again.
         let recovered_capacity = if plan.direct_parity || parity_target_count == 0 {
@@ -599,10 +599,10 @@ impl<F: Field> ReedSolomon<F> {
         } else {
             data_target_count
         };
-        let mut recovered_data: SmallVec<[&[F::Elem]; 32]> =
+        let mut recovered_data: SmallVec<&[F::Elem], 32> =
             SmallVec::with_capacity(recovered_capacity);
         // Drop the merged input views before the output owners they borrow.
-        let mut inputs: SmallVec<[&[F::Elem]; 32]> =
+        let mut inputs: SmallVec<&[F::Elem], 32> =
             SmallVec::with_capacity(plan.shape.valid_indices.len());
         let mut survivors = plan.shape.valid_indices.iter().copied().peekable();
         let mut data_targets = plan.data_targets().iter().copied().peekable();
@@ -679,7 +679,7 @@ impl<F: Field> ReedSolomon<F> {
     ) -> Result<(), Error> {
         #[cfg(feature = "std")]
         self.runtime_profile_metrics.record_reconstruct(
-            plan.data_only,
+            plan.data_only(),
             plan.data_targets().len(),
             plan.parity_targets().len(),
             false,
@@ -689,7 +689,7 @@ impl<F: Field> ReedSolomon<F> {
         let (destination, after) = destination_and_after.split_first_mut().unwrap();
         // The validated single-parity layout contains exactly one missing
         // shard. The two survivor ranges are already in coefficient order.
-        let mut inputs: SmallVec<[&[F::Elem]; 32]> =
+        let mut inputs: SmallVec<&[F::Elem], 32> =
             SmallVec::with_capacity(plan.shape.valid_indices.len());
         for shard in before.iter_mut().chain(after) {
             let input = shard.get().ok_or(Error::TooFewShardsPresent)?;
@@ -731,7 +731,7 @@ impl<F: Field> ReedSolomon<F> {
     ) -> Result<(), Error> {
         #[cfg(feature = "std")]
         self.runtime_profile_metrics.record_reconstruct(
-            plan.data_only,
+            plan.data_only(),
             plan.data_targets().len(),
             plan.parity_targets().len(),
             plan.shape.invalid_indices.is_empty(),
@@ -756,11 +756,11 @@ impl<F: Field> ReedSolomon<F> {
         } else {
             parity_target_count
         };
-        let mut data_outputs: SmallVec<[&mut [F::Elem]; 32]> =
+        let mut data_outputs: SmallVec<&mut [F::Elem], 32> =
             SmallVec::with_capacity(data_output_count);
-        let mut parity_outputs: SmallVec<[&mut [F::Elem]; 32]> =
+        let mut parity_outputs: SmallVec<&mut [F::Elem], 32> =
             SmallVec::with_capacity(parity_output_count);
-        let mut inputs: SmallVec<[&[F::Elem]; 32]> =
+        let mut inputs: SmallVec<&[F::Elem], 32> =
             SmallVec::with_capacity(plan.shape.valid_indices.len());
         let mut survivors = plan.shape.valid_indices.iter().copied().peekable();
         let mut data_targets = plan.data_targets().iter().copied().peekable();
@@ -978,7 +978,7 @@ impl<F: Field> ReedSolomon<F> {
         self.validate_reconstruct_workspace(shards, workspace)?;
         let (data_policy, parity_policy) = self
             .policy_cache
-            .reconstruct_stage_policies(workspace.plan.data_only);
+            .reconstruct_stage_policies(workspace.plan.data_only());
         self.execute_classic_plan_with(
             shards,
             &workspace.plan,
@@ -1220,12 +1220,11 @@ impl<F: Field> ReedSolomon<F> {
             return self.reconstruct_leopard_packed(slices, required, reconstruct_fn, shard_len);
         }
 
-        let mut present: SmallVec<[bool; 32]> = SmallVec::with_capacity(slices.len());
-        let mut input_data: SmallVec<[Option<&[u8]>; 32]> = SmallVec::with_capacity(slices.len());
+        let mut present: SmallVec<bool, 32> = SmallVec::with_capacity(slices.len());
+        let mut input_data: SmallVec<Option<&[u8]>, 32> = SmallVec::with_capacity(slices.len());
         // Only requested destinations need staging storage. Preserve their
         // shard indices and ascending publication order for fallible slots.
-        let mut recovered_indices: SmallVec<[usize; 32]> =
-            SmallVec::with_capacity(requested_outputs);
+        let mut recovered_indices: SmallVec<usize, 32> = SmallVec::with_capacity(requested_outputs);
         for (index, shard) in slices.iter_mut().enumerate() {
             let data = shard.get();
             let is_present = data.is_some();
@@ -1249,7 +1248,7 @@ impl<F: Field> ReedSolomon<F> {
             .ok_or(Error::TooManyShards)?;
         let mut staging = LeopardStaging::new(recovered_len);
         let recovered = &mut staging.0;
-        let mut outputs: SmallVec<[DecodeOutput<'_>; 32]> = recovered_indices
+        let mut outputs: SmallVec<DecodeOutput<'_>, 32> = recovered_indices
             .iter()
             .copied()
             .zip(recovered.chunks_exact_mut(shard_len))
@@ -1307,10 +1306,10 @@ impl<F: Field> ReedSolomon<F> {
         // These are private staging bytes, so errors and unwinds cannot modify
         // the caller's missing slots before successful decoding.
         let mut scratch = [0u8; LEOPARD_INLINE_RECOVERY_BYTES];
-        let mut present: SmallVec<[bool; 32]> = SmallVec::new();
-        let mut inputs: SmallVec<[Option<&[u8]>; 32]> = SmallVec::new();
-        let mut outputs: SmallVec<[DecodeOutput<'_>; 32]> = SmallVec::new();
-        let mut requested: SmallVec<[bool; 32]> = SmallVec::new();
+        let mut present: SmallVec<bool, 32> = SmallVec::new();
+        let mut inputs: SmallVec<Option<&[u8]>, 32> = SmallVec::new();
+        let mut outputs: SmallVec<DecodeOutput<'_>, 32> = SmallVec::new();
+        let mut requested: SmallVec<bool, 32> = SmallVec::new();
         for (index, (shard, output)) in slices
             .iter_mut()
             .zip(scratch[..active_bytes].chunks_exact_mut(shard_len))
@@ -1446,7 +1445,7 @@ impl<F: Field> ReedSolomon<F> {
 
         let missing_count = data_count - present_count;
         if present_count != 0 && missing_count > 1 {
-            let mut missing: SmallVec<[usize; 32]> = SmallVec::new();
+            let mut missing: SmallVec<usize, 32> = SmallVec::new();
             let mut known = valid_indices[..present_count].iter().copied().peekable();
             for index in 0..data_count {
                 if known.peek() == Some(&index) {
@@ -1630,7 +1629,7 @@ impl<F: Field> ReedSolomon<F> {
         }
         let (before, destination_and_after) = shards.split_at_mut(missing);
         let (destination, after) = destination_and_after.split_first_mut().unwrap();
-        let mut inputs: SmallVec<[&[F::Elem]; 32]> = SmallVec::with_capacity(data_shards);
+        let mut inputs: SmallVec<&[F::Elem], 32> = SmallVec::with_capacity(data_shards);
         for shard in before.iter_mut().chain(after) {
             let input = shard.get().ok_or(Error::TooFewShardsPresent)?;
             if input.len() != shard_len {

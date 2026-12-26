@@ -73,8 +73,8 @@ impl ClassicShardLengths {
 pub(crate) struct ClassicReconstructShape {
     pub(crate) shard_len: usize,
     pub(crate) number_present: usize,
-    pub(crate) valid_indices: SmallVec<[usize; 32]>,
-    pub(crate) invalid_indices: SmallVec<[usize; 32]>,
+    pub(crate) valid_indices: SmallVec<usize, 32>,
+    pub(crate) invalid_indices: SmallVec<usize, 32>,
 }
 
 impl ClassicReconstructShape {
@@ -92,12 +92,19 @@ pub(crate) struct ClassicReconstructPlan<F: Field> {
     // Complete requests borrow the ordered missing indices from shape.
     // A proper subset owns one filtered list; its combined inline capacity
     // preserves the two previous 32-index target buffers without a new spill.
-    selected_targets: Option<SmallVec<[usize; 64]>>,
+    selected_targets: SmallVec<usize, 64>,
     data_target_count: usize,
-    pub(crate) data_only: bool,
+    target_mode: ClassicTargetMode,
     pub(crate) direct_parity: bool,
     coefficients: ClassicRecoveryCoefficients<F>,
-    parity_decode_rows: SmallVec<[SmallVec<[F::Elem; 32]>; 4]>,
+    parity_decode_rows: SmallVec<SmallVec<F::Elem, 32>, 4>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClassicTargetMode {
+    AllMissing,
+    DataOnly,
+    Selected,
 }
 
 enum ClassicRecoveryCoefficients<F: Field> {
@@ -164,9 +171,13 @@ impl<F: Field> ClassicReconstructPlan<F> {
     fn new(shape: ClassicReconstructShape, goal: ReconstructionGoal<'_>) -> Self {
         Self {
             shape,
-            selected_targets: None,
+            selected_targets: SmallVec::new(),
             data_target_count: 0,
-            data_only: matches!(goal, ReconstructionGoal::Data),
+            target_mode: if matches!(goal, ReconstructionGoal::Data) {
+                ClassicTargetMode::DataOnly
+            } else {
+                ClassicTargetMode::AllMissing
+            },
             direct_parity: false,
             coefficients: ClassicRecoveryCoefficients::None,
             parity_decode_rows: SmallVec::new(),
@@ -174,9 +185,16 @@ impl<F: Field> ClassicReconstructPlan<F> {
     }
 
     fn target_indices(&self) -> &[usize] {
-        self.selected_targets
-            .as_deref()
-            .unwrap_or(self.shape.invalid_indices.as_slice())
+        match self.target_mode {
+            ClassicTargetMode::Selected => &self.selected_targets,
+            ClassicTargetMode::AllMissing | ClassicTargetMode::DataOnly => {
+                &self.shape.invalid_indices
+            }
+        }
+    }
+
+    pub(crate) fn data_only(&self) -> bool {
+        self.target_mode == ClassicTargetMode::DataOnly
     }
 
     pub(crate) fn data_targets(&self) -> &[usize] {
@@ -184,7 +202,7 @@ impl<F: Field> ClassicReconstructPlan<F> {
     }
 
     pub(crate) fn parity_targets(&self) -> &[usize] {
-        if self.data_only {
+        if self.data_only() {
             &[]
         } else {
             &self.target_indices()[self.data_target_count..]
@@ -379,7 +397,7 @@ impl<F: Field> ReedSolomon<F> {
         first_missing: usize,
     ) -> Result<(), Error> {
         let data_shards = self.data_shard_count();
-        let inline_inputs = data_shards.min(shape.valid_indices.inline_size());
+        let inline_inputs = data_shards.min(SmallVec::<usize, 32>::inline_size());
         shape
             .valid_indices
             .extend(0..first_missing.min(inline_inputs));
@@ -543,8 +561,9 @@ impl<F: Field> ReedSolomon<F> {
                     .iter()
                     .position(|&index| !required.get(index).copied().unwrap_or(false))
                 {
-                    let targets = plan.selected_targets.get_or_insert_with(SmallVec::new);
-                    targets.extend_from_slice(&shape.invalid_indices[..first_excluded]);
+                    plan.target_mode = ClassicTargetMode::Selected;
+                    let targets = &mut plan.selected_targets;
+                    targets.extend(&shape.invalid_indices[..first_excluded]);
                     targets.extend(
                         shape.invalid_indices[first_excluded + 1..]
                             .iter()
@@ -581,10 +600,11 @@ impl<F: Field> ReedSolomon<F> {
                 unreachable!("composed parity requires an inverse");
             };
             // Borrow these fields separately while filling the independent rows.
-            let targets = plan
-                .selected_targets
-                .as_deref()
-                .unwrap_or(&shape.invalid_indices);
+            let targets = if plan.target_mode == ClassicTargetMode::Selected {
+                plan.selected_targets.as_slice()
+            } else {
+                shape.invalid_indices.as_slice()
+            };
             for &index in &targets[plan.data_target_count..] {
                 let parity = self.encoding_format().matrix().get_row(index);
                 let row = (0..self.data_shard_count())

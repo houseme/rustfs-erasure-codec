@@ -279,7 +279,7 @@ fn ordinary_targets_borrow_missing_indices_and_selected_targets_stay_exact() {
             let plan = codec
                 .prepare_classic_reconstruct_plan(shape(4, 8, &[1, 3, 4, 6]), goal)
                 .unwrap();
-            assert!(plan.selected_targets.is_none());
+            assert!(plan.target_mode != ClassicTargetMode::Selected);
             assert_eq!(plan.data_targets(), &[0, 2]);
             assert!(::core::ptr::eq(
                 plan.data_targets(),
@@ -342,10 +342,10 @@ fn ordinary_targets_borrow_missing_indices_and_selected_targets_stay_exact() {
 fn target_storage_preserves_inline_capacity_without_growing_index_metadata() {
     use ::core::mem::size_of;
     assert!(
-        size_of::<Option<SmallVec<[usize; 64]>>>() + size_of::<usize>()
-            <= 2 * size_of::<SmallVec<[usize; 32]>>()
+        size_of::<(SmallVec<usize, 64>, usize, ClassicTargetMode, bool)>()
+            <= size_of::<(SmallVec<usize, 32>, SmallVec<usize, 32>, bool, bool)>()
     );
-    let selected: SmallVec<[usize; 64]> = (0..64).collect();
+    let selected: SmallVec<usize, 64> = (0..64).collect();
     assert!(!selected.spilled());
 }
 
@@ -392,7 +392,7 @@ fn complete_required_targets_borrow_shape_for_full_and_short_owned_requests() {
                         )
                         .unwrap();
                     let complete = expected.len() == missing.len();
-                    assert_eq!(plan.selected_targets.is_none(), complete);
+                    assert_eq!(plan.target_mode != ClassicTargetMode::Selected, complete);
                     assert_eq!(plan.target_indices(), expected);
                     if complete {
                         assert!(::core::ptr::eq(

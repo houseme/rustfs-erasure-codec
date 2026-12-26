@@ -87,7 +87,7 @@ impl<F: Field> ReedSolomon<F> {
         slice_len: usize,
         scratch: &mut [F::Elem],
     ) -> Result<bool, Error> {
-        let mut buffer_views: SmallVec<[&mut [F::Elem]; 8]> =
+        let mut buffer_views: SmallVec<&mut [F::Elem], 8> =
             SmallVec::with_capacity(self.parity_shard_count());
         buffer_views.extend(scratch.chunks_mut(slice_len));
         self.verify_with_validated_buffer(slices, &mut buffer_views)
@@ -130,10 +130,10 @@ impl<F: Field> ReedSolomon<F> {
             .parity_shard_count()
             .checked_mul(stripe_len)
             .ok_or(Error::TooManyShards)?;
-        let mut scratch: SmallVec<[F::Elem; VERIFY_INLINE_SCRATCH_ELEMS]> =
+        let mut scratch: SmallVec<F::Elem, VERIFY_INLINE_SCRATCH_ELEMS> =
             SmallVec::with_capacity(scratch_len);
         scratch.resize(scratch_len, F::zero());
-        let mut buffer_views: SmallVec<[&mut [F::Elem]; 32]> =
+        let mut buffer_views: SmallVec<&mut [F::Elem], 32> =
             SmallVec::with_capacity(self.parity_shard_count());
         buffer_views.extend(scratch.chunks_mut(stripe_len));
 
@@ -294,7 +294,7 @@ impl<F: Field> ReedSolomon<F> {
         outputs: &mut [&mut [F::Elem]],
         mut verify: impl FnMut(&[&[F::Elem]], &mut [&mut [F::Elem]]) -> Result<bool, Error>,
     ) -> Result<bool, Error> {
-        let shards: SmallVec<[&[F::Elem]; 96]> = slices.iter().map(AsRef::as_ref).collect();
+        let shards: SmallVec<&[F::Elem], 96> = slices.iter().map(AsRef::as_ref).collect();
         if shards.iter().any(|shard| shard.len() != shard_len) {
             return Err(Error::IncorrectShardSize);
         }
@@ -303,7 +303,7 @@ impl<F: Field> ReedSolomon<F> {
         if stripe_len == shard_len {
             return verify(&shards, outputs);
         }
-        let mut stripe: SmallVec<[&[F::Elem]; 96]> = SmallVec::with_capacity(shards.len());
+        let mut stripe: SmallVec<&[F::Elem], 96> = SmallVec::with_capacity(shards.len());
         let mut valid = true;
         for start in (0..shard_len).step_by(stripe_len) {
             let size = stripe_len.min(shard_len - start);
@@ -347,7 +347,7 @@ impl<F: Field> ReedSolomon<F> {
         let views = shards
             .iter()
             .map(|shard| F::as_gf8_slice(shard.as_ref()).filter(|bytes| bytes.len() == shard_len))
-            .collect::<Option<SmallVec<[&[u8]; 17]>>>()?;
+            .collect::<Option<SmallVec<&[u8], 17>>>()?;
         let (parity, data) = views.split_last()?;
 
         let prefix_len = super::CODE_SLICE_MIN_CHUNK_BYTES;
@@ -464,10 +464,10 @@ impl<F: Field> ReedSolomon<F> {
             .parity_shard_count()
             .checked_mul(stripe_len)
             .ok_or(Error::TooManyShards)?;
-        let mut scratch: SmallVec<[F::Elem; VERIFY_INLINE_SCRATCH_ELEMS]> =
+        let mut scratch: SmallVec<F::Elem, VERIFY_INLINE_SCRATCH_ELEMS> =
             SmallVec::with_capacity(scratch_len);
         scratch.resize(scratch_len, F::zero());
-        let mut buffer_views: SmallVec<[&mut [F::Elem]; 32]> =
+        let mut buffer_views: SmallVec<&mut [F::Elem], 32> =
             SmallVec::with_capacity(self.parity_shard_count());
         buffer_views.extend(scratch.chunks_mut(stripe_len));
 
@@ -527,7 +527,7 @@ impl ReedSolomon<crate::galois_8::Field> {
         check_piece_count!(all => self, slices);
         // Snapshot the input views once. A custom AsRef may change lengths
         // between calls. Validate even the last parity before any early exit.
-        let views: SmallVec<[&[u8]; 32]> = slices.iter().map(AsRef::as_ref).collect();
+        let views: SmallVec<&[u8], 32> = slices.iter().map(AsRef::as_ref).collect();
         let len = self.validated_shard_len(&views)?;
         if len <= CODE_SLICE_MIN_CHUNK_BYTES {
             return self.verify_par(&views);
@@ -557,8 +557,8 @@ impl ReedSolomon<crate::galois_8::Field> {
             let leading = start == 0 && prefix != 0;
             let size = (len - start).min(if leading { prefix } else { width });
             let end = start + size;
-            let stripe: SmallVec<[&[u8]; 32]> = views.iter().map(|s| &s[start..end]).collect();
-            let mut outputs: SmallVec<[&mut [u8]; 32]> = workspace
+            let stripe: SmallVec<&[u8], 32> = views.iter().map(|s| &s[start..end]).collect();
+            let mut outputs: SmallVec<&mut [u8], 32> = workspace
                 .as_mut_shards()
                 .iter_mut()
                 .map(|s| &mut s[..size])

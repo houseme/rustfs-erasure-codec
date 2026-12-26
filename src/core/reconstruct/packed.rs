@@ -26,9 +26,9 @@ impl<F: Field> ReedSolomon<F> {
         // Stage only requested missing shards. The scratch remains private so
         // decoder errors and unwinds cannot modify a caller's missing buffers.
         let mut scratch = [0u8; LEOPARD_INLINE_RECOVERY_BYTES];
-        let mut present: SmallVec<[bool; 32]> = SmallVec::new();
-        let mut inputs: SmallVec<[Option<&[u8]>; 32]> = SmallVec::new();
-        let mut requested: SmallVec<[bool; 32]> = SmallVec::new();
+        let mut present: SmallVec<bool, 32> = SmallVec::new();
+        let mut inputs: SmallVec<Option<&[u8]>, 32> = SmallVec::new();
+        let mut requested: SmallVec<bool, 32> = SmallVec::new();
         let mut requested_count = 0usize;
         for (index, shard) in slices.iter_mut().enumerate() {
             let data = shard.get();
@@ -52,14 +52,13 @@ impl<F: Field> ReedSolomon<F> {
         // and binding. Preserve that behavior even if more outputs are requested
         // than the fixed scratch can hold.
         let inline_count = LEOPARD_INLINE_RECOVERY_BYTES / shard_len;
-        let mut overflow: SmallVec<[Vec<u8>; 4]> = SmallVec::new();
+        let mut overflow: SmallVec<Vec<u8>, 4> = SmallVec::new();
         overflow.resize_with(requested_count.saturating_sub(inline_count), || {
             vec![0; shard_len]
         });
         let mut staged = scratch.chunks_exact_mut(shard_len);
         let mut extra = overflow.iter_mut();
-        let mut outputs: SmallVec<[DecodeOutput<'_>; 32]> =
-            SmallVec::with_capacity(requested_count);
+        let mut outputs: SmallVec<DecodeOutput<'_>, 32> = SmallVec::with_capacity(requested_count);
         for (index, &is_required) in requested.iter().enumerate() {
             if is_required {
                 let bytes = staged.next().unwrap_or_else(|| {

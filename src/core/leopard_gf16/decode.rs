@@ -300,7 +300,7 @@ fn fill_bounded_error_locs16(
 /// and erasure pattern (e.g. a degraded array recovering many objects behind the
 /// same missing disks), which is what [`decode_plan_for`] does.
 pub(crate) struct LeopardGf16DecodePlan {
-    err_locs: SmallVec<[u16; INLINE_LOCATOR_ELEMENTS]>,
+    err_locs: SmallVec<u16, INLINE_LOCATOR_ELEMENTS>,
     input_count: usize,
     ifft_plan: IfftDit16Plan,
     fft_plan: FftDit16Plan,
@@ -339,8 +339,8 @@ type DecodePlanKey = (
     usize,
     usize,
     DecodeErasures<
-        SmallVec<[usize; INLINE_ERASURE_INDICES]>,
-        SmallVec<[bool; INLINE_PRESENCE]>,
+        SmallVec<usize, INLINE_ERASURE_INDICES>,
+        SmallVec<bool, INLINE_PRESENCE>,
         Box<[u64]>,
     >,
 );
@@ -366,11 +366,10 @@ fn borrowed_decode_key(key: &DecodePlanKey) -> BorrowedDecodePlanKey<'_> {
 #[cfg(feature = "std")]
 fn own_decode_key((data, parity, erasures): BorrowedDecodePlanKey<'_>) -> DecodePlanKey {
     let erasures = match erasures {
-        DecodeErasures::Sparse(missing_parity, missing_data) => DecodeErasures::Sparse(
-            SmallVec::from_slice(missing_parity),
-            SmallVec::from_slice(missing_data),
-        ),
-        DecodeErasures::Dense(present) => DecodeErasures::Dense(SmallVec::from_slice(present)),
+        DecodeErasures::Sparse(missing_parity, missing_data) => {
+            DecodeErasures::Sparse(SmallVec::from(missing_parity), SmallVec::from(missing_data))
+        }
+        DecodeErasures::Dense(present) => DecodeErasures::Dense(SmallVec::from(present)),
         DecodeErasures::Packed(words) => DecodeErasures::Packed(words.into()),
     };
     (data, parity, erasures)
@@ -404,11 +403,9 @@ struct PendingPlan {
 
 #[cfg(feature = "std")]
 fn decode_key_bytes(key: &DecodePlanKey) -> usize {
-    fn heap_bytes<A: smallvec::Array>(values: &SmallVec<A>) -> usize {
+    fn heap_bytes<T, const INLINE: usize>(values: &SmallVec<T, INLINE>) -> usize {
         if values.spilled() {
-            values
-                .capacity()
-                .saturating_mul(core::mem::size_of::<A::Item>())
+            values.capacity().saturating_mul(core::mem::size_of::<T>())
         } else {
             0
         }
@@ -690,7 +687,7 @@ fn build_decode_plan(
     // Cap direct work at 256 * 16 table lookups, including padded parity.
     let terms = missing_parity.len() + missing_data.len() + (driver.m - driver.parity_shards);
     let err_locs = if use_sparse_locator(driver.work_size, terms) {
-        let mut locs = SmallVec::<[u16; INLINE_LOCATOR_ELEMENTS]>::new();
+        let mut locs = SmallVec::<u16, INLINE_LOCATOR_ELEMENTS>::new();
         locs.resize(driver.work_size, 0);
         fill_sparse_error_locs16(
             &mut locs[..driver.work_size],
@@ -726,12 +723,12 @@ fn build_decode_plan(
         {
             let mut locs = [0u16; MAX_BOUNDED_LOCATOR_ORDER];
             fill_bounded_error_locs16(&mut locs, missing_parity, missing_data, driver, tables);
-            SmallVec::from_slice(&locs[..driver.work_size])
+            SmallVec::from(&locs[..driver.work_size])
         }
         #[cfg(not(feature = "std"))]
         {
             // Reuse the second half for spectrum scratch.
-            let mut locs = SmallVec::from_elem(0, 2 * driver.n);
+            let mut locs = smallvec::from_elem(0, 2 * driver.n);
             fill_bounded_error_locs16(&mut locs, missing_parity, missing_data, driver, tables);
             locs.truncate(driver.work_size);
             locs
@@ -740,11 +737,11 @@ fn build_decode_plan(
         #[cfg(feature = "std")]
         {
             let full = compute_error_locs16(missing_parity, missing_data, driver, tables);
-            SmallVec::from_slice(&full[..driver.work_size])
+            SmallVec::from(&full[..driver.work_size])
         }
         #[cfg(not(feature = "std"))]
         {
-            let mut locs = SmallVec::from_elem(0, ORDER16);
+            let mut locs = smallvec::from_elem(0, ORDER16);
             fill_full_error_locs16(
                 locs.as_mut_slice().try_into().unwrap(),
                 missing_parity,
@@ -930,8 +927,8 @@ pub(crate) fn reconstruct_with_tables16_with_options(
     let driver = build_leopard_gf16_decode_driver(data_shards, parity_shards, shard_size)?;
     let shard_u16_len = shard_size / 2;
 
-    let mut missing_parity = SmallVec::<[usize; 32]>::new();
-    let mut missing_data = SmallVec::<[usize; 32]>::new();
+    let mut missing_parity = SmallVec::<usize, 32>::new();
+    let mut missing_data = SmallVec::<usize, 32>::new();
     for i in data_shards..total_shards {
         if !present[i] {
             missing_parity.push(i);
@@ -966,7 +963,7 @@ pub(crate) fn reconstruct_with_tables16_with_options(
     let chunk_cap = core::cmp::min(shard_u16_len, driver.chunk_size);
 
     // Work lane and inverse locator for each compact output, in output order.
-    let missing: SmallVec<[(usize, u16); 32]> = outputs
+    let missing: SmallVec<(usize, u16), 32> = outputs
         .iter()
         .map(|&(index, _)| {
             let lane = if index >= data_shards {
@@ -1250,7 +1247,7 @@ enum FftTargets {
     Single(usize),
     // Only internal nodes are tested. A set leaf is represented by marking
     // its parent and ancestors, so n bits suffice for n output lanes.
-    Packed(SmallVec<[u64; 16]>),
+    Packed(SmallVec<u64, 16>),
 }
 
 impl FftTargets {
@@ -1260,7 +1257,7 @@ impl FftTargets {
         if lanes.len() == 1 {
             return Self::Single(lanes.next().expect("one requested FFT output"));
         }
-        let mut nodes = SmallVec::from_elem(0u64, n.div_ceil(Self::WORD_BITS));
+        let mut nodes = smallvec::from_elem(0u64, n.div_ceil(Self::WORD_BITS));
         for lane in lanes {
             let mut node = (n + lane) / 2;
             while node != 0 {
@@ -1804,7 +1801,7 @@ mod decode_plan_budget_tests {
 
     fn plan(data: usize, missing: usize) -> (DecodePlanKey, Arc<LeopardGf16DecodePlan>) {
         let driver = build_leopard_gf16_decode_driver(data, 4, 64).unwrap();
-        let mut present = SmallVec::from_elem(true, data + 4);
+        let mut present = smallvec::from_elem(true, data + 4);
         present[missing] = false;
         let plan = build_decode_plan(
             &driver,

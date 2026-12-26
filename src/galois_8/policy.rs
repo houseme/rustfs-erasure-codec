@@ -68,7 +68,7 @@ impl crate::ReedSolomon<super::Field> {
     #[cfg(feature = "std")]
     fn decode_idx_accumulate_reduced_outputs(
         &self,
-        matrix_rows: &[smallvec::SmallVec<[u8; 32]>],
+        matrix_rows: &[smallvec::SmallVec<u8, 32>],
         inputs: &[&[u8]],
         outputs: &mut [&mut [u8]],
     ) {
@@ -335,7 +335,7 @@ impl crate::ReedSolomon<super::Field> {
     ) -> Result<(), crate::Error> {
         self.validate_reconstruct_workspace(shards, workspace)?;
         let (data_policy, parity_policy) =
-            self.reconstruct_stage_policies(workspace.plan.data_only);
+            self.reconstruct_stage_policies(workspace.plan.data_only());
         self.execute_gf8_option_plan_with_policy(
             shards,
             &workspace.plan,
@@ -684,9 +684,9 @@ impl crate::ReedSolomon<super::Field> {
             }
 
             let mut valid_indices =
-                smallvec::SmallVec::<[usize; 32]>::with_capacity(self.data_shard_count());
+                smallvec::SmallVec::<usize, 32>::with_capacity(self.data_shard_count());
             let mut invalid_indices =
-                smallvec::SmallVec::<[usize; 32]>::with_capacity(self.parity_shard_count());
+                smallvec::SmallVec::<usize, 32>::with_capacity(self.parity_shard_count());
 
             for (idx, expected) in expect_input.iter().copied().enumerate() {
                 if expected {
@@ -720,7 +720,7 @@ impl crate::ReedSolomon<super::Field> {
                 }
             }
 
-            let mut output_indices: smallvec::SmallVec<[usize; 32]> = smallvec::SmallVec::new();
+            let mut output_indices: smallvec::SmallVec<usize, 32> = smallvec::SmallVec::new();
 
             for (idx, shard) in dst.iter().enumerate() {
                 let Some(_dst_shard) = shard.as_ref() else {
@@ -733,8 +733,8 @@ impl crate::ReedSolomon<super::Field> {
                 return Ok(());
             }
 
-            let mut input_positions = smallvec::SmallVec::<[usize; 32]>::new();
-            let mut input_refs = smallvec::SmallVec::<[&[u8]; 32]>::new();
+            let mut input_positions = smallvec::SmallVec::<usize, 32>::new();
+            let mut input_refs = smallvec::SmallVec::<&[u8], 32>::new();
             for (col, &idx) in valid_indices.iter().enumerate() {
                 if let Some(shard) = input[idx].as_deref() {
                     input_positions.push(col);
@@ -749,10 +749,10 @@ impl crate::ReedSolomon<super::Field> {
             let data_decode_matrix =
                 self.get_data_decode_matrix(&valid_indices, &invalid_indices)?;
             let parity_rows = self.get_parity_rows();
-            let mut reduced_rows: smallvec::SmallVec<[smallvec::SmallVec<[u8; 32]>; 32]> =
+            let mut reduced_rows: smallvec::SmallVec<smallvec::SmallVec<u8, 32>, 32> =
                 smallvec::SmallVec::with_capacity(output_indices.len());
             for &idx in &output_indices {
-                let mut row = smallvec::SmallVec::<[u8; 32]>::with_capacity(input_positions.len());
+                let mut row = smallvec::SmallVec::<u8, 32>::with_capacity(input_positions.len());
                 if idx < self.data_shard_count() {
                     for &col in &input_positions {
                         row.push(data_decode_matrix.get(idx, col));
@@ -770,7 +770,7 @@ impl crate::ReedSolomon<super::Field> {
                 reduced_rows.push(row);
             }
 
-            let mut output_refs: smallvec::SmallVec<[&mut [u8]; 32]> =
+            let mut output_refs: smallvec::SmallVec<&mut [u8], 32> =
                 dst.iter_mut().flatten().map(Vec::as_mut_slice).collect();
             self.decode_idx_accumulate_reduced_outputs(
                 &reduced_rows,

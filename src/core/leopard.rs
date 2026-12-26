@@ -338,7 +338,7 @@ pub(super) fn leopard_gf16_encode_par(
             // Give the tail job a full chunk when the full chunks divide evenly.
             parallelism.min_job_bytes = chunk_bytes;
         }
-        let mut outputs: SmallVec<[DecodeOutput<'_>; 16]> = parity
+        let mut outputs: SmallVec<DecodeOutput<'_>, 16> = parity
             .iter_mut()
             .enumerate()
             .map(|(index, output)| (data.len() + index, &mut **output))
@@ -349,7 +349,7 @@ pub(super) fn leopard_gf16_encode_par(
             DEFAULT_MIN_SHARD_BYTES,
             &mut outputs,
             |start, end, group| {
-                let inputs: SmallVec<[&[u8]; 64]> =
+                let inputs: SmallVec<&[u8], 64> =
                     data.iter().map(|input| &input[start..end]).collect();
                 leopard_gf16_encode(inputs.len(), group.len(), &inputs, group)
             },
@@ -407,7 +407,7 @@ pub(crate) type DecodeOutput<'a> = (usize, &'a mut [u8]);
 pub(super) fn indexed_test_outputs<'a>(
     present: &[bool],
     outputs: &'a mut [&mut [u8]],
-) -> Result<smallvec::SmallVec<[DecodeOutput<'a>; 32]>, Error> {
+) -> Result<smallvec::SmallVec<DecodeOutput<'a>, 32>, Error> {
     if outputs.len() != present.len() {
         return Err(Error::IncorrectShardSize);
     }
@@ -543,7 +543,7 @@ impl DecodeParallelism {
         const INLINE_JOBS: usize = 4;
         const INLINE_OUTPUTS: usize = 8;
         let output_count = outputs.len();
-        let mut remaining: SmallVec<[_; INLINE_OUTPUTS]> = outputs
+        let mut remaining: SmallVec<_, INLINE_OUTPUTS> = outputs
             .iter_mut()
             .map(|(_, output)| &mut **output)
             .collect();
@@ -553,8 +553,8 @@ impl DecodeParallelism {
         } else {
             jobs
         };
-        let mut groups: SmallVec<[_; INLINE_JOBS]> = SmallVec::with_capacity(group_count);
-        let mut slices: SmallVec<[_; INLINE_JOBS * INLINE_OUTPUTS]> =
+        let mut groups: SmallVec<_, INLINE_JOBS> = SmallVec::with_capacity(group_count);
+        let mut slices: SmallVec<_, { INLINE_JOBS * INLINE_OUTPUTS }> =
             SmallVec::with_capacity(group_count.saturating_mul(output_count));
         let mut start = 0;
         while start < shard_bytes {
@@ -604,7 +604,7 @@ impl DecodeParallelism {
     ) -> Result<(), Error> {
         use smallvec::SmallVec;
 
-        let data: SmallVec<[&[u8]; 64]> = input_data
+        let data: SmallVec<&[u8], 64> = input_data
             .iter()
             .copied()
             .collect::<Option<_>>()
@@ -613,7 +613,7 @@ impl DecodeParallelism {
         let _ = (self, chunk_bytes, min_shard_bytes);
         #[cfg(feature = "std")]
         if data[0].len() > chunk_bytes && self.max_jobs != 1 {
-            let indices: SmallVec<[usize; 32]> = outputs
+            let indices: SmallVec<usize, 32> = outputs
                 .iter()
                 .map(|(index, _)| index - data.len())
                 .collect();
@@ -623,9 +623,9 @@ impl DecodeParallelism {
                 min_shard_bytes,
                 outputs,
                 |start, end, group| {
-                    let chunk_data: SmallVec<[&[u8]; 64]> =
+                    let chunk_data: SmallVec<&[u8], 64> =
                         data.iter().map(|input| &input[start..end]).collect();
-                    let mut chunk_parity = SmallVec::<[&mut [u8]; 32]>::with_capacity(parity_count);
+                    let mut chunk_parity = SmallVec::<&mut [u8], 32>::with_capacity(parity_count);
                     chunk_parity.resize_with(parity_count, || &mut []);
                     for (&index, output) in indices.iter().zip(group) {
                         chunk_parity[index] = output;
@@ -641,7 +641,7 @@ impl DecodeParallelism {
                 return result;
             }
         }
-        let mut parity = SmallVec::<[&mut [u8]; 32]>::with_capacity(parity_count);
+        let mut parity = SmallVec::<&mut [u8], 32>::with_capacity(parity_count);
         parity.resize_with(parity_count, || &mut []);
         for (index, output) in outputs {
             parity[*index - data.len()] = output;

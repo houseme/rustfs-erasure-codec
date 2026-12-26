@@ -226,9 +226,18 @@ pub fn patch(text: &str) -> Result<String> {
     )
 }
 
+fn verify_scratch_marker(body: &str) -> &'static str {
+    let legacy = "        let mut scratch: SmallVec<[F::Elem; VERIFY_INLINE_SCRATCH_ELEMS]> =";
+    if body.contains(legacy) {
+        legacy
+    } else {
+        "        let mut scratch: SmallVec<F::Elem, VERIFY_INLINE_SCRATCH_ELEMS> ="
+    }
+}
+
 pub fn verify_par(text: &str) -> Result<String> {
     source::method(text, "    pub fn verify_par<T>", |body, edit| {
-        let marker = "        let mut scratch: SmallVec<[F::Elem; VERIFY_INLINE_SCRATCH_ELEMS]> =";
+        let marker = verify_scratch_marker(body);
         edit.replace(
             marker,
             &(guard("verify_par", "smallvec-per-block") + marker),
@@ -260,8 +269,7 @@ pub fn verify(text: &str) -> Result<String> {
         text,
         "    pub fn verify<T: AsRef<[F::Elem]>>(&self, slices: &[T]) -> Result<bool, Error> {",
         |body, edit| {
-            let marker =
-                "        let mut scratch: SmallVec<[F::Elem; VERIFY_INLINE_SCRATCH_ELEMS]> =";
+            let marker = verify_scratch_marker(body);
             edit.replace(marker,&("        let mut rse_probe = crate::__rse_verify_scratch::Guard::new(scratch_len);\n".to_owned()+marker),1)?;
             let marker = "        scratch.resize(scratch_len, F::zero());";
             edit.replace(marker,&("        rse_probe.reserved(scratch.as_ptr(), scratch.capacity(), !scratch.spilled());\n".to_owned()+marker+"\n        rse_probe.initialized(scratch.as_ptr(), scratch.len(), scratch.capacity());"),1)?;

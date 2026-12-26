@@ -1,7 +1,7 @@
 extern crate alloc;
 
 use alloc::vec::Vec;
-use smallvec::{Array, SmallVec};
+use smallvec::SmallVec;
 
 use crate::galois_8::codegen::SelectedEncodeKernel;
 
@@ -154,32 +154,26 @@ impl<E, U: AsMut<[E]>> CodingOutputs<E> for SelectedOutputs<'_, U> {
 
 /// Checked native byte views shared by Classic generated kernels and Leopard.
 /// Failed preparation never modifies an output shard.
-struct ByteShardViews<D: Array, P: Array> {
-    data: SmallVec<D>,
-    parity: SmallVec<P>,
+struct ByteShardViews<'a, const DATA: usize, const PARITY: usize> {
+    data: SmallVec<&'a [u8], DATA>,
+    parity: SmallVec<&'a mut [u8], PARITY>,
 }
 
 // Generated kernels support at most 12 data and 4 parity shards. Leopard keeps
 // its wider inline storage while using the same complete view validation.
-type NativeByteShardViews<'a> = ByteShardViews<[&'a [u8]; 12], [&'a mut [u8]; 4]>;
-type LeopardByteShardViews<'a> = ByteShardViews<[&'a [u8]; 32], [&'a mut [u8]; 32]>;
+type NativeByteShardViews<'a> = ByteShardViews<'a, 12, 4>;
+type LeopardByteShardViews<'a> = ByteShardViews<'a, 32, 32>;
 
-impl<D: Array, P: Array> ByteShardViews<D, P> {
+impl<'a, const DATA: usize, const PARITY: usize> ByteShardViews<'a, DATA, PARITY> {
     #[inline]
-    fn prepare<'a, F, T, U>(
-        data: &'a [T],
-        parity: &'a mut [U],
-        shard_len: usize,
-    ) -> Result<Self, Error>
+    fn prepare<F, T, U>(data: &'a [T], parity: &'a mut [U], shard_len: usize) -> Result<Self, Error>
     where
-        D: Array<Item = &'a [u8]>,
-        P: Array<Item = &'a mut [u8]>,
         F: Field,
         F::Elem: 'a,
         T: AsRef<[F::Elem]>,
         U: AsMut<[F::Elem]>,
     {
-        let mut data_bytes = SmallVec::<D>::with_capacity(data.len());
+        let mut data_bytes = SmallVec::with_capacity(data.len());
         for input in data {
             let slice = input.as_ref();
             if slice.len() != shard_len {
@@ -191,7 +185,7 @@ impl<D: Array, P: Array> ByteShardViews<D, P> {
             }
             data_bytes.push(bytes);
         }
-        let mut parity_bytes = SmallVec::<P>::with_capacity(parity.len());
+        let mut parity_bytes = SmallVec::with_capacity(parity.len());
         for output in parity {
             let slice = output.as_mut();
             if slice.len() != shard_len {
@@ -256,7 +250,7 @@ impl NativeEncodeExecution {
 struct PreparedNativeEncode<'a> {
     kernel: SelectedEncodeKernel,
     execution: NativeEncodeExecution,
-    rows: SmallVec<[&'a [u8]; 4]>,
+    rows: SmallVec<&'a [u8], 4>,
     shards: NativeByteShardViews<'a>,
     shard_len: usize,
 }
@@ -292,11 +286,11 @@ impl PreparedNativeEncode<'_> {
                     let job_len = job.outputs[0].len();
                     for offset in (0..job_len).step_by(chunk_len) {
                         let end = offset.saturating_add(chunk_len).min(job_len);
-                        let inputs: SmallVec<[&[u8]; 12]> = data
+                        let inputs: SmallVec<&[u8], 12> = data
                             .iter()
                             .map(|input| &input[job.start + offset..job.start + end])
                             .collect();
-                        let mut outputs: SmallVec<[&mut [u8]; 4]> = job
+                        let mut outputs: SmallVec<&mut [u8], 4> = job
                             .outputs
                             .iter_mut()
                             .map(|output| &mut output[offset..end])
@@ -317,7 +311,7 @@ impl PreparedNativeEncode<'_> {
 ))]
 struct NativeEncodeJob<'a> {
     start: usize,
-    outputs: SmallVec<[&'a mut [u8]; 4]>,
+    outputs: SmallVec<&'a mut [u8], 4>,
 }
 
 // Native parallel eligibility permits at most four jobs and four outputs;
@@ -330,10 +324,10 @@ fn split_native_encode_jobs<'a>(
     parity: &'a mut [&mut [u8]],
     shard_len: usize,
     job_limit: usize,
-) -> SmallVec<[NativeEncodeJob<'a>; 4]> {
+) -> SmallVec<NativeEncodeJob<'a>, 4> {
     let group_len = shard_len.div_ceil(job_limit).div_ceil(64) * 64;
     let job_count = shard_len.div_ceil(group_len);
-    let mut jobs: SmallVec<[NativeEncodeJob<'a>; 4]> = (0..job_count)
+    let mut jobs: SmallVec<NativeEncodeJob<'a>, 4> = (0..job_count)
         .map(|index| NativeEncodeJob {
             start: index * group_len,
             outputs: SmallVec::new(),
@@ -369,7 +363,7 @@ impl<F: Field> ReedSolomon<F> {
         shard_len: usize,
         chunk_len: usize,
     ) -> bool {
-        let mut rows: SmallVec<[&[u8]; 4]> = SmallVec::new();
+        let mut rows: SmallVec<&[u8], 4> = SmallVec::new();
         for index in 0..matrix_rows.len() {
             let Some(bytes) = F::as_gf8_slice(matrix_rows.row(index)) else {
                 return false;
@@ -500,7 +494,7 @@ impl<F: Field> ReedSolomon<F> {
         shard_len: usize,
         chunk_len: usize,
     ) -> bool {
-        let mut rows: SmallVec<[&[u8]; 4]> = SmallVec::new();
+        let mut rows: SmallVec<&[u8], 4> = SmallVec::new();
         for index in 0..matrix_rows.len() {
             let Some(bytes) = F::as_gf8_slice(matrix_rows.row(index)) else {
                 return false;
@@ -540,7 +534,7 @@ impl<F: Field> ReedSolomon<F> {
             )
         } else {
             // SelectedRowKernel permits at most four outputs, kept inline.
-            let mut views: SmallVec<[&mut [F::Elem]; 4]> =
+            let mut views: SmallVec<&mut [F::Elem], 4> =
                 outputs.iter_mut().map(|output| output.as_mut()).collect();
             Self::try_gfni_rows(
                 kernel,
@@ -600,7 +594,7 @@ impl<F: Field> ReedSolomon<F> {
             } else {
                 // Native selection bounds this adapter to 32 input references.
                 // Wide plans retain indexed access in the shared arithmetic loop.
-                let views: SmallVec<[&[F::Elem]; 32]> =
+                let views: SmallVec<&[F::Elem], 32> =
                     inputs.iter().map(|input| input.as_ref()).collect();
                 Self::try_gfni_outputs(kernel, matrix_rows, &views, outputs, shard_len, chunk_len)
             };
@@ -863,7 +857,7 @@ impl<F: Field> ReedSolomon<F> {
     {
         use rayon::prelude::*;
 
-        let mut rows: SmallVec<[&[u8]; 4]> = SmallVec::new();
+        let mut rows: SmallVec<&[u8], 4> = SmallVec::new();
         let matrix = self.encoding_format().matrix();
         for index in self.data_shard_count()..self.total_shard_count() {
             let bytes = F::as_gf8_slice(matrix.get_row(index))?;
@@ -881,7 +875,7 @@ impl<F: Field> ReedSolomon<F> {
         let effective_chunk_len = chunk_len.min(jobs[0].outputs[0].len());
         let result = jobs.par_iter_mut().try_for_each(|job| {
             let job_len = job.outputs[0].len();
-            let inputs: SmallVec<[&[u8]; 32]> = views
+            let inputs: SmallVec<&[u8], 32> = views
                 .data
                 .iter()
                 .map(|input| &input[job.start..job.start + job_len])
@@ -934,9 +928,8 @@ impl<F: Field> ReedSolomon<F> {
         parity: &mut [U],
         shard_len: usize,
     ) -> bool {
-        let Ok(mut views) = ByteShardViews::<[&[u8]; 16], [&mut [u8]; 1]>::prepare::<F, _, _>(
-            data, parity, shard_len,
-        ) else {
+        let Ok(mut views) = ByteShardViews::<16, 1>::prepare::<F, _, _>(data, parity, shard_len)
+        else {
             return false;
         };
         super::leopard_gf16::ops::xor_shards(views.data.iter().copied(), views.parity[0], 0);
@@ -1015,9 +1008,8 @@ impl<F: Field> ReedSolomon<F> {
         use super::leopard_gf16::ops::xor_shards;
         use rayon::prelude::*;
 
-        let Ok(mut views) = ByteShardViews::<[&[u8]; 16], [&mut [u8]; 1]>::prepare::<F, _, _>(
-            data, parity, shard_len,
-        ) else {
+        let Ok(mut views) = ByteShardViews::<16, 1>::prepare::<F, _, _>(data, parity, shard_len)
+        else {
             return false;
         };
         let inputs = &views.data;
@@ -1301,7 +1293,7 @@ impl<F: Field> ReedSolomon<F> {
         }
         // Keep the views we validate. A second AsRef call can expose a
         // different length, silently truncating a zipped delta computation.
-        let mut changes = SmallVec::<[ShardChange<'_, F::Elem>; 16]>::new();
+        let mut changes = SmallVec::<ShardChange<'_, F::Elem>, 16>::new();
         for (index, new) in new_data.iter().enumerate() {
             let Some(new) = new else { continue };
             let old = old_data[index].as_ref();
@@ -1368,7 +1360,7 @@ impl<F: Field> ReedSolomon<F> {
         U: AsMut<[F::Elem]>,
     {
         let matrix = self.encoding_format().matrix();
-        let mut delta: SmallVec<[F::Elem; 256]> = SmallVec::new();
+        let mut delta: SmallVec<F::Elem, 256> = SmallVec::new();
 
         for &ShardChange { index, old, new } in changes {
             if old == new {

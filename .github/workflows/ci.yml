@@ -175,7 +175,7 @@ jobs:
         working-directory: .
         run: |
           version="$(cargo xtask lock-version --package wasm-bindgen)"
-          cargo install wasm-bindgen-cli --version "${version}" --locked
+          cargo install wasm-bindgen-cli --version "=$version" --locked
 
       - name: Install locked JavaScript development tools
         run: npm ci --ignore-scripts
@@ -190,7 +190,7 @@ jobs:
         run: npm run test:node
 
       - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+        run: npm exec --no -- playwright install --with-deps chromium
 
       - name: Test real WASM in Chromium
         run: npm run test:browser
