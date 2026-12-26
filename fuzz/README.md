@@ -8,7 +8,8 @@ This directory contains fuzz testing targets for the `rustfs-erasure-codec` libr
 
 **Source:** [`fuzz_targets/fuzz_encode_verify.rs`](fuzz_targets/fuzz_encode_verify.rs)
 
-Tests the encode-verify round-trip correctness. Generates random shard configurations, encodes data into parity shards, and asserts that `verify()` returns `true` for the encoded output.
+Encodes the input once, checks the valid codeword, then flips one parity byte
+per iteration and checks that verification detects each change.
 
 **Input wire format:**
 ```
@@ -19,12 +20,19 @@ Tests the encode-verify round-trip correctness. Generates random shard configura
 
 **Source:** [`fuzz_targets/fuzz_encode_reconstruct.rs`](fuzz_targets/fuzz_encode_reconstruct.rs)
 
-Tests the full encode-erase-reconstruct cycle. Encodes data, marks selected shards missing and overwrites their buffers, then checks exact recovered data and parity bytes against the original codeword and verifies the result. Zeroing bytes need not change a codeword, so the target does not assume that an intermediate `verify()` must fail.
+Encodes and verifies a reference codeword once. It reuses shard buffers across
+rotating erasure patterns and checks every recovered byte against the reference.
+The first round starts at `corrupt_index`; subsequent rounds advance that index
+by one shard.
 
 **Input wire format:**
 ```
 [data_shards: u8, parity_shards: u8, shard_size: u8, run_count: u8, interval: u8, corrupt_count: u8, corrupt_index: u8, ...data...]
 ```
+
+Both targets clamp `run_count` to 1–8. The payload must supply
+`data_shards * shard_size` bytes. Trailing bytes are ignored, so adding bytes
+after a complete payload still exercises the original case.
 
 ### `fuzz_codec_contracts`
 
@@ -78,25 +86,18 @@ The deterministic integration tests traverse every family × matrix × fast flag
 
 ## How to Run
 
-Prerequisites: install `cargo-fuzz` and use nightly Rust.
+Install `cargo-fuzz` and use nightly Rust for libFuzzer runs. Start with the
+deterministic contract cases on stable, then run a bounded libFuzzer smoke test:
 
 ```bash
-# Install cargo-fuzz
-cargo install cargo-fuzz
-
-# Run a fuzz target
-cargo fuzz run fuzz_encode_verify
-cargo fuzz run fuzz_encode_reconstruct
-cargo fuzz run fuzz_codec_contracts
-
-# Run with a specific corpus directory
-cargo fuzz run fuzz_codec_contracts corpus/fuzz_codec_contracts -- -max_total_time=30
-
-# Run the same contract helper without libFuzzer
-cargo test -p rustfs-erasure-codec --test codec_contract_matrix
+cargo install cargo-fuzz --locked
+cargo test --locked -p rustfs-erasure-codec --test codec_contract_matrix
+cargo +nightly fuzz run fuzz_codec_contracts -- -runs=256
+cargo +nightly fuzz run fuzz_codec_contracts fuzz/corpus/fuzz_codec_contracts -- -max_total_time=30
 ```
 
-> **Note:** `cargo-fuzz` requires a nightly Rust toolchain. Use `rustup run nightly cargo fuzz run ...` if your default toolchain is stable.
+For longer runs, drop the limit or pass another corpus directory. Run the
+commands from the repository root.
 
 ## Crash Artifacts
 

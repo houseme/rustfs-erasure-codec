@@ -23,7 +23,7 @@ The current `9.2.1` line provides:
 - block streaming encode, verify, and reconstruct APIs
 - `no_std` support and a WASM companion crate
 
-WASM bindings live in [wasm/README.md](wasm/README.md).
+Start with the [Rust quick start](#quick-start), the [Node.js and browser WASM guide](wasm/README.md), or the [validation and benchmark commands](#validation-and-benchmarks).
 
 ## Install
 
@@ -92,13 +92,13 @@ remain in place. Native performance acceptance is still pending.
 rustfs-erasure-codec = { version = "9.2.1", features = ["simd-avx2", "experimental-pr1-kernels"] }
 ```
 
-## Quick Start
-
 `experimental-parallel-multi-output` opts into additional generated encoding
 shapes and GFNI dot-product rows for parallel jobs. It requires a supported SIMD
 feature and uses existing checked kernels, job limits and backend selection.
 GFNI jobs retain row accumulators across inputs and handle up to four outputs.
 Native throughput validation is ongoing.
+
+## Quick Start
 
 ```rust
 use rustfs_erasure_codec::galois_8::ReedSolomon;
@@ -768,14 +768,32 @@ Optional metrics:
 
 ## Validation And Benchmarks
 
-Common workflows:
+Run these commands from the repository root with the current stable Rust toolchain:
 
 ```bash
-cargo test --workspace
-cargo test --workspace --features "simd-accel benchmark-metrics"
-cargo clippy --workspace --all-targets --features "simd-accel benchmark-metrics" -- -D warnings
-cargo bench --bench galois_backend --features "std simd-accel"
+cargo test --locked --workspace --exclude rustfs-erasure-codec-fuzz --features simd-accel
+cargo test --locked -p rustfs-erasure-codec --no-default-features --features simd-accel
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 ```
+
+Use the same codec contract corpus as the [fuzz harness](fuzz/README.md) via
+`cargo test --locked -p rustfs-erasure-codec --test codec_contract_matrix`.
+The [WASM guide](wasm/README.md#maintenance) covers the Rust host tests and the
+generated package in Node.js and Chromium.
+
+Run the release-mode stress test with a reproducible seed and check that the
+Criterion plan benchmark can execute every case:
+
+```bash
+RSE_STRESS_ROUNDS=128 RSE_STRESS_SEED=1234 cargo test --locked --release \
+  -p rustfs-erasure-codec --features 'simd-accel benchmark-metrics' \
+  --test codec_stress sustained_codec_stress -- --exact --ignored --nocapture
+cargo bench --locked --bench reconstruct_plans -- --test
+```
+
+The stress test checks shared codec use, recovery bytes, and cache bounds.
+Criterion's `--test` mode runs each case as a functional check. For a throughput
+measurement, run `cargo bench --locked --bench galois_backend --features simd-accel`.
 
 Backend-sensitive performance work should use the ABBA drift gate:
 
@@ -805,7 +823,7 @@ Versions `0.9.0` through `6.0.0` were originally created by
 [Darren Ldl](https://github.com/darrenldl) and later maintained by the
 [rust-rse](https://github.com/rust-rse) community.
 
-The current `7.0.0` line is maintained under
+Since `7.0.0`, the project has been maintained under
 [houseme/rustfs-erasure-codec](https://github.com/houseme/rustfs-erasure-codec)
 and reflects the Rust 2024 rewrite, runtime SIMD architecture, Leopard codec
 families, and RustFS compatibility hardening.

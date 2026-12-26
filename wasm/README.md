@@ -23,7 +23,8 @@ of the runtime package.
 ```bash
 # From the repository root
 rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --version 0.2.129 --locked
+version=$(cargo xtask lock-version --package wasm-bindgen)
+cargo install wasm-bindgen-cli --version "=$version" --locked
 cd wasm
 npm ci --ignore-scripts
 npm run build
@@ -172,14 +173,14 @@ console.assert(reconstructResult === ReedSolomonErasure.RESULT_OK);
 
 ## Maintenance
 
-Run `cargo test -p rustfs-erasure-codec-wasm --lib` from the repository root for
+Run `cargo test --locked -p rustfs-erasure-codec-wasm --lib` from the repository root for
 Rust host tests. Build the package first, then run the actual generated binary
 through both environments:
 
 ```bash
 # From wasm/, after npm ci and npm run build
 npm run test:node
-npx playwright install --with-deps chromium
+npm exec --no -- playwright install --with-deps chromium
 npm run test:browser
 
 # Alternatively, use an existing local Google Chrome installation
@@ -195,7 +196,8 @@ isolated/concurrent instances, invalid later modules, HTTP errors and MIME
 fallback, data-only recovery, malformed counts/buffers/flags, repeated calls,
 alternating layouts and eviction, subarray boundaries, and explicit plus
 allocation-driven `memory.grow`. Rust host tests additionally check codec identity,
-inverse retention, byte budgets, error precedence and per-thread isolation.
+inverse retention, byte budgets, error precedence, per-thread isolation, and
+recovery at and above the inline shard-view capacity.
 Both environments check every 3+2 parity byte against an independent scalar
 GF8 oracle and check the fixed 4+2 vector from the Rust golden-vector tests.
 Memory-growth tests inspect the real generated instance's memory; the facade

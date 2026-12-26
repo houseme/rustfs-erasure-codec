@@ -833,6 +833,7 @@ name = "rustfs-erasure-codec-wasm"
 version = "0.2.5"
 dependencies = [
  "rustfs-erasure-codec 9.2.1",
+ "smallvec 2.0.0",
  "wasm-bindgen",
 ]
 

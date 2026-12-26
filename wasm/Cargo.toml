@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 rustfs-erasure-codec.workspace = true
+smallvec.workspace = true
 wasm-bindgen.workspace = true
 
 [lib]

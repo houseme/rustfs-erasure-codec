@@ -21,7 +21,7 @@
 - 按块流式 encode、verify、reconstruct API
 - `no_std` 支持与 WASM 子 crate
 
-WASM 绑定见 [wasm/README.md](wasm/README.md)。
+可从 [Rust 快速入门](#快速开始)、[Node.js 与浏览器 WASM 指南](wasm/README.md)或[校验与基准测试](#校验与基准测试)开始。
 
 ## 安装
 
@@ -83,11 +83,11 @@ rustfs-erasure-codec = { version = "9.2.1", features = ["simd-avx2", "experiment
 
 运行时后端分发带有保护；目标 CPU 不支持的 ISA 会安全回退到标量路径。
 
-## 快速开始
-
 `experimental-parallel-multi-output` 为并行编码启用更多生成式内核布局及 GFNI 行点积内核，
 需要同时启用受支持的 SIMD feature，并沿用已有内核检查、任务预算和后端选择。
 GFNI 任务在各输入间保留行累加结果，每个任务处理最多四个输出。原生吞吐验证仍在进行。
+
+## 快速开始
 
 ```rust
 use rustfs_erasure_codec::galois_8::ReedSolomon;
@@ -579,14 +579,29 @@ GF16 布局超过 256 个分片且擦除不超过 8 个时，计划键只保存�
 
 ## 校验与基准测试
 
-常见工作流：
+在仓库根目录使用当前 stable Rust 运行：
 
 ```bash
-cargo test --workspace
-cargo test --workspace --features "simd-accel benchmark-metrics"
-cargo clippy --workspace --all-targets --features "simd-accel benchmark-metrics" -- -D warnings
-cargo bench --bench galois_backend --features "std simd-accel"
+cargo test --locked --workspace --exclude rustfs-erasure-codec-fuzz --features simd-accel
+cargo test --locked -p rustfs-erasure-codec --no-default-features --features simd-accel
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 ```
+
+运行 `cargo test --locked -p rustfs-erasure-codec --test codec_contract_matrix`
+可验证 [fuzz harness](fuzz/README.md) 共用的编解码契约。[WASM 指南](wasm/README.md#maintenance)
+提供 Rust 宿主测试以及 Node.js、Chromium 的集成测试命令。
+
+用固定种子复现 release 压测，并检查 Criterion 计划基准能否执行所有用例：
+
+```bash
+RSE_STRESS_ROUNDS=128 RSE_STRESS_SEED=1234 cargo test --locked --release \
+  -p rustfs-erasure-codec --features 'simd-accel benchmark-metrics' \
+  --test codec_stress sustained_codec_stress -- --exact --ignored --nocapture
+cargo bench --locked --bench reconstruct_plans -- --test
+```
+
+压测覆盖共享 codec、恢复字节及缓存上限。Criterion 的 `--test` 模式用于功能检查。
+测量吞吐可运行 `cargo bench --locked --bench galois_backend --features simd-accel`。
 
 后端敏感的性能工作应使用 ABBA drift gate：
 
@@ -615,7 +630,7 @@ x86_64 和 aarch64 的指令集对照请参阅[双架构实测与回放](docs/gf
 [Darren Ldl](https://github.com/darrenldl) 创建，并由
 [rust-rse](https://github.com/rust-rse) 社区继续维护。
 
-当前 `7.0.0` 主线由
+自 `7.0.0` 起，本项目由
 [houseme/rustfs-erasure-codec](https://github.com/houseme/rustfs-erasure-codec)
 维护，包含 Rust 2024 重构、运行时 SIMD 架构、Leopard 编解码器族和 RustFS 兼容性加固。
 

@@ -8,6 +8,8 @@ use rustfs_erasure_codec::{
 };
 use std::{sync::Barrier, thread, time::Instant};
 
+const DEFAULT_SEED: u64 = 0xec_5eed;
+
 fn exercise(
     codec: &ReedSolomon,
     workspace: &mut VerifyWorkspace<rustfs_erasure_codec::galois_8::Field>,
@@ -79,12 +81,18 @@ fn exercise(
         Err(Error::TooFewShardsPresent)
     );
     assert!(slots[..=p].iter().all(Option::is_none));
+    for (index, (actual, expected)) in slots.iter().zip(&shards).enumerate().skip(p + 1) {
+        assert!(
+            actual.as_ref() == Some(expected),
+            "failed recovery changed shard {index} at round {round}, len={len}"
+        );
+    }
     let memory = codec.reconstruction_cache_memory();
     assert!(memory.entries <= codec.inversion_cache_capacity());
     assert!(memory.retained_bytes <= memory.max_bytes);
 }
 
-fn run(workers: usize, rounds: usize, sizes: &[usize]) {
+fn run(workers: usize, rounds: usize, sizes: &[usize], seed: u64) {
     let codecs: Vec<_> = [
         (CodecFamily::Classic, 10, 4),
         (CodecFamily::Classic, 8, 1),
@@ -107,6 +115,7 @@ fn run(workers: usize, rounds: usize, sizes: &[usize]) {
         .unwrap()
     })
     .collect();
+    eprintln!("starting codec stress: seed={seed} workers={workers} sizes={sizes:?}");
     let start = Barrier::new(workers);
     let now = Instant::now();
     thread::scope(|scope| {
@@ -114,7 +123,7 @@ fn run(workers: usize, rounds: usize, sizes: &[usize]) {
             let codecs = &codecs;
             let start = &start;
             scope.spawn(move || {
-                let mut rng = SmallRng::seed_from_u64(0xec_5eed + worker as u64);
+                let mut rng = SmallRng::seed_from_u64(seed.wrapping_add(worker as u64));
                 let mut workspace = VerifyWorkspace::new(&codecs[0], 1);
                 start.wait();
                 for round in 0..rounds {
@@ -137,7 +146,7 @@ fn run(workers: usize, rounds: usize, sizes: &[usize]) {
         eprintln!("classic_cache={stats:?}");
     }
     eprintln!(
-        "backend={} workers={workers} rounds_per_worker={rounds} elapsed={:?} classic_memory={memory:?}",
+        "backend={} seed={seed} workers={workers} rounds_per_worker={rounds} elapsed={:?} classic_memory={memory:?}",
         active_backend_name(),
         now.elapsed()
     );
@@ -145,7 +154,7 @@ fn run(workers: usize, rounds: usize, sizes: &[usize]) {
 
 #[test]
 fn shared_codecs_survive_mixed_operations() {
-    run(3, 12, &[1, 257, 16 * 1024 + 1]);
+    run(3, 12, &[1, 257, 16 * 1024 + 1], DEFAULT_SEED);
 }
 
 #[test]
@@ -155,5 +164,17 @@ fn sustained_codec_stress() {
         .map(|value| value.parse().expect("RSE_STRESS_ROUNDS must be an integer"))
         .unwrap_or(128);
     assert!(rounds > 0);
-    run(4, rounds, &[65, 513, 16_385, 65_537, 262_161, 1_048_589]);
+    let seed = std::env::var("RSE_STRESS_SEED")
+        .map(|value| {
+            value
+                .parse()
+                .expect("RSE_STRESS_SEED must be an unsigned integer")
+        })
+        .unwrap_or(DEFAULT_SEED);
+    run(
+        4,
+        rounds,
+        &[65, 513, 16_385, 65_537, 262_161, 1_048_589],
+        seed,
+    );
 }

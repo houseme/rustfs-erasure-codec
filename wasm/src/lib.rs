@@ -1,6 +1,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use rustfs_erasure_codec::{CodecOptions, Error, galois_8::ReedSolomon};
+use smallvec::SmallVec;
 use wasm_bindgen::prelude::*;
 
 pub const RESULT_OK: u8 = 0;
@@ -48,6 +49,7 @@ fn result_to_number(result: Result<(), Error>) -> u8 {
 // each of the two layouts; active Rc owners can outlive cache eviction.
 const INVERSION_CACHE_ENTRIES: usize = 64;
 const INVERSION_CACHE_BYTES: usize = 256 * 1024;
+const INLINE_SHARD_VIEWS: usize = 32;
 
 struct CodecCache {
     // Most recently used layout first.
@@ -136,7 +138,8 @@ pub fn encode(shards: &mut [u8], data_shards: usize, parity_shards: usize) -> u8
         Err(error) => return result_to_number(Err(error)),
     };
 
-    let mut separate_slice_shards: Vec<_> = shards.chunks_exact_mut(shard_size).collect();
+    let mut separate_slice_shards: SmallVec<_, INLINE_SHARD_VIEWS> =
+        shards.chunks_exact_mut(shard_size).collect();
 
     result_to_number(reed_solomon.encode(separate_slice_shards.as_mut_slice()))
 }
@@ -157,16 +160,20 @@ pub fn reconstruct(
     {
         return RESULT_ERROR_INVALID_SHARD_FLAGS;
     }
+    if !shards_available[..data_shards].contains(&0) {
+        return RESULT_OK;
+    }
+    if shards_available.iter().filter(|&&flag| flag == 1).count() < data_shards {
+        return RESULT_ERROR_TOO_FEW_SHARDS_PRESENT;
+    }
     let reed_solomon = match codec_for(data_shards, parity_shards) {
         Ok(codec) => codec,
         Err(error) => return result_to_number(Err(error)),
     };
 
-    let shards_available_slice_iter = shards_available.iter().map(|&num| num == 1u8);
-
-    let mut separate_slice_shards: Vec<_> = shards
+    let mut separate_slice_shards: SmallVec<_, INLINE_SHARD_VIEWS> = shards
         .chunks_exact_mut(shard_size)
-        .zip(shards_available_slice_iter)
+        .zip(shards_available.iter().map(|&flag| flag == 1))
         .collect();
 
     result_to_number(reed_solomon.reconstruct_data(&mut separate_slice_shards))
@@ -387,10 +394,31 @@ mod tests {
 
     #[test]
     fn insufficient_present_shards_return_an_error() {
+        clear_cache();
+        let mut shards = [7; 12];
         assert_eq!(
-            reconstruct(&mut [7; 12], 2, 1, &[0, 0, 1]),
+            reconstruct(&mut shards, 2, 1, &[0, 0, 1]),
             RESULT_ERROR_TOO_FEW_SHARDS_PRESENT
         );
+        assert_eq!(reconstruct(&mut shards, 2, 1, &[1, 1, 0]), RESULT_OK);
+        assert_eq!(shards, [7; 12]);
+        assert!(cached_codecs().is_empty());
+    }
+
+    #[test]
+    fn shard_views_work_at_and_above_inline_capacity() {
+        for total in [INLINE_SHARD_VIEWS, INLINE_SHARD_VIEWS + 1, 256] {
+            let data = total - 2;
+            let mut shards = encoded(data, 2, 3);
+            let original = shards.clone();
+            let mut flags = vec![1; total];
+            for index in [0, data - 1] {
+                flags[index] = 0;
+                shards[index * 3..index * 3 + 3].fill(0);
+            }
+            assert_eq!(reconstruct(&mut shards, data, 2, &flags), RESULT_OK);
+            assert_eq!(shards, original);
+        }
     }
 
     #[test]

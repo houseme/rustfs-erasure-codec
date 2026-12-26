@@ -108,6 +108,11 @@ jobs:
           bash -n scripts/release-check.sh
           bash -n scripts/verify-publication.sh
 
+      - name: Check fuzz targets and run the recovery plan benchmark cases
+        run: |
+          cargo check --locked -p rustfs-erasure-codec-fuzz --bins
+          cargo bench --locked --bench reconstruct_plans -- --test
+
       - name: Compare published 9.0.0 encoding and allocation requests
         env:
           RAYON_NUM_THREADS: "4"
