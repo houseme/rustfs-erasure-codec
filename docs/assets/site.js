@@ -1,8 +1,8 @@
 const get = id => document.getElementById(id);
 const url = new URL(location.href);
-let english = url.searchParams.get('lang') === 'en';
-const translations = document.querySelectorAll('[data-en]');
-for (const node of translations) node.dataset.zh = node.textContent;
+let english = url.searchParams.get('lang') !== 'zh';
+const translations = document.querySelectorAll('[data-zh]');
+for (const node of translations) node.dataset.en = node.textContent;
 
 const shards = Array.from({length: 8}, (_, index) => {
   const button = document.createElement('button');
