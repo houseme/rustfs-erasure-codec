@@ -13,6 +13,7 @@ type PairFn = unsafe fn(&[&[u8]; 2], &[&[u8]], [&mut [u8]; 2], usize);
 
 const PAIR_VECTORS: usize = 4;
 const DIRECT_VECTORS: usize = 8;
+const AVX2_WIDTH: usize = 32;
 const _: () = assert!(DIRECT_VECTORS >= PAIR_VECTORS);
 
 /// The callback is private and selected only from the immutable GFNI backend.
@@ -96,6 +97,15 @@ impl SelectedRowKernel {
             unsafe { short_rows_avx512(rows, inputs, outputs, shard_len) };
             return Ok(());
         }
+        if self.width == AVX2_WIDTH
+            && shard_len.div_ceil(AVX2_WIDTH) == DIRECT_VECTORS
+            && chunk_len >= shard_len
+        {
+            // SAFETY: width 32 selects GFNI + AVX2. All rows and lengths
+            // were checked above and the whole shard is a single chunk.
+            unsafe { full_rows_avx2(rows, inputs, outputs) };
+            return Ok(());
+        }
         // Short rows fit in registers without a coefficient plan. Only scan
         // for dense pairs if at least one chunk can amortize that plan.
         let direct_bytes = DIRECT_VECTORS * self.width;
@@ -134,6 +144,22 @@ impl SelectedRowKernel {
             }
         }
         Ok(())
+    }
+}
+
+/// Dispatch all outputs once when the row needs eight vectors. The last
+/// vector can overlap the preceding one for a partial tail.
+///
+/// # Safety
+/// GFNI and AVX2 are available. Each input and output spans the same
+/// 225..=256 bytes and every row contains one coefficient per input.
+#[target_feature(enable = "gfni,avx2")]
+unsafe fn full_rows_avx2(rows: &[&[u8]], inputs: &[&[u8]], outputs: &mut [&mut [u8]]) {
+    for (row, output) in rows.iter().zip(outputs) {
+        // SAFETY: the validated length needs exactly eight AVX2 vectors
+        // and every input covers the complete output at offset zero.
+        let done = unsafe { direct_avx2::<true>(row, inputs.iter().copied().map(Some), output, 0) };
+        debug_assert!(done.is_some());
     }
 }
 
@@ -210,8 +236,8 @@ pub(super) unsafe fn recover_short<F: crate::Field>(
             BackendId::RustGfniAvx2 if len == 64 => {
                 recover_line_avx2(row, inputs, output.try_into().ok()?)
             }
-            BackendId::RustGfniAvx2 => direct_avx2(row, inputs, output, 0),
-            BackendId::RustGfniAvx512 => direct_avx512(row, inputs, output, 0),
+            BackendId::RustGfniAvx2 => direct_avx2::<false>(row, inputs, output, 0),
+            BackendId::RustGfniAvx512 => direct_avx512::<false>(row, inputs, output, 0),
             _ => None,
         }
     }
@@ -230,7 +256,7 @@ unsafe fn recover_line_avx2<'a>(
     output: &mut [u8; 64],
 ) -> Option<()> {
     // SAFETY: the checked views cover the full output at offset zero.
-    unsafe { direct_avx2(row, inputs, output, 0) }
+    unsafe { direct_avx2::<false>(row, inputs, output, 0) }
 }
 
 macro_rules! dot_kernel {
@@ -361,9 +387,10 @@ macro_rules! dot_kernel {
         /// # Safety
         /// The CPU supports the declared ISA. Each successful input view
         /// covers start..start + output.len(). A missing view aborts the row.
+        /// With EIGHT_VECTORS the output must require exactly eight vectors.
         #[inline]
         #[target_feature(enable = $features)]
-        unsafe fn $direct<'a>(
+        unsafe fn $direct<'a, const EIGHT_VECTORS: bool>(
             row: &[u8],
             inputs: impl Iterator<Item = Option<&'a [u8]>>,
             output: &mut [u8],
@@ -398,6 +425,10 @@ macro_rules! dot_kernel {
                     Some(())
                 }};
             }
+            if EIGHT_VECTORS {
+                debug_assert_eq!(output.len().div_ceil($width), DIRECT_VECTORS);
+                return direct!(DIRECT_VECTORS);
+            }
             match output.len().div_ceil($width) {
                 1 => direct!(1),
                 2 => direct!(2),
@@ -422,7 +453,9 @@ macro_rules! dot_kernel {
             }
             // SAFETY: checked row views span the entire chunk. Encoding has
             // no fallible view conversions left inside the dot product.
-            if unsafe { $direct(row, inputs.iter().copied().map(Some), output, start) }.is_some() {
+            if unsafe { $direct::<false>(row, inputs.iter().copied().map(Some), output, start) }
+                .is_some()
+            {
                 return;
             }
             // Fill from both ends in one pass. The two ranges cannot cross:

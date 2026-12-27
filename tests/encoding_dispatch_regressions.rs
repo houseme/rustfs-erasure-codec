@@ -238,8 +238,14 @@ fn short_dual_recovery_preserves_bytes_and_publication_order() {
 #[test]
 fn failed_native_preparation_falls_back_before_any_parity_write() {
     for (k, p, len) in [
+        (10, 4, 64),
         (10, 4, 65),
         (10, 4, 1024 * 1024 + 1),
+        (8, 3, 224),
+        (8, 3, 225),
+        (8, 3, 255),
+        (8, 3, 256),
+        (8, 3, 257),
         (4, 2, 128),
         (4, 2, 192),
         (4, 2, 257),

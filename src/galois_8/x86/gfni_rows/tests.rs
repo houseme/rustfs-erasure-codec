@@ -102,6 +102,14 @@ fn native_gfni_rows_match_scalar_across_coefficients_groups_offsets_and_tails() 
             continue;
         }
         let kernel = SelectedRowKernel::from_backend(backend).unwrap();
+        // The same full-width AVX2 shard can be split by a smaller job.
+        // Exercise both sides of the whole-shard dispatch with guard bytes.
+        for len in [224, 225, 255, 256, 257] {
+            for chunk in [127, len - 1, len, len + 1] {
+                compare(kernel, 8, 3, len, true, chunk, None);
+                compare(kernel, 10, 4, len, true, chunk, Some(0x9a));
+            }
+        }
         for len in 1..=64 {
             compare(kernel, 10, 4, len, true, len, Some(0x9a));
             compare(kernel, 4, 2, len, true, len, None);
@@ -115,6 +123,7 @@ fn native_gfni_rows_match_scalar_across_coefficients_groups_offsets_and_tails() 
         // short-vector count, each possible overlap and the first longer row.
         for chunk in kernel.width..=8 * kernel.width + 1 {
             compare(kernel, 8, 3, 2 * chunk + 7, true, chunk, None);
+            compare(kernel, 8, 3, chunk, true, chunk, None);
             compare(kernel, 8, 3, chunk, true, chunk, Some(0x9a));
         }
         // Exercise paired dense rows, an unaligned full chunk and a short

@@ -323,6 +323,10 @@ For Classic 8+3, use `classic_tail/encode8x3` at 254 through 257 and 511 through
 513 bytes. Three outputs exercise the single-row kernel. Compare the
 last eight-vector row with the first longer row at 256/257 bytes on
 GFNI + AVX2 and 512/513 bytes on GFNI + AVX-512.
+On GFNI + AVX2, compare 224 and 225 bytes at the start of the
+eight-vector path. Run 8+3 with a full shard per chunk and with a shorter chunk. Check
+that the single-row path uses the same coefficients and output bounds
+when a final partial chunk follows a full chunk.
 With `simd-accel`, compare `recover1` and `recover2` at 63/64 and 256/257
 bytes around the short GFNI recovery path. It checks each survivor view
 and accumulates the row before the first output store.
@@ -330,6 +334,10 @@ For GFNI + AVX2, pin `RSE_BACKEND_OVERRIDE=rust-gfni-avx2` and compare
 `classic_tail/recover2/64` against 63 and 65 bytes. The 64-byte row uses
 two AVX2 vectors with a fixed length at the ISA boundary. Include a
 single-loss control and retain both ABBA and BAAB runs.
+For table AVX-512, use `RSE_BACKEND_OVERRIDE=rust-avx512` and repeat
+the 10+4 single- and double-loss cases at 63, 64 and 65 bytes. Only the
+64-byte case fits exactly one unmasked AVX-512 vector. Confirm the
+selected backend before comparing the two orders.
 Force the AVX2 and AVX-512 table backends separately. Check 63/64/65 and
 255/256/257 around the short table row path for recovery and multi-output
 encoding with 5 to 32 inputs. It accumulates an entire row before writing

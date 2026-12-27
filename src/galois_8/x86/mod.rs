@@ -360,6 +360,7 @@ macro_rules! short_table_row {
         /// # Safety
         /// The caller has verified the selected table backend's ISA.
         #[target_feature(enable = $features)]
+        #[inline]
         unsafe fn $name<F: crate::Field>(
             row: &[F::Elem],
             inputs: &[&[F::Elem]],
@@ -482,6 +483,23 @@ impl ShortTableKernel {
     }
 }
 
+/// Carry the single-vector length across the ISA boundary so the shared
+/// table kernel can omit vector-count dispatch and use offset zero.
+///
+/// # Safety
+/// The active backend must support AVX-512F and AVX-512BW.
+#[cfg(rse_x86_avx512)]
+#[target_feature(enable = "avx512f,avx512bw")]
+unsafe fn recover_line_avx512<F: crate::Field>(
+    row: &[F::Elem],
+    inputs: &[&[F::Elem]],
+    output: &mut [F::Elem; 64],
+) -> Option<()> {
+    // SAFETY: the ISA is selected by the caller. The kernel still checks
+    // the coefficient count and every byte view before the first store.
+    unsafe { short_avx512::<F>(row, inputs, output) }
+}
+
 /// Select the short recovery kernel once, before requesting any field views.
 /// Each kernel validates the complete row before its first destination store.
 #[cfg(any(rse_x86_avx2, rse_x86_avx512))]
@@ -498,6 +516,10 @@ pub(crate) fn try_recover_short<F: crate::Field>(
         match super::active_backend_id() {
             #[cfg(rse_x86_avx2)]
             BackendId::RustAvx2 => short_avx2::<F>(row, inputs, output),
+            #[cfg(rse_x86_avx512)]
+            BackendId::RustAvx512 if output.len() == 64 => {
+                recover_line_avx512::<F>(row, inputs, output.try_into().ok()?)
+            }
             #[cfg(rse_x86_avx512)]
             BackendId::RustAvx512 => short_avx512::<F>(row, inputs, output),
             #[cfg(rse_x86_gfni)]
