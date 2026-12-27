@@ -106,6 +106,11 @@ fn native_gfni_rows_match_scalar_across_coefficients_groups_offsets_and_tails() 
             compare(kernel, 10, 4, len, true, len, Some(0x9a));
             compare(kernel, 4, 2, len, true, len, None);
         }
+        // Cover every AVX2 pair remainder at a nonzero, unaligned offset,
+        // followed by a chunk too short for a full pair batch.
+        for chunk in 127..=257 {
+            compare(kernel, 10, 4, 2 * chunk + 127, true, chunk, None);
+        }
         // Exercise paired dense rows, an unaligned full chunk and a short
         // final chunk. Keep guard bytes on both sides of every destination.
         for n in [4, 10, 32] {
@@ -202,7 +207,57 @@ fn native_gfni_rows_match_scalar_across_coefficients_groups_offsets_and_tails() 
 }
 
 #[test]
+fn four_plus_two_streams_below_the_first_avx512_pair_batch() {
+    let avx512 = match active_backend_id() {
+        BackendId::RustGfniAvx2 => false,
+        BackendId::RustGfniAvx512 => true,
+        _ => return,
+    };
+    for len in [32, 63, 64, 65, 127, 128, 192, 255, 256, 257] {
+        let stream = avx512 && len < 256;
+        assert_eq!(SelectedRowKernel::select(4, 2, len).is_none(), stream);
+        assert!(SelectedRowKernel::select(4, 4, len).is_some());
+        assert!(SelectedRowKernel::select(6, 2, len).is_some());
+        assert!(SelectedRowKernel::select(10, 4, len).is_some());
+    }
+}
+
+#[test]
+fn dense_pair_dispatch_requires_four_vectors_in_each_chunk() {
+    // Mark the bytes handled by each callback independently of the host ISA.
+    let input = [0x3c; 510];
+    let inputs = [&input[..]; 4];
+    let rows = [&[2; 4][..]; 2];
+    for width in [32, 64] {
+        let kernel = SelectedRowKernel {
+            width,
+            code: |_, _, dst, _| dst.fill(1),
+            pair: |_, _, [a, b], _| {
+                a.fill(2);
+                b.fill(2);
+            },
+        };
+        for chunk in [127, 128, 129, 254, 255, 256, 257] {
+            let mut a = [0; 510];
+            let mut b = [0; 510];
+            kernel
+                .execute(&rows, &inputs, &mut [&mut a, &mut b], input.len(), chunk)
+                .unwrap();
+            for part in a.chunks(chunk) {
+                let marker = if part.len() >= 4 * width { 2 } else { 1 };
+                assert!(
+                    part.iter().all(|&v| v == marker),
+                    "width={width} chunk={chunk}"
+                );
+            }
+            assert_eq!(a, b);
+        }
+    }
+}
+
+#[test]
 fn row_execution_rejects_complete_invalid_views_before_any_write() {
+    const PAIR_MIN_BYTES: usize = 4 * 32;
     // This mock callback has no ISA precondition and would visibly overwrite
     // the first output if validation happened incrementally.
     unsafe fn overwrite(_: &[u8], _: &[&[u8]], out: &mut [u8], _: usize) {
@@ -211,7 +266,7 @@ fn row_execution_rejects_complete_invalid_views_before_any_write() {
     let kernel = SelectedRowKernel {
         code: overwrite,
         pair: |_, _, _, _| panic!("invalid views dispatched"),
-        width: 1,
+        width: 32,
     };
     // Valid versions of these views would enter the dense pair kernel.
     let input = [0x3c; PAIR_MIN_BYTES];

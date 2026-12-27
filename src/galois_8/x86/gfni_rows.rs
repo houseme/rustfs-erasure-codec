@@ -11,8 +11,7 @@ use crate::Error;
 type DotFn = unsafe fn(&[u8], &[&[u8]], &mut [u8], usize);
 type PairFn = unsafe fn(&[&[u8]; 2], &[&[u8]], [&mut [u8]; 2], usize);
 
-// A complete four-vector batch even at the wider AVX-512 width.
-const PAIR_MIN_BYTES: usize = 4 * 64;
+const PAIR_VECTORS: usize = 4;
 
 /// The callback is private and selected only from the immutable GFNI backend.
 #[derive(Clone, Copy)]
@@ -48,7 +47,13 @@ impl SelectedRowKernel {
         static SELECTED: spin::Once<Option<SelectedRowKernel>> = spin::Once::new();
         SELECTED
             .call_once(|| Self::from_backend(active_backend_id()))
-            .filter(|kernel| kernel.width == 64 || shard_len >= kernel.width)
+            .filter(|kernel| match (kernel.width, inputs, outputs) {
+                // For 4+2, streaming eight coefficients costs less than
+                // preparing AVX-512 row views below a full paired batch.
+                (64, 4, 2) => shard_len >= PAIR_VECTORS * kernel.width,
+                (64, _, _) => true,
+                _ => shard_len >= kernel.width,
+            })
     }
 
     /// Check every view before the first output write. Chunk boundaries remain
@@ -92,12 +97,13 @@ impl SelectedRowKernel {
         }
         // Keep sparse rows on the kernel that skips zeros and handles units
         // with XOR alone. A short last chunk still uses the original path.
-        let paired = shard_len.min(chunk_len) >= PAIR_MIN_BYTES
+        let pair_bytes = PAIR_VECTORS * self.width;
+        let paired = shard_len.min(chunk_len) >= pair_bytes
             && rows.len().is_multiple_of(2)
             && rows.iter().all(|row| row.iter().all(|&c| c > 1));
         for start in (0..shard_len).step_by(chunk_len) {
             let end = start.saturating_add(chunk_len).min(shard_len);
-            if paired && end - start >= PAIR_MIN_BYTES {
+            if paired && end - start >= pair_bytes {
                 for (pair, [a, b]) in rows
                     .as_chunks::<2>()
                     .0
@@ -105,7 +111,8 @@ impl SelectedRowKernel {
                     .zip(outputs.as_chunks_mut::<2>().0)
                 {
                     // SAFETY: identical ISA and checked input bounds to the
-                    // row kernel. Both disjoint outputs span at least 256 bytes.
+                    // row kernel. Both disjoint outputs span a complete batch
+                    // of the selected width (128 bytes on AVX2, 256 on AVX-512).
                     unsafe {
                         (self.pair)(
                             pair,
@@ -196,14 +203,14 @@ macro_rules! dot_kernel {
                     GFNI_MULTIPLY_MATRICES[y as usize],
                 );
             }
-            let tail = a.len() % (4 * $width);
+            let tail = a.len() % (PAIR_VECTORS * $width);
             // One extra vector is enough for a small remainder. In particular,
             // a 257-byte row must not recompute almost an entire 256-byte batch.
             let short_tail = (1..=$width).contains(&tail);
             let span = if short_tail { a.len() - tail } else { a.len() };
-            for offset in super::super::overwrite_offsets::<{ 4 * $width }>(0, span) {
-                let mut left = [$zero(); 4];
-                let mut right = [$zero(); 4];
+            for offset in super::super::overwrite_offsets::<{ PAIR_VECTORS * $width }>(0, span) {
+                let mut left = [$zero(); PAIR_VECTORS];
+                let mut right = [$zero(); PAIR_VECTORS];
                 // SAFETY: every offset covers four full unaligned vectors.
                 // Both sums use only the immutable inputs, so overlapping the
                 // last batch recomputes the same bytes in each destination.
@@ -212,13 +219,13 @@ macro_rules! dot_kernel {
                         let x = $broadcast(x);
                         let y = $broadcast(y);
                         let src = input.as_ptr().add(start + offset);
-                        for i in 0..4 {
+                        for i in 0..PAIR_VECTORS {
                             let v = $load(src.add(i * $width).cast());
                             left[i] = $xor(left[i], $affine::<0>(v, x));
                             right[i] = $xor(right[i], $affine::<0>(v, y));
                         }
                     }
-                    for i in 0..4 {
+                    for i in 0..PAIR_VECTORS {
                         $store(a.as_mut_ptr().add(offset + i * $width).cast(), left[i]);
                         $store(b.as_mut_ptr().add(offset + i * $width).cast(), right[i]);
                     }

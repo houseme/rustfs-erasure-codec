@@ -59,7 +59,8 @@ fn classic_tail(c: &mut Criterion) {
     let codec = ReedSolomon::new(10, 4).unwrap();
     let mut group = c.benchmark_group("classic_tail");
     for len in [
-        15, 16, 17, 31, 63, 64, 65, 255, 256, 257, 511, 512, 513, 4095, 4096, 4097, 65536, 65549,
+        15, 16, 17, 31, 63, 64, 65, 127, 128, 129, 254, 255, 256, 257, 511, 512, 513, 4095, 4096,
+        4097, 65536, 65549,
     ] {
         let mut shards = common::make_full_shards(common::BASE_SEED, 10, 4, len);
         codec.encode(&mut shards).unwrap();
@@ -91,7 +92,10 @@ fn classic_tail(c: &mut Criterion) {
 
 fn classic_paths(c: &mut Criterion) {
     for (data, parity, len) in [
+        (4, 2, 64),
         (4, 2, 128),
+        (4, 2, 192),
+        (4, 2, 255),
         (4, 2, 64 * 1024),
         (10, 4, 1024 * 1024 + 13),
         (8, 1, 1024 * 1024 + 13),

@@ -313,10 +313,14 @@ iterations and compares the result with the original encoded parity.
 shards. It reuses the codec and allocated shard storage. Recovery includes
 marking the slots missing and uses a warmed inverse cache. Compare lengths
 15, 16 and 17 around a NEON vector or an AVX2 half-vector. For dense GFNI
-encoding, compare 255, 256 and 257 around the paired-row threshold, then
-511, 512 and 513 around the second AVX-512 batch. The 4 KiB and 64 KiB
-cases remain aligned controls. For the AVX-512 table backend, use 63, 64
-and 65 to isolate the single-vector recovery path. It writes the completed
+encoding, compare 127, 128 and 129 around the first four-vector AVX2 batch.
+Lengths 254 through 257 cover the second AVX2 batch and the first AVX-512
+batch. Compare 511, 512 and 513 around the second AVX-512 batch. The 4 KiB
+and 64 KiB cases remain aligned controls. For Classic 4+2, use the
+`classic/4x2` cases at 64, 128, 192 and 255 bytes to check GFNI + AVX-512
+coefficient streaming below the first paired batch.
+For the AVX-512 table backend, use 63, 64 and 65 to isolate the
+single-vector recovery path. It writes the completed
 row once and leaves other lengths on the coefficient-streaming path.
 
 For x86, check the detected backend before timing. To measure generated AVX2
