@@ -1,6 +1,44 @@
 #[cfg(test)]
 extern crate alloc;
 
+/// Accumulate both halves of a 64-byte recovery row before publishing it.
+///
+/// # Safety
+/// The active backend must support AVX2.
+#[target_feature(enable = "avx2")]
+pub(super) unsafe fn recover_vector<F: crate::Field>(
+    row: &[F::Elem],
+    inputs: &[&[F::Elem]],
+    output: &mut [F::Elem],
+) -> Option<()> {
+    use core::arch::x86_64::{
+        _mm256_and_si256, _mm256_loadu_si256, _mm256_set1_epi8, _mm256_setzero_si256,
+        _mm256_shuffle_epi8, _mm256_srli_epi64, _mm256_storeu_si256, _mm256_xor_si256,
+    };
+    let coefficients = F::as_gf8_slice(row).filter(|v| v.len() == inputs.len())?;
+    let mask = _mm256_set1_epi8(0x0f);
+    let mut sums = [_mm256_setzero_si256(); 2];
+    for (&c, input) in coefficients.iter().zip(inputs) {
+        let bytes: &[u8; 64] = F::as_gf8_slice(input)?.try_into().ok()?;
+        let (low, high) = super::load_table_halves(c);
+        // SAFETY: the table halves each span 16 bytes and AVX2 is active.
+        let (low, high) = unsafe { load_tables_avx2(low, high) };
+        for (sum, chunk) in sums.iter_mut().zip(bytes.as_chunks::<32>().0) {
+            // SAFETY: each fixed chunk contains exactly one unaligned vector.
+            let x = unsafe { _mm256_loadu_si256(chunk.as_ptr().cast()) };
+            let lo = _mm256_shuffle_epi8(low, _mm256_and_si256(x, mask));
+            let hi = _mm256_shuffle_epi8(high, _mm256_and_si256(_mm256_srli_epi64::<4>(x), mask));
+            *sum = _mm256_xor_si256(*sum, _mm256_xor_si256(lo, hi));
+        }
+    }
+    let dst: &mut [u8; 64] = F::as_gf8_slice_mut(output)?.try_into().ok()?;
+    for (chunk, sum) in dst.as_chunks_mut::<32>().0.iter_mut().zip(sums) {
+        // SAFETY: each exclusive 32-byte chunk receives one unaligned store.
+        unsafe { _mm256_storeu_si256(chunk.as_mut_ptr().cast(), sum) };
+    }
+    Some(())
+}
+
 #[cfg(all(
     feature = "simd-avx2",
     target_arch = "x86_64",
@@ -9,7 +47,7 @@ extern crate alloc;
 ))]
 #[inline]
 #[target_feature(enable = "avx2")]
-unsafe fn load_tables_avx2(
+pub(super) unsafe fn load_tables_avx2(
     low: &[u8; 16],
     high: &[u8; 16],
 ) -> (core::arch::x86_64::__m256i, core::arch::x86_64::__m256i) {

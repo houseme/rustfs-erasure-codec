@@ -566,6 +566,26 @@ impl<F: Field> ReedSolomon<F> {
             outputs.len(),
             chunk_len,
         );
+        // Keep the selected backend, including explicit overrides. A short
+        // 4+2 stripe can share each input load across both parity rows.
+        #[cfg(any(rse_x86_avx2, rse_x86_avx512, rse_x86_gfni))]
+        if F::ORDER == 256
+            && (32..=512).contains(&shard_len)
+            && chunk_len >= shard_len
+            && self.data_shard_count() == 4
+            && matrix_rows.len() == 2
+            && let Some([a, b, c, d]) = inputs.contiguous()
+            && let Some([x, y]) = outputs.contiguous()
+            && crate::galois_8::x86::try_four_two::<F, _, _>(
+                [matrix_rows.row(0), matrix_rows.row(1)],
+                [a, b, c, d],
+                [x, y],
+                shard_len,
+            )
+            .is_some()
+        {
+            return;
+        }
         #[cfg(rse_x86_gfni)]
         if inputs.len() == self.data_shard_count()
             && matrix_rows.len() == outputs.len()

@@ -1,23 +1,10 @@
 #[cfg(test)]
 extern crate alloc;
 
-/// A 64-byte recovery row fits in one register. Borrow only the stable
-/// survivor slices supplied by reconstruction. Reject incompatible field
-/// views before the sole store so the caller can use its ordinary fallback.
-pub(crate) fn try_recover_vector<F: crate::Field>(
-    row: &[F::Elem],
-    inputs: &[&[F::Elem]],
-    output: &mut [F::Elem],
-) -> bool {
-    if super::super::active_backend_id() != super::super::BackendId::RustAvx512 {
-        return false;
-    }
-    // SAFETY: the active table backend requires both AVX-512F and AVX-512BW.
-    unsafe { recover_vector::<F>(row, inputs, output).is_some() }
-}
-
+/// # Safety
+/// The active backend must support AVX-512F and AVX-512BW.
 #[target_feature(enable = "avx512f,avx512bw")]
-unsafe fn recover_vector<F: crate::Field>(
+pub(super) unsafe fn recover_vector<F: crate::Field>(
     row: &[F::Elem],
     inputs: &[&[F::Elem]],
     output: &mut [F::Elem],
@@ -58,7 +45,7 @@ unsafe fn recover_vector<F: crate::Field>(
 ))]
 #[inline]
 #[target_feature(enable = "avx512f,avx512bw")]
-unsafe fn load_tables_avx512(
+pub(super) unsafe fn load_tables_avx512(
     low: &[u8; 16],
     high: &[u8; 16],
 ) -> (core::arch::x86_64::__m512i, core::arch::x86_64::__m512i) {

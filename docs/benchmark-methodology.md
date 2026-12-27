@@ -313,20 +313,32 @@ iterations and compares the result with the original encoded parity.
 shards. It reuses the codec and allocated shard storage. Recovery includes
 marking the slots missing and uses a warmed inverse cache. Compare lengths
 15, 16 and 17 around a NEON vector or an AVX2 half-vector. For dense GFNI
-encoding, compare 127, 128 and 129 around the first four-vector AVX2 batch.
-Lengths 254 through 257 cover the second AVX2 batch and the first AVX-512
-batch. Compare 511, 512 and 513 around the second AVX-512 batch. The 4 KiB
+encoding, compare 127, 128 and 129 around four AVX2 vectors. Lengths 254
+through 257 cover the switch from direct to paired rows on AVX2. Compare
+511, 512 and 513 around the same transition on AVX-512. The 4 KiB
 and 64 KiB cases remain aligned controls. For Classic 4+2, use the
-`classic/4x2` cases at 64, 128, 192 and 255 bytes to check GFNI + AVX-512
-coefficient streaming below the first paired batch.
-For the AVX-512 table backend, use 63, 64 and 65 to isolate the
-single-vector recovery path. It writes the completed
-row once and leaves other lengths on the coefficient-streaming path.
+`classic/4x2` cases at 64, 128, 192 and 255 bytes to check the fixed
+GFNI views. Compare the first full AVX-512 vector against 63 and 65 bytes.
+For Classic 8+3, use `classic_tail/encode8x3` at 254 through 257 and 511 through
+513 bytes. Three outputs exercise the single-row kernel. Compare the
+last eight-vector row with the first longer row at 256/257 bytes on
+GFNI + AVX2 and 512/513 bytes on GFNI + AVX-512.
+With `simd-accel`, compare `recover1` and `recover2` at 63/64 and 256/257
+bytes around the short GFNI recovery path. It checks each survivor view
+and accumulates the row before the first output store.
+Force the AVX2 and AVX-512 table backends separately. Use 63, 64 and 65
+bytes to isolate 64-byte recovery with two AVX2 vectors or one AVX-512
+vector. Both accumulate the full row before writing the destination.
 
 For x86, check the detected backend before timing. To measure generated AVX2
 rows on a GFNI-capable CPU, enable only `simd-avx2` alongside the default
 features and leave `RSE_BACKEND_OVERRIDE` unset. An explicit table backend
-override disables generated rows. Use `rust-gfni-avx2` or
+override disables generated rows. Run `classic_tail/encode4x2` with
+`RSE_BACKEND_OVERRIDE=rust-avx2` and `rust-avx512` separately to check
+the short table kernels. They share nibble indices across two outputs
+from 32 through 512 bytes. Compare 31/32/33 at entry, 63/64/65 at the
+AVX-512 mask boundary, 128/129 and 192/193 for overlap, and 511/512/513 at exit.
+Use `rust-gfni-avx2` or
 `rust-gfni-avx512` with `simd-accel` to exercise the corresponding GFNI rows.
 
 `codec_stress` shares codecs across callers and reuses a separate verification

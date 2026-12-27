@@ -513,9 +513,10 @@ impl<F: Field> ReedSolomon<F> {
         // These stable views have already been checked by the recovery plan.
         // For one short output, borrow the row once and skip the chunk and
         // output adapters. Larger rows retain the scheduled kernels.
-        #[cfg(rse_x86_avx512)]
+        #[cfg(any(rse_x86_avx2, rse_x86_avx512))]
         if F::ORDER == 256
             && let [output] = outputs
+            && (cfg!(rse_x86_avx512) || output.len() == 64)
             && output.len() <= super::CODE_SLICE_MIN_CHUNK_BYTES
             && (!cfg!(feature = "experimental-pr1-kernels") || output.len() < 128)
         {
@@ -528,8 +529,8 @@ impl<F: Field> ReedSolomon<F> {
                 output.len(),
             );
             let row = rows.row(0);
-            if output.len() == 64
-                && crate::galois_8::x86::avx512::try_recover_vector::<F>(row, inputs, output)
+            if (64..=256).contains(&output.len())
+                && crate::galois_8::x86::try_recover_short::<F>(row, inputs, output).is_some()
             {
                 return;
             }
@@ -633,23 +634,25 @@ impl<F: Field> ReedSolomon<F> {
         // Drop the merged input views before the output owners they borrow.
         let mut inputs: SmallVec<&[F::Elem], 32> =
             SmallVec::with_capacity(plan.shape.valid_indices.len());
-        let mut survivors = plan.shape.valid_indices.iter().copied().peekable();
-        let mut data_targets = plan.data_targets().iter().copied().peekable();
-        let mut parity_targets = plan.parity_targets().iter().copied().peekable();
+        // All three index lists are sorted and disjoint. Advance only the
+        // matching slice, without buffering a separate lookahead per list.
+        let mut survivors = plan.shape.valid_indices.as_slice();
+        let mut data_targets = plan.data_targets();
+        let mut parity_targets = plan.parity_targets();
         for (index, shard) in shards.iter_mut().enumerate() {
-            if survivors.peek() == Some(&index) {
+            if survivors.first() == Some(&index) {
                 let input = shard.get().ok_or(Error::TooFewShardsPresent)?;
                 if input.len() != plan.shape.shard_len {
                     return Err(Error::IncorrectShardSize);
                 }
                 inputs.push(input);
-                survivors.next();
-            } else if data_targets.peek() == Some(&index) {
+                survivors = &survivors[1..];
+            } else if data_targets.first() == Some(&index) {
                 data_destinations.push(shard);
-                data_targets.next();
-            } else if parity_targets.peek() == Some(&index) {
+                data_targets = &data_targets[1..];
+            } else if parity_targets.first() == Some(&index) {
                 parity_destinations.push(shard);
-                parity_targets.next();
+                parity_targets = &parity_targets[1..];
             }
         }
         // Generic destinations may reject their backing-buffer length. Finish

@@ -94,7 +94,7 @@ impl<const MODE: u8> Field for InconsistentViews<MODE> {
     fn as_gf8_slice(slice: &[u8]) -> Option<&[u8]> {
         match MODE {
             1 if slice.len() > 16 => Some(&slice[..slice.len() - 1]),
-            2 if slice.len() == 10 => None,
+            2 if matches!(slice.len(), 4 | 10) => None,
             4 if slice.len() == 65 => Some(&[0; 66]),
             5 if slice.len() > 16 => None,
             _ => Some(slice),
@@ -122,15 +122,15 @@ impl<const MODE: u8> Field for InconsistentViews<MODE> {
     }
 }
 
-fn check_native_view_fallback<const MODE: u8>(len: usize) {
+fn check_native_view_fallback<const MODE: u8>(len: usize, k: usize, p: usize) {
     let options = CodecOptions::builder().max_parallel_jobs(2).build();
-    let codec = ReedSolomon::<InconsistentViews<MODE>>::with_options(10, 4, options).unwrap();
-    let reference = galois_8::ReedSolomon::new(10, 4).unwrap();
-    let data = data_shards(10, len);
-    let mut expected = vec![vec![0; len]; 4];
+    let codec = ReedSolomon::<InconsistentViews<MODE>>::with_options(k, p, options).unwrap();
+    let reference = galois_8::ReedSolomon::new(k, p).unwrap();
+    let data = data_shards(k, len);
+    let mut expected = vec![vec![0; len]; p];
     reference.encode_sep(&data, &mut expected).unwrap();
     for parallel_entry in [false, true] {
-        let mut actual = vec![vec![0xa5; len]; 4];
+        let mut actual = vec![vec![0xa5; len]; p];
         if parallel_entry {
             codec.encode_sep_par(&data, &mut actual).unwrap();
         } else {
@@ -142,9 +142,9 @@ fn check_native_view_fallback<const MODE: u8>(len: usize) {
     shards.extend(expected.clone());
     for corrupt in [false, true] {
         if corrupt {
-            shards[13][len - 1] ^= 0x5a;
+            shards[k + p - 1][len - 1] ^= 0x5a;
         }
-        let mut scratch = vec![vec![0xa5; len]; 4];
+        let mut scratch = vec![vec![0xa5; len]; p];
         assert_eq!(
             codec.verify_with_buffer(&shards, &mut scratch).unwrap(),
             !corrupt
@@ -155,16 +155,16 @@ fn check_native_view_fallback<const MODE: u8>(len: usize) {
 
 #[test]
 fn recovery_rejects_inconsistent_native_views_before_writing_a_vector() {
-    fn check<const MODE: u8>() {
+    fn check<const MODE: u8>(len: usize) {
         let codec = ReedSolomon::<InconsistentViews<MODE>>::new(10, 4).unwrap();
-        let mut shards = data_shards(14, 64);
+        let mut shards = data_shards(14, len);
         galois_8::ReedSolomon::new(10, 4)
             .unwrap()
             .encode(&mut shards)
             .unwrap();
         let mut slots: Vec<_> = shards.iter().cloned().map(|s| (s, true)).collect();
         for i in [0, 9] {
-            slots[i] = (vec![0xa5; 64], false);
+            slots[i] = (vec![0xa5; len], false);
         }
         codec.reconstruct_data(&mut slots).unwrap();
         for ((actual, present), expected) in slots.iter().zip(&shards) {
@@ -172,21 +172,32 @@ fn recovery_rejects_inconsistent_native_views_before_writing_a_vector() {
             assert_eq!(actual, expected);
         }
     }
-    check::<1>();
-    check::<2>();
-    check::<3>();
-    check::<5>();
+    for len in [64, 65, 128, 255, 256] {
+        check::<1>(len);
+        check::<2>(len);
+        check::<3>(len);
+        check::<5>(len);
+    }
+    check::<4>(65);
 }
 
 #[test]
 fn failed_native_preparation_falls_back_before_any_parity_write() {
-    for len in [65, 1024 * 1024 + 1] {
-        check_native_view_fallback::<1>(len);
-        check_native_view_fallback::<2>(len);
-        check_native_view_fallback::<3>(len);
-        check_native_view_fallback::<5>(len);
+    for (k, p, len) in [
+        (10, 4, 65),
+        (10, 4, 1024 * 1024 + 1),
+        (4, 2, 128),
+        (4, 2, 192),
+        (4, 2, 257),
+        (4, 2, 512),
+    ] {
+        check_native_view_fallback::<1>(len, k, p);
+        check_native_view_fallback::<2>(len, k, p);
+        check_native_view_fallback::<3>(len, k, p);
+        check_native_view_fallback::<5>(len, k, p);
     }
-    check_native_view_fallback::<4>(65);
+    check_native_view_fallback::<4>(65, 10, 4);
+    check_native_view_fallback::<4>(65, 4, 2);
 }
 
 #[test]

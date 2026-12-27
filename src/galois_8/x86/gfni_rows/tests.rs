@@ -106,10 +106,16 @@ fn native_gfni_rows_match_scalar_across_coefficients_groups_offsets_and_tails() 
             compare(kernel, 10, 4, len, true, len, Some(0x9a));
             compare(kernel, 4, 2, len, true, len, None);
         }
-        // Cover every AVX2 pair remainder at a nonzero, unaligned offset,
-        // followed by a chunk too short for a full pair batch.
-        for chunk in 127..=257 {
+        // Cover every paired batch remainder at a nonzero, unaligned
+        // offset followed by a short final chunk.
+        for chunk in 127..=12 * kernel.width {
             compare(kernel, 10, 4, 2 * chunk + 127, true, chunk, None);
+        }
+        // Three outputs always use the single-row kernel. Exercise every
+        // short-vector count, each possible overlap and the first longer row.
+        for chunk in kernel.width..=8 * kernel.width + 1 {
+            compare(kernel, 8, 3, 2 * chunk + 7, true, chunk, None);
+            compare(kernel, 8, 3, chunk, true, chunk, Some(0x9a));
         }
         // Exercise paired dense rows, an unaligned full chunk and a short
         // final chunk. Keep guard bytes on both sides of every destination.
@@ -206,15 +212,49 @@ fn native_gfni_rows_match_scalar_across_coefficients_groups_offsets_and_tails() 
     }
 }
 
+#[cfg(all(rse_x86_avx512, feature = "std"))]
 #[test]
-fn four_plus_two_streams_below_the_first_avx512_pair_batch() {
+fn short_recovery_checks_the_last_survivor_before_storing() {
+    use crate::galois_8::x86::try_recover_short;
+    use crate::galois_8::{Field, mul};
+    if !matches!(
+        active_backend_id(),
+        BackendId::RustGfniAvx2 | BackendId::RustGfniAvx512
+    ) {
+        return;
+    }
+    let data = core::array::from_fn::<_, 4, _>(|i| {
+        core::array::from_fn::<_, 257, _>(|j| (i * 17 + j * 73) as u8)
+    });
+    let row = [0, 1, 42, 255];
+    for len in 64..=256 {
+        let mut inputs = data.each_ref().map(|s| &s[1..=len]);
+        let mut out = [0xa5; 258];
+        inputs[3] = &data[3][1..len];
+        assert!(try_recover_short::<Field>(&row, &inputs, &mut out[1..=len]).is_none());
+        assert_eq!(out, [0xa5; 258]);
+        inputs[3] = &data[3][1..=len];
+        try_recover_short::<Field>(&row, &inputs, &mut out[1..=len]).unwrap();
+        for i in 1..=len {
+            assert_eq!(
+                out[i],
+                data[1][i] ^ mul(42, data[2][i]) ^ mul(255, data[3][i])
+            );
+        }
+        assert_eq!(out[0], 0xa5);
+        assert_eq!(out[len + 1], 0xa5);
+    }
+}
+
+#[test]
+fn generic_four_two_rows_start_at_one_full_vector() {
     let avx512 = match active_backend_id() {
         BackendId::RustGfniAvx2 => false,
         BackendId::RustGfniAvx512 => true,
         _ => return,
     };
     for len in [32, 63, 64, 65, 127, 128, 192, 255, 256, 257] {
-        let stream = avx512 && len < 256;
+        let stream = avx512 && len < 64;
         assert_eq!(SelectedRowKernel::select(4, 2, len).is_none(), stream);
         assert!(SelectedRowKernel::select(4, 4, len).is_some());
         assert!(SelectedRowKernel::select(6, 2, len).is_some());
@@ -223,9 +263,9 @@ fn four_plus_two_streams_below_the_first_avx512_pair_batch() {
 }
 
 #[test]
-fn dense_pair_dispatch_requires_four_vectors_in_each_chunk() {
+fn dense_pairs_start_after_eight_vectors_in_each_chunk() {
     // Mark the bytes handled by each callback independently of the host ISA.
-    let input = [0x3c; 510];
+    let input = [0x3c; 1026];
     let inputs = [&input[..]; 4];
     let rows = [&[2; 4][..]; 2];
     for width in [32, 64] {
@@ -237,14 +277,14 @@ fn dense_pair_dispatch_requires_four_vectors_in_each_chunk() {
                 b.fill(2);
             },
         };
-        for chunk in [127, 128, 129, 254, 255, 256, 257] {
-            let mut a = [0; 510];
-            let mut b = [0; 510];
+        for chunk in [127, 128, 129, 254, 255, 256, 257, 511, 512, 513, 770] {
+            let mut a = [0; 1026];
+            let mut b = [0; 1026];
             kernel
                 .execute(&rows, &inputs, &mut [&mut a, &mut b], input.len(), chunk)
                 .unwrap();
             for part in a.chunks(chunk) {
-                let marker = if part.len() >= 4 * width { 2 } else { 1 };
+                let marker = if part.len() > 8 * width { 2 } else { 1 };
                 assert!(
                     part.iter().all(|&v| v == marker),
                     "width={width} chunk={chunk}"
@@ -257,7 +297,7 @@ fn dense_pair_dispatch_requires_four_vectors_in_each_chunk() {
 
 #[test]
 fn row_execution_rejects_complete_invalid_views_before_any_write() {
-    const PAIR_MIN_BYTES: usize = 4 * 32;
+    const PAIR_MIN_BYTES: usize = 8 * 32 + 1;
     // This mock callback has no ISA precondition and would visibly overwrite
     // the first output if validation happened incrementally.
     unsafe fn overwrite(_: &[u8], _: &[&[u8]], out: &mut [u8], _: usize) {

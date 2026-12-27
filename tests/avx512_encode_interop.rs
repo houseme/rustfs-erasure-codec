@@ -35,7 +35,7 @@ fn every_byte_tail_matches_scalar_with_unaligned_slices_and_nonzero_accumulators
 
 #[test]
 fn generated_encode_matches_incremental_reference_and_reconstructs() {
-    for (data_count, parity_count) in [(4, 2), (10, 4), (12, 4)] {
+    for (data_count, parity_count) in [(4, 2), (8, 3), (10, 4), (12, 4)] {
         for mode in [
             MatrixMode::Vandermonde,
             MatrixMode::Cauchy,
@@ -52,13 +52,18 @@ fn generated_encode_matches_incremental_reference_and_reconstructs() {
             .unwrap();
             for len in [
                 31,
+                32,
+                33,
                 63,
                 64,
                 65,
+                96,
                 127,
                 128,
                 129,
+                191,
                 192,
+                193,
                 254,
                 255,
                 256,

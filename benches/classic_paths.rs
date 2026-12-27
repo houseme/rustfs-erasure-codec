@@ -87,6 +87,27 @@ fn classic_tail(c: &mut Criterion) {
             }
         }
     }
+    for (k, p, lengths) in [
+        (
+            4,
+            2,
+            &[
+                31, 32, 33, 63, 64, 65, 96, 127, 128, 129, 191, 192, 193, 255, 256, 257, 511, 512,
+                513,
+            ][..],
+        ),
+        (8, 3, &[254, 255, 256, 257, 511, 512, 513][..]),
+    ] {
+        let codec = ReedSolomon::new(k, p).unwrap();
+        for &len in lengths {
+            let mut shards = common::make_full_shards(common::BASE_SEED, k, p, len);
+            codec.encode(&mut shards).unwrap();
+            group.bench_function(format!("encode{k}x{p}/{len}"), |b| {
+                b.iter(|| codec.encode(black_box(&mut shards)).unwrap())
+            });
+            assert!(codec.verify(&shards).unwrap());
+        }
+    }
     group.finish();
 }
 
