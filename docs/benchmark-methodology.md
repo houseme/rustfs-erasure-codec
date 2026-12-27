@@ -349,8 +349,11 @@ the next full vector. Use 31/32/33 at entry, 63/64/65 at the AVX-512
 mask boundary and 511/512/513 at exit. For independent executables,
 run both ABBA and BAAB before releasing the host. Report each order
 separately and exclude groups that fail the repeatability checks.
-Use `rust-gfni-avx2` or
-`rust-gfni-avx512` with `simd-accel` to exercise the corresponding GFNI rows.
+Repeat `classic_tail/encode4x2` with `simd-accel` and each of
+`rust-gfni-avx2` and `rust-gfni-avx512`. At 128 and 192 bytes both
+widths finish on a full vector. One byte more requires a final overlapping
+store. Compare these boundaries in both a shared process and independent
+executables, and keep the results separate.
 
 `codec_stress` shares codecs across callers and reuses a separate verification
 workspace per worker. The regular test exercises short inputs. The ignored

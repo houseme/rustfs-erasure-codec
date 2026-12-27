@@ -397,7 +397,7 @@ mod tests {
     use alloc::vec;
 
     use super::*;
-    use crate::galois_8::{mul_slice_scalar_for_test, mul_slice_xor_scalar_for_test, x86};
+    use crate::galois_8::{mul_slice_scalar_for_test, mul_slice_xor_scalar_for_test};
     use crate::tests::fill_random;
     use rand;
 
@@ -687,6 +687,7 @@ mod tests {
         }
     }
 
+    #[cfg(rse_x86_avx2)]
     #[test]
     fn gfni_avx2_matches_avx2_mul_slice() {
         if !(std::is_x86_feature_detected!("gfni") && std::is_x86_feature_detected!("avx2")) {
@@ -700,7 +701,7 @@ mod tests {
                 let mut avx2 = vec![0; len];
                 let mut gfni = vec![0; len];
 
-                x86::avx2::rust_avx2_mul_slice(c, &input, &mut avx2);
+                crate::galois_8::x86::avx2::rust_avx2_mul_slice(c, &input, &mut avx2);
                 rust_gfni_avx2_mul_slice(c, &input, &mut gfni);
 
                 assert_eq!(avx2, gfni);
@@ -732,6 +733,7 @@ mod tests {
         }
     }
 
+    #[cfg(rse_x86_avx512)]
     #[test]
     fn gfni_avx512_matches_avx512_mul_slice() {
         if !(std::is_x86_feature_detected!("gfni")
@@ -748,7 +750,7 @@ mod tests {
                 let mut avx512 = vec![0; len];
                 let mut gfni = vec![0; len];
 
-                x86::avx512::rust_avx512_mul_slice(c, &input, &mut avx512);
+                crate::galois_8::x86::avx512::rust_avx512_mul_slice(c, &input, &mut avx512);
                 rust_gfni_avx512_mul_slice(c, &input, &mut gfni);
 
                 assert_eq!(avx512, gfni);

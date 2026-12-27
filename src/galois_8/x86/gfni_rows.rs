@@ -260,7 +260,11 @@ macro_rules! dot_kernel {
                     *matrix = $broadcast(GFNI_MULTIPLY_MATRICES[c as usize]);
                 }
             }
-            for offset in super::super::overwrite_offsets::<$width>(0, len) {
+            // At least one full vector fits. Clamp the final step so the
+            // aligned and overlapping tails share one loop exit.
+            let last = len - $width;
+            let mut offset = 0;
+            loop {
                 let mut sums = [$zero(); 2];
                 // SAFETY: all views fit each full vector. The overlapping
                 // final window only rereads immutable input bytes.
@@ -275,6 +279,10 @@ macro_rules! dot_kernel {
                         $store(out.as_mut_ptr().add(offset).cast(), sum);
                     }
                 }
+                if offset == last {
+                    break;
+                }
+                offset = (offset + $width).min(last);
             }
         }
 

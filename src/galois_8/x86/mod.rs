@@ -242,27 +242,27 @@ fn four_two_matches_scalar_across_unaligned_tails() {
     }
 }
 
-#[cfg(all(test, rse_x86_avx2))]
+#[cfg(all(test, any(rse_x86_avx2, rse_x86_avx512, rse_x86_gfni)))]
 #[test]
-fn avx2_four_two_keeps_parity_lanes_independent() {
+fn four_two_keeps_parity_rows_independent() {
     use crate::galois_8::{BackendId, Field, active_backend_id, mul};
-    if active_backend_id() != BackendId::RustAvx2 {
-        return;
-    }
-    // Cover every packed-kernel length and alignment. Keep a trailing
-    // guard byte even for the largest output at the largest shift.
-    const CAPACITY: usize = 256 + 32;
+    let width = match active_backend_id() {
+        BackendId::RustAvx2 | BackendId::RustGfniAvx2 => 32,
+        BackendId::RustAvx512 | BackendId::RustGfniAvx512 => 64,
+        _ => return,
+    };
+    // Cover every vector alignment, including overlapping tails. Even at
+    // the largest shift, a trailing guard byte must remain untouched.
+    const CAPACITY: usize = 512 + 64;
     let data: [[u8; CAPACITY]; 4] =
         core::array::from_fn(|i| core::array::from_fn(|j| (i * 43 + j * 79) as u8));
-    for len in 32..=256 {
-        for shift in 0..32 {
+    for len in 32..=512 {
+        for shift in 0..width {
+            let other = width - 1 - shift;
             let inputs = data.each_ref().map(|s| &s[shift..shift + len]);
             let mut a = [0xa5; CAPACITY];
             let mut b = [0x5a; CAPACITY];
-            let mut outputs = [
-                &mut a[shift..shift + len],
-                &mut b[31 - shift..31 - shift + len],
-            ];
+            let mut outputs = [&mut a[shift..shift + len], &mut b[other..other + len]];
             let rows = [[1, 0, 0, 0], [0, 0, 0, 0x9d]];
             try_four_two::<Field, _, _>(
                 rows.each_ref().map(|r| r.as_slice()),
@@ -274,7 +274,7 @@ fn avx2_four_two_keeps_parity_lanes_independent() {
             let mut expected_a = [0xa5; CAPACITY];
             let mut expected_b = [0x5a; CAPACITY];
             expected_a[shift..shift + len].copy_from_slice(inputs[0]);
-            for (out, &input) in expected_b[31 - shift..].iter_mut().zip(inputs[3]) {
+            for (out, &input) in expected_b[other..].iter_mut().zip(inputs[3]) {
                 *out = mul(0x9d, input);
             }
             assert_eq!(a, expected_a, "first parity, len={len}, shift={shift}");
