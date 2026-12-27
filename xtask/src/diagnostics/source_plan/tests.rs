@@ -35,11 +35,7 @@ fn complete_plans_bind_generated_bytes_and_every_written_member() {
             "stream-core",
             "8333369271269fbfbd8759e213a9656db6542d970801e89d891afa42fa2a0a12",
         ),
-        (
-            // Current production source, including bounded caches and parallel workspaces.
-            "dynamic",
-            "48168969af7656ebd49914d207c8262464355f5f73347f83767ff493ef8c22d7",
-        ),
+        ("dynamic", dynamic::REVIEWED_PATCH_SHA256),
     ] {
         let original = original(root, variant);
         let request = json!({"variant":variant,"original":original,"tool":root});

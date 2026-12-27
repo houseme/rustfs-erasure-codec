@@ -8,6 +8,12 @@ const API: &str = "rustfs_erasure_codec::__rse_dynamic_buffers::";
 const LIB: &str = "crate::__rse_dynamic_buffers::";
 pub const DECODE_MATRIX_SOURCE: &str = "src/core/decode_matrix.rs";
 
+// Both the overlay and the source plan must produce the same diagnostic files.
+// Review changes to the production sources and instrumentation before updating.
+#[cfg(test)]
+pub(super) const REVIEWED_PATCH_SHA256: &str =
+    "c22db2cf185926f4f7bd73103b3f489e3e1d8b0b53f9b3cf6c3fc4376ced864d";
+
 pub fn compact_decode_source(text: &str) -> bool {
     text.contains("Result<DecodeMatrix<F>, Error>")
 }

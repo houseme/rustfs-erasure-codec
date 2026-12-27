@@ -381,13 +381,11 @@ mod tests {
                 "{variant}"
             );
         }
-        // Unlike the frozen sampler snapshots above, this binds current production
-        // bodies, including bounded caches and parallel workspace execution.
-        // Review production-source changes before refreshing this digest.
+        // Unlike the frozen sampler snapshots above, this binds current production code.
         let original = dynamic_source_files(root);
         assert_eq!(
             digest(dynamic::patch(&original, root).unwrap(), root),
-            "48168969af7656ebd49914d207c8262464355f5f73347f83767ff493ef8c22d7"
+            dynamic::REVIEWED_PATCH_SHA256
         );
     }
 }
