@@ -66,7 +66,7 @@ mod publication_tests {
             fs::create_dir(base.join("bin")).unwrap();
             fs::create_dir(base.join("state")).unwrap();
             fs::create_dir_all(base.join("target/package")).unwrap();
-            let package = base.join("fixture/rustfs-erasure-codec-9.2.1");
+            let package = base.join("fixture/rustfs-erasure-codec-9.3.0");
             fs::create_dir_all(&package).unwrap();
             fs::write(
                 package.join(".cargo_vcs_info.json"),
@@ -80,7 +80,7 @@ mod publication_tests {
                     .arg(&archive)
                     .arg("-C")
                     .arg(base.join("fixture"))
-                    .arg("rustfs-erasure-codec-9.2.1")
+                    .arg("rustfs-erasure-codec-9.3.0")
                     .status()
                     .unwrap()
                     .success()
@@ -112,9 +112,9 @@ git)
   esac ;;
 cargo)
   case "$*" in
-    'xtask check-release --tag 9.2.1') [ "${FAIL_VERSION:-0}" = 0 ] ;;
-    'publish --dry-run'*) mkdir -p "$CARGO_TARGET_DIR/package/tmp-crate"; cp "$FIXTURE" "$CARGO_TARGET_DIR/package/tmp-crate/rustfs-erasure-codec-9.2.1.crate" ;;
-    'package --locked'*) cp "$FIXTURE" "$CARGO_TARGET_DIR/package/rustfs-erasure-codec-9.2.1.crate" ;;
+    'xtask check-release --tag 9.3.0') [ "${FAIL_VERSION:-0}" = 0 ] ;;
+    'publish --dry-run'*) mkdir -p "$CARGO_TARGET_DIR/package/tmp-crate"; cp "$FIXTURE" "$CARGO_TARGET_DIR/package/tmp-crate/rustfs-erasure-codec-9.3.0.crate" ;;
+    'package --locked'*) cp "$FIXTURE" "$CARGO_TARGET_DIR/package/rustfs-erasure-codec-9.3.0.crate" ;;
     *) exit 91 ;;
   esac ;;
 curl)
@@ -135,7 +135,7 @@ curl)
         exit 0
       fi
       if [ -f "$STATE/published" ]; then
-        printf '{"version":{"num":"9.2.1","crate":"rustfs-erasure-codec","yanked":false,"checksum":"%s"}}\n' "$REGISTRY_CHECKSUM" > "$output"
+        printf '{"version":{"num":"9.3.0","crate":"rustfs-erasure-codec","yanked":false,"checksum":"%s"}}\n' "$REGISTRY_CHECKSUM" > "$output"
         printf '200'
       else
         printf '{}\n' > "$output"
@@ -155,8 +155,8 @@ esac
             for (key, value) in [
                 ("GITHUB_SHA", SOURCE.to_owned()),
                 ("GITHUB_REPOSITORY", "example/codec".into()),
-                ("GITHUB_REF", "refs/tags/9.2.1".into()),
-                ("GITHUB_REF_NAME", "9.2.1".into()),
+                ("GITHUB_REF", "refs/tags/9.3.0".into()),
+                ("GITHUB_REF_NAME", "9.3.0".into()),
                 ("GITHUB_EVENT_NAME", "push".into()),
                 ("GITHUB_OUTPUT", base.join("output").display().to_string()),
                 ("TRACE", base.join("trace").display().to_string()),

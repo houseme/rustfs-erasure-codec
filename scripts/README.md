@@ -18,7 +18,7 @@ cargo xtask audit-workspace
 
 | Workflow | Command |
 | --- | --- |
-| Manifest/tag consistency | `cargo xtask check-release --tag 9.2.1` |
+| Manifest/tag consistency | `cargo xtask check-release --tag 9.3.0` |
 | Benchmark regression | `cargo xtask check-benchmark --baseline OLD --current NEW` |
 | Hotspot regression | `cargo xtask check-hotspot --baseline OLD --current NEW` |
 | Complete release evidence | `cargo xtask release-evidence verify --manifest FILE --report REPORT` |
@@ -64,12 +64,12 @@ requires the Linux facilities described in its corresponding guide. Live MSR
 reads are read-only and require the device permissions supplied by the operator.
 No controller changes THP policy or claims physical-host exclusivity.
 
-## Preparing the 9.2.1 tag
+## Preparing the 9.3.0 tag
 
-1. Run `cargo xtask check-release --tag 9.2.1` and the package dry run from
+1. Run `cargo xtask check-release --tag 9.3.0` and the package dry run from
    a clean checkout. The package, workspace dependency, exact `codec_new` pin
    and local lockfile entry must agree.
-2. Run `gh workflow run ci.yml --ref main -f release_tag=9.2.1` for a
+2. Run `gh workflow run ci.yml --ref main -f release_tag=9.3.0` for a
    non-publishing rehearsal. The default release gate checks the candidate
    tag, functional and cross-version compatibility tests, native Linux x86_64
    and ARM64 stress, platform builds, security, resource checks and packaging.

@@ -172,7 +172,7 @@ fn kernel(check: bool) -> Value {
     assert!(dst == expected, "kernel mismatch");
     // Keep the input and output addresses identical across both library versions.
     let pair = compare(
-        "9.0.0/9.2.1",
+        "9.0.0/9.3.0",
         |b| {
             let op = if b { new_mul } else { old_mul };
             op(coeff, black_box(&src), black_box(&mut dst));

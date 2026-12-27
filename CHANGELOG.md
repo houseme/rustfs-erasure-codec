@@ -10,6 +10,22 @@ All notable changes to this project are documented in this file.
 
 ## Unreleased
 
+## 9.3.0
+
+### Changed
+
+- Build systematic Classic Vandermonde matrices in place and use GF8 arithmetic for GF16 powers in the byte subfield.
+- Reuse missing-shard indices for complete recovery requests and stop scanning after the last selected survivor or requested parity shard.
+- Validate incremental parity destinations before writing, reuse their byte views, and skip unchanged matrix update chunks.
+- Process short Classic GF8 rows with AVX2, AVX-512 and GFNI when enabled and available. Share input loads across both parity rows for 4+2 encoding and handle partial tails within the shard bounds.
+- Specialize eight-vector GFNI + AVX2 rows and single-vector AVX-512 recovery. Preserve the scalar fallback, backend overrides and existing encoding format.
+- Migrate internal shard storage to SmallVec 2 and refresh workspace dependencies.
+
+### Tests and tooling
+
+- Extend interoperability and stress coverage for unaligned shards, invalid field views, incremental updates and recovery output order.
+- Exercise the WASM companion at and above its inline shard capacity, including recovery requests that need no work or have too few survivors.
+
 ## 9.2.1
 
 - Gate tag publication on functional and compatibility checks, including native Linux x86_64 and ARM64 stress tests. Run controlled performance acceptance separately.

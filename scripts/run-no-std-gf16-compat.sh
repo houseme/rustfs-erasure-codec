@@ -13,8 +13,8 @@ if [ ! -f "$candidate/Cargo.toml" ]; then
     printf 'Candidate has no Cargo.toml: %s\n' "$candidate" >&2
     exit 2
 fi
-if [ "$mode" = wasm ] && [ "$(wasm-bindgen --version)" != 'wasm-bindgen 0.2.129' ]; then
-    printf 'This pinned probe requires wasm-bindgen 0.2.129.\n' >&2
+if [ "$mode" = wasm ] && [ "$(wasm-bindgen --version)" != 'wasm-bindgen 0.2.131' ]; then
+    printf 'This pinned probe requires wasm-bindgen 0.2.131.\n' >&2
     exit 2
 fi
 
@@ -37,8 +37,8 @@ edition = "2024"
 crate-type = ["${crateType}"]
 [dependencies]
 codec_old = { package = "rustfs-erasure-codec", version = "=9.0.0", default-features = false }
-codec_new = { package = "rustfs-erasure-codec", path = ${candidate}, version = "=9.1.0", default-features = false }
-wasm-bindgen = "=0.2.129"
+codec_new = { package = "rustfs-erasure-codec", path = ${candidate}, version = "=9.3.0", default-features = false }
+wasm-bindgen = "=0.2.131"
 `);
 NODE
 
@@ -61,7 +61,7 @@ fn main() {
 }
 RUST
 fi
-for version in 9.0.0 9.1.0; do
+for version in 9.0.0 9.3.0; do
     tree=$(cargo tree --manifest-path "$work/Cargo.toml" --target "$target" \
         --offline --locked -e features -i "rustfs-erasure-codec@$version")
     printf '%s\n' "$tree"

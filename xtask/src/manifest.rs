@@ -92,9 +92,9 @@ mod tests {
 
     #[test]
     fn compatibility_candidate_must_be_pinned_to_the_release() {
-        let (manifest, lock) = documents("9.2.1", "9.2.1", "9.2.1");
-        for wrong in ["=9.2.0", "9.2.1", "^9.2.1"] {
-            assert!(validate(&manifest.replace("=9.2.1", wrong), &lock, Some("9.2.1")).is_err());
+        let (manifest, lock) = documents("9.3.0", "9.3.0", "9.3.0");
+        for wrong in ["=9.2.1", "9.3.0", "^9.3.0"] {
+            assert!(validate(&manifest.replace("=9.3.0", wrong), &lock, Some("9.3.0")).is_err());
         }
     }
 

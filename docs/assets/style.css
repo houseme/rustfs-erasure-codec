@@ -80,10 +80,12 @@ code{font-family:var(--mono)}
 code b{color:#ffab72}
 footer .wrap{padding:34px 0;color:var(--muted);font-size:14px}
 footer .brand{font-size:16px}
-@media(max-width:960px){
+@media(max-width:1040px){
 #menu{display:flex}
 nav{display:none;position:absolute;top:100%;left:0;right:0;background:white;padding:24px 6%;box-shadow:0 10px 15px #17356814}
 nav.open{display:grid}
+}
+@media(max-width:960px){
 .intro p{font-size:16px}
 article{padding:20px}
 figcaption{font-size:10px}

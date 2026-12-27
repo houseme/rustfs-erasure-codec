@@ -25,7 +25,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Optional tag to validate before tagging main (for example 9.2.1)
+        description: Optional tag to validate before tagging main (for example 9.3.0)
         type: string
         required: false
 

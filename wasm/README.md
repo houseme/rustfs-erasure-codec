@@ -9,7 +9,7 @@ repository and tracks the main Rust codebase in this checkout.
 **Package:** `rustfs-erasure-codec-wasm` v0.2.5
 **Runtime:** WASM plus ES modules; no npm runtime dependencies.
 **Bindings:** [`wasm-bindgen`](https://github.com/wasm-bindgen/wasm-bindgen), with
-the CLI version required to match `Cargo.lock` (currently 0.2.129).
+the CLI version required to match `Cargo.lock` (currently 0.2.131).
 
 ## Building
 

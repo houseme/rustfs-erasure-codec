@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>RustFS Erasure Codec · Reed-Solomon erasure coding for Rust</title>
-<meta name="description" content="RustFS Erasure Codec — Reed-Solomon erasure coding for Rust. Explore shard recovery, SIMD acceleration, block streaming and a Rust quick start.">
+<meta name="description" content="RustFS Erasure Codec 9.3.0 for Rust. Explore shard recovery, short-shard SIMD encoding, block streaming and the upgrade notes.">
 <link rel="icon" href="assets/logo.svg">
 <link rel="stylesheet" href="assets/style.css">
 <script src="assets/site.js" defer></script>
@@ -22,6 +22,7 @@
 <a href="#features" data-zh="核心特性">Features</a>
 <a href="#performance" data-zh="性能">Performance</a>
 <a href="#start" data-zh="快速开始">Quick start</a>
+<a href="#changelog" data-zh="更新日志">Changelog</a>
 </nav>
 <div class="tools">
 <button id="lang"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/></svg><span data-zh="EN">中文</span></button>
@@ -31,12 +32,13 @@
 <main>
 <div class="hero"><div class="wrap intro">
 <div>
-<div class="meta"><a href="https://crates.io/crates/rustfs-erasure-codec">v9.2.1</a> RUST 2024 <i></i> MIT LICENSE</div>
+<div class="meta"><a href="https://crates.io/crates/rustfs-erasure-codec">v9.3.0</a> RUST 2024 <i></i> MIT LICENSE</div>
 <h1>RustFS<br>Erasure Codec<span>.</span></h1>
 <p data-zh="面向 Rust 的高性能 Reed-Solomon 纠删码库。支持 SIMD 加速、定向恢复和分块流式处理，为存储系统提供分片编码、校验与重建能力。">A Reed-Solomon library for Rust. Encode, verify and recover shards with SIMD acceleration, targeted repair and block streaming.</p>
 <div class="actions"><a class="primary" href="#start"><span data-zh="快速开始">Get started</span><svg><use href="#arrow"/></svg></a>
 <a class="outline" href="https://docs.rs/rustfs-erasure-codec"><svg viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5Q16 3 12 6v14"/></svg><span data-zh="API 文档">API docs</span></a></div>
 <div class="install"><code id="cargo">cargo add rustfs-erasure-codec</code><button data-copy="cargo" aria-label="复制 / Copy"><svg><use href="#copy"/></svg></button></div>
+<div class="links"><a href="#changelog" data-zh="查看 9.3.0 更新内容 ↓">What’s new in 9.3.0 ↓</a></div>
 </div>
 <figure aria-label="6 + 2"><img src="assets/shards.svg" alt=""><figcaption><span data-zh="6 个数据分片">6 data shards</span><span data-zh="2 个校验分片">2 parity shards</span></figcaption></figure>
 </div></div>
@@ -72,7 +74,7 @@
 <h2 data-zh="运行时选择 SIMD 后端">Runtime SIMD dispatch</h2>
 <p data-zh="为 galois_8 启用 simd-accel 后，运行时会选择可用后端，包括 x86-64 的 SSSE3、AVX2、AVX-512 和 GFNI，AArch64 的 NEON，以及 PowerPC64 的 VSX。没有可用指令集时回退到标量实现。">Enable simd-accel for galois_8 to select a supported backend at runtime. Options include SSSE3, AVX2, AVX-512 and GFNI on x86-64, NEON on AArch64 and VSX on PowerPC64. A scalar fallback handles unsupported CPUs.</p>
 <table>
-<caption data-zh="操作耗时变化 · v9.2.1 相较 v9.2.0">Latency change · v9.2.1 vs v9.2.0</caption>
+<caption data-zh="历史测试 · v9.2.1 相较 v9.2.0 的耗时变化">Earlier releases · latency change from v9.2.0 to v9.2.1</caption>
 <thead><tr><th data-zh="原机测试场景">Native benchmark</th><th>x86_64</th><th>aarch64</th></tr></thead>
 <tbody>
 <tr><td data-zh="4+2 编码 · 128 B">4+2 encode · 128 B</td><td>−3.44%</td><td>−1.13%</td></tr>
@@ -90,7 +92,7 @@
 <p data-zh="使用 cargo new shard-demo 创建项目，执行 cd shard-demo 进入目录。添加下方依赖，用示例替换 src/main.rs，然后执行 cargo run。">Create a binary with cargo new shard-demo and enter it with cd shard-demo. Add the dependency below, replace src/main.rs with the example and run cargo run.</p>
 <div class="editor"><div>Cargo.toml<button data-copy="dependency" data-zh="复制">Copy</button></div>
 <pre><code id="dependency">[dependencies]
-rustfs-erasure-codec = { version = "9.2.1", features = ["simd-accel"] }</code></pre></div>
+rustfs-erasure-codec = { version = "9.3.0", features = ["simd-accel"] }</code></pre></div>
 <div class="editor"><div>src/main.rs<button data-copy="example" data-zh="复制">Copy</button></div>
 <pre><code id="example"><b>use</b> rustfs_erasure_codec::galois_8::ReedSolomon;
 
@@ -109,7 +111,18 @@ rustfs-erasure-codec = { version = "9.2.1", features = ["simd-accel"] }</code></
     assert!(rs.verify(&amp;rebuilt).unwrap());
 }</code></pre></div>
 <p data-zh="前六个缓冲区存放数据，编码时会将校验结果写入最后两个缓冲区。示例移除 D3 和 P2，重建后检查 D3 的内容和整组分片的校验结果。">The first six buffers hold data. Encoding fills the last two with parity. The example removes D3 and P2, rebuilds both and checks the recovered bytes and parity.</p>
-<div class="links"><a href="https://docs.rs/rustfs-erasure-codec" data-zh="API 参考 ↗">API reference ↗</a><a href="https://github.com/houseme/rustfs-erasure-codec/blob/main/docs/rust-stream-file-processing-guide.md" data-zh="文件流处理 ↗">File streaming ↗</a><a href="https://github.com/houseme/rustfs-erasure-codec/blob/main/CHANGELOG.md" data-zh="更新日志 ↗">Changelog ↗</a></div>
+<div class="links"><a href="https://docs.rs/rustfs-erasure-codec" data-zh="API 参考 ↗">API reference ↗</a><a href="https://github.com/houseme/rustfs-erasure-codec/blob/main/docs/rust-stream-file-processing-guide.md" data-zh="文件流处理 ↗">File streaming ↗</a></div>
+</section>
+<section class="wrap" id="changelog">
+<div class="eyebrow">05 / <span data-zh="更新日志">CHANGELOG</span></div>
+<h2 data-zh="9.3.0 版本更新">What’s new in 9.3.0</h2>
+<p data-zh="从 9.2.1 升级时，沿用相同的编码器类型、矩阵和分片顺序，即可继续使用已有校验片。SIMD 仍需显式启用。">Upgrading from 9.2.1? Keep the same codec family, matrix and shard order to reuse existing parity. SIMD remains opt-in.</p>
+<dl>
+<dt data-zh="短分片编码">Short shards</dt><dd data-zh="Classic 4+2 编码复用两行校验计算的输入。GFNI 与 AVX2 组合可在一次分派中处理 225～256 字节的整片，尾部读写不会越过分片边界。">Classic 4+2 encoding shares input loads between parity rows. GFNI with AVX2 processes a 225–256 byte shard in one dispatch and keeps tail reads and writes within the shard.</dd>
+<dt data-zh="分片恢复">Recovery</dt><dd data-zh="AVX-512 可用一个向量处理 64 字节的恢复行。Classic 恢复计划复用缺失分片索引，收集完所需的输入和输出后即可停止扫描。">AVX-512 handles a 64-byte recovery row in one vector. Classic recovery reuses missing-shard indices and stops scanning once it has collected the required inputs and outputs.</dd>
+<dt data-zh="矩阵与增量更新">Matrices and updates</dt><dd data-zh="Classic 在原有缓冲区内构建系统化 Vandermonde 矩阵。增量更新先检查校验片的写入范围，并在矩阵计算中跳过未变化的块。">Classic builds systematic Vandermonde matrices in place. Incremental updates check parity destinations before writing and skip unchanged chunks during matrix updates.</dd>
+</dl>
+<div class="links"><a href="https://github.com/houseme/rustfs-erasure-codec/blob/main/docs/release-9.3.0-notes.md" data-zh="9.3.0 发布说明 ↗">9.3.0 release notes ↗</a><a href="https://github.com/houseme/rustfs-erasure-codec/blob/main/CHANGELOG.md#930" data-zh="完整更新日志 ↗">Full changelog ↗</a></div>
 </section>
 </main>
 <footer><div class="wrap"><a class="brand" href="#top"><img src="assets/logo.svg" alt="">RustFS Erasure Codec</a><a href="https://github.com/houseme/rustfs-erasure-codec/blob/main/LICENSE">MIT License ↗</a></div></footer>
