@@ -1,6 +1,55 @@
 #[cfg(test)]
 extern crate alloc;
 
+/// A 64-byte recovery row fits in one register. Borrow only the stable
+/// survivor slices supplied by reconstruction. Reject incompatible field
+/// views before the sole store so the caller can use its ordinary fallback.
+pub(crate) fn try_recover_vector<F: crate::Field>(
+    row: &[F::Elem],
+    inputs: &[&[F::Elem]],
+    output: &mut [F::Elem],
+) -> bool {
+    if super::super::active_backend_id() != super::super::BackendId::RustAvx512 {
+        return false;
+    }
+    // SAFETY: the active table backend requires both AVX-512F and AVX-512BW.
+    unsafe { recover_vector::<F>(row, inputs, output).is_some() }
+}
+
+#[target_feature(enable = "avx512f,avx512bw")]
+unsafe fn recover_vector<F: crate::Field>(
+    row: &[F::Elem],
+    inputs: &[&[F::Elem]],
+    output: &mut [F::Elem],
+) -> Option<()> {
+    use core::arch::x86_64::{
+        _mm512_and_si512, _mm512_loadu_si512, _mm512_set1_epi8, _mm512_setzero_si512,
+        _mm512_shuffle_epi8, _mm512_srli_epi64, _mm512_storeu_si512, _mm512_xor_si512,
+    };
+    let coefficients = F::as_gf8_slice(row)?;
+    if coefficients.len() != inputs.len() {
+        return None;
+    }
+    let mask = _mm512_set1_epi8(0x0f);
+    let mut sum = _mm512_setzero_si512();
+    for (&c, input) in coefficients.iter().zip(inputs) {
+        let bytes: &[u8; 64] = F::as_gf8_slice(input)?.try_into().ok()?;
+        let (low, high) = super::load_table_halves(c);
+        // SAFETY: each table half has 16 bytes, and the checked input array
+        // contains exactly one unaligned 64-byte vector.
+        let (low, high) = unsafe { load_tables_avx512(low, high) };
+        // SAFETY: the array length covers the full unaligned load.
+        let x = unsafe { _mm512_loadu_si512(bytes.as_ptr().cast()) };
+        let lo = _mm512_shuffle_epi8(low, _mm512_and_si512(x, mask));
+        let hi = _mm512_shuffle_epi8(high, _mm512_and_si512(_mm512_srli_epi64::<4>(x), mask));
+        sum = _mm512_xor_si512(sum, _mm512_xor_si512(lo, hi));
+    }
+    let dst: &mut [u8; 64] = F::as_gf8_slice_mut(output)?.try_into().ok()?;
+    // SAFETY: the destination is an exclusive array of exactly 64 bytes.
+    unsafe { _mm512_storeu_si512(dst.as_mut_ptr().cast(), sum) };
+    Some(())
+}
+
 #[cfg(all(
     feature = "simd-avx512",
     target_arch = "x86_64",

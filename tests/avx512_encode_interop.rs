@@ -17,16 +17,18 @@ fn every_byte_tail_matches_scalar_with_unaligned_slices_and_nonzero_accumulators
             mul_slice(coefficient, source, &mut actual[3..3 + len]);
             assert_eq!(actual, expected, "overwrite c={coefficient}, len={len}");
 
-            actual.fill(0x5a);
-            expected[..3].fill(0x5a);
-            expected[3 + len..].fill(0x5a);
-            for byte in &mut expected[3..3 + len] {
-                *byte ^= 0x5a;
+            // A nonuniform destination detects a shifted read as well as a
+            // duplicate XOR when two tail vectors overlap.
+            let original = std::array::from_fn(|i| (i * 67 + 0x5a) as u8);
+            actual = original;
+            expected = original;
+            for (dst, &x) in expected[3..3 + len].iter_mut().zip(source) {
+                *dst ^= mul(coefficient, x);
             }
             mul_slice_xor(coefficient, source, &mut actual[3..3 + len]);
             assert_eq!(actual, expected, "accumulate c={coefficient}, len={len}");
             mul_slice_xor(coefficient, source, &mut actual[3..3 + len]);
-            assert_eq!(actual, [0x5a; 263], "retry c={coefficient}, len={len}");
+            assert_eq!(actual, original, "retry c={coefficient}, len={len}");
         }
     }
 }
@@ -48,7 +50,25 @@ fn generated_encode_matches_incremental_reference_and_reconstructs() {
                     .build(),
             )
             .unwrap();
-            for len in [256, 32767, 32768, 32769] {
+            for len in [
+                31,
+                63,
+                64,
+                65,
+                255,
+                256,
+                257,
+                511,
+                512,
+                513,
+                4095,
+                4096,
+                4097,
+                32767,
+                32768,
+                32769,
+                65536 + 4097,
+            ] {
                 let data: Vec<Vec<u8>> = (0..data_count)
                     .map(|row| {
                         (0..len)
@@ -82,6 +102,28 @@ fn generated_encode_matches_incremental_reference_and_reconstructs() {
                     shards[data_count / 2].as_ref().unwrap(),
                     &data[data_count / 2]
                 );
+                if len <= 513 {
+                    let mut slots: Vec<_> = data
+                        .iter()
+                        .chain(&reference)
+                        .cloned()
+                        .map(|v| (v, true))
+                        .collect();
+                    for i in [0, data_count - 1] {
+                        slots[i].0.fill(0x5a);
+                        slots[i].1 = false;
+                    }
+                    codec.reconstruct_data(&mut slots).unwrap();
+                    for ((actual, present), expected) in
+                        slots.iter().zip(data.iter().chain(&reference))
+                    {
+                        assert!(*present);
+                        assert_eq!(
+                            actual, expected,
+                            "recovery {data_count}+{parity_count}, len={len}"
+                        );
+                    }
+                }
             }
         }
     }

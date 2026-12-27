@@ -154,6 +154,31 @@ fn check_native_view_fallback<const MODE: u8>(len: usize) {
 }
 
 #[test]
+fn recovery_rejects_inconsistent_native_views_before_writing_a_vector() {
+    fn check<const MODE: u8>() {
+        let codec = ReedSolomon::<InconsistentViews<MODE>>::new(10, 4).unwrap();
+        let mut shards = data_shards(14, 64);
+        galois_8::ReedSolomon::new(10, 4)
+            .unwrap()
+            .encode(&mut shards)
+            .unwrap();
+        let mut slots: Vec<_> = shards.iter().cloned().map(|s| (s, true)).collect();
+        for i in [0, 9] {
+            slots[i] = (vec![0xa5; 64], false);
+        }
+        codec.reconstruct_data(&mut slots).unwrap();
+        for ((actual, present), expected) in slots.iter().zip(&shards) {
+            assert!(*present);
+            assert_eq!(actual, expected);
+        }
+    }
+    check::<1>();
+    check::<2>();
+    check::<3>();
+    check::<5>();
+}
+
+#[test]
 fn failed_native_preparation_falls_back_before_any_parity_write() {
     for len in [65, 1024 * 1024 + 1] {
         check_native_view_fallback::<1>(len);
@@ -343,8 +368,7 @@ mod native {
 
     fn expected_native_view_calls(len: usize) -> (usize, usize) {
         match galois_8::active_backend_id() {
-            galois_8::BackendId::RustGfniAvx2 if len < 4 * 32 => (1, 1),
-            galois_8::BackendId::RustGfniAvx512 if len < 4 * 64 => (1, 1),
+            galois_8::BackendId::RustGfniAvx2 if len < 32 => (1, 1),
             _ => (15, 5),
         }
     }
@@ -437,9 +461,9 @@ mod native {
         }
         let codec = ReedSolomon::<CountedViews>::new(10, 4).unwrap();
         let reference = galois_8::ReedSolomon::new(10, 4).unwrap();
-        // Short GFNI entries keep the old route after the empty probes.
+        // Check both the AVX2 minimum and the end of the masked AVX-512 path.
         // Eligible native rows prepare every complete view exactly once.
-        for len in [65, 16 * 1024] {
+        for len in [31, 32, 33, 63, 64, 65, 127, 128, 255, 256, 16 * 1024] {
             let expected_calls = expected_native_view_calls(len);
             let mut shards = data_shards(10, len);
             shards.extend(vec![vec![0; len]; 4]);

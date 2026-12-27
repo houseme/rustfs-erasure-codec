@@ -412,15 +412,17 @@ fn generate_encode_fn_avx2(f: &mut File, d: usize, p: usize) {
     }
 }
 
-fn generate_short_x86_row(f: &mut File, d: usize, pi: usize, width: usize) {
+fn generate_short_rows(f: &mut File, d: usize, rows: std::ops::Range<usize>, width: usize) {
     use std::io::Write;
     writeln!(f, "        if shard_len < {width} {{").unwrap();
     writeln!(f, "            for i in 0..shard_len {{").unwrap();
-    writeln!(f, "                let mut acc: u8 = 0;").unwrap();
-    for di in 0..d {
-        writeln!(f, "                acc ^= super::super::super::MUL_TABLE[parity_rows[{pi}][{di}] as usize][data[{di}][i] as usize];").unwrap();
+    for pi in rows {
+        writeln!(f, "                let mut acc: u8 = 0;").unwrap();
+        for di in 0..d {
+            writeln!(f, "                acc ^= super::super::super::MUL_TABLE[parity_rows[{pi}][{di}] as usize][data[{di}][i] as usize];").unwrap();
+        }
+        writeln!(f, "                parity[{pi}][i] = acc;").unwrap();
     }
-    writeln!(f, "                parity[{pi}][i] = acc;").unwrap();
     writeln!(f, "            }}").unwrap();
     writeln!(f, "            return;").unwrap();
     writeln!(f, "        }}").unwrap();
@@ -436,7 +438,7 @@ fn generate_encode_parity_fn_avx2(f: &mut File, d: usize, p: usize, pi: usize) {
     writeln!(f, "        parity: &mut [&mut [u8]],").unwrap();
     writeln!(f, "        shard_len: usize,").unwrap();
     writeln!(f, "    ) {{").unwrap();
-    generate_short_x86_row(f, d, pi, 32);
+    generate_short_rows(f, d, pi..pi + 1, 32);
     writeln!(
         f,
         "        // SAFETY: the dispatcher checked AVX2 and every shard length. Each offset\n        // spans 32 valid bytes, including the final overlapping overwrite."
@@ -480,7 +482,7 @@ fn generate_encode_parity_fn_avx2(f: &mut File, d: usize, p: usize, pi: usize) {
     writeln!(f).unwrap();
     writeln!(
         f,
-        "            for offset in super::super::overwrite_offsets::<32>(0, shard_len) {{"
+        "            for offset in super::super::super::overwrite_offsets::<32>(0, shard_len) {{"
     )
     .unwrap();
     writeln!(
@@ -613,7 +615,7 @@ fn generate_encode_parity_fn_avx512(f: &mut File, d: usize, p: usize, pi: usize)
     writeln!(f, "        parity: &mut [&mut [u8]],").unwrap();
     writeln!(f, "        shard_len: usize,").unwrap();
     writeln!(f, "    ) {{").unwrap();
-    generate_short_x86_row(f, d, pi, 64);
+    generate_short_rows(f, d, pi..pi + 1, 64);
     writeln!(
         f,
         "        // SAFETY: the dispatcher checked AVX-512F/BW and every shard length. Each\n        // offset spans 64 valid bytes, including the final overlapping overwrite."
@@ -657,7 +659,7 @@ fn generate_encode_parity_fn_avx512(f: &mut File, d: usize, p: usize, pi: usize)
     writeln!(f).unwrap();
     writeln!(
         f,
-        "            for offset in super::super::overwrite_offsets::<64>(0, shard_len) {{"
+        "            for offset in super::super::super::overwrite_offsets::<64>(0, shard_len) {{"
     )
     .unwrap();
     writeln!(
@@ -797,6 +799,7 @@ fn generate_encode_fn_neon(f: &mut File, d: usize, p: usize) {
     )
     .unwrap();
     writeln!(f, "    ) {{").unwrap();
+    generate_short_rows(f, d, 0..p, 16);
     writeln!(f, "        let nibble_mask = vdupq_n_u8(0x0f);").unwrap();
     for pi in 0..p {
         for di in 0..d {
@@ -837,12 +840,14 @@ fn generate_encode_fn_neon(f: &mut File, d: usize, p: usize) {
     for pi in 0..p {
         writeln!(f, "        let output_{pi} = parity[{pi}].as_mut_ptr();").unwrap();
     }
-    writeln!(f, "        let bytes_done = shard_len & !15usize;").unwrap();
-    writeln!(f, "        let mut offset = 0usize;").unwrap();
-    writeln!(f, "        while offset < bytes_done {{").unwrap();
     writeln!(
         f,
-        "            // SAFETY: offset is 16-byte aligned and offset+16 <= shard_len;"
+        "        for offset in super::super::super::overwrite_offsets::<16>(0, shard_len) {{"
+    )
+    .unwrap();
+    writeln!(
+        f,
+        "            // SAFETY: offset+16 <= shard_len, including the final unaligned overwrite;"
     )
     .unwrap();
     writeln!(
@@ -888,16 +893,6 @@ fn generate_encode_fn_neon(f: &mut File, d: usize, p: usize) {
         .unwrap();
     }
     writeln!(f, "            }}").unwrap();
-    writeln!(f, "            offset += 16;").unwrap();
-    writeln!(f, "        }}").unwrap();
-    writeln!(f, "        for i in bytes_done..shard_len {{").unwrap();
-    for pi in 0..p {
-        writeln!(f, "            let mut acc: u8 = 0;").unwrap();
-        for di in 0..d {
-            writeln!(f, "            acc ^= super::super::super::MUL_TABLE[parity_rows[{pi}][{di}] as usize][data[{di}][i] as usize];").unwrap();
-        }
-        writeln!(f, "            parity[{pi}][i] = acc;").unwrap();
-    }
     writeln!(f, "        }}").unwrap();
     writeln!(f, "    }}").unwrap();
     writeln!(f).unwrap();

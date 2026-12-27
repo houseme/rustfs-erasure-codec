@@ -32,6 +32,18 @@ const fn gfni_multiply_matrices() -> [i64; 256] {
 #[cfg(any(rse_x86_gfni, all(test, feature = "simd-gfni")))]
 static GFNI_MULTIPLY_MATRICES: [i64; 256] = gfni_multiply_matrices();
 
+/// Complete a row with one final in-bounds vector ending at `len`. Overlap
+/// is valid only when recomputing output from immutable inputs, never for XOR
+/// accumulation into an existing shard. Shorter rows use the scalar path.
+#[cfg(any(rse_x86_avx2, rse_x86_avx512, rse_x86_gfni, rse_aarch64_neon))]
+#[inline]
+fn overwrite_offsets<const WIDTH: usize>(start: usize, len: usize) -> impl Iterator<Item = usize> {
+    debug_assert!(start.is_multiple_of(WIDTH));
+    let end = len / WIDTH * WIDTH;
+    let last = (end != len && end != 0).then(|| len - WIDTH);
+    (start..end).step_by(WIDTH).chain(last)
+}
+
 pub(crate) mod aarch64;
 mod aligned;
 mod backend;

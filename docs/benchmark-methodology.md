@@ -312,8 +312,12 @@ iterations and compares the result with the original encoded parity.
 `classic_tail` measures 10+4 GF8 encoding and recovery of one or two data
 shards. It reuses the codec and allocated shard storage. Recovery includes
 marking the slots missing and uses a warmed inverse cache. Compare lengths
-511, 512 and 513 together to distinguish a partial vector from aligned work.
-The 4 KiB and 64 KiB cases serve as aligned controls.
+15, 16 and 17 around a NEON vector or an AVX2 half-vector. For dense GFNI
+encoding, compare 255, 256 and 257 around the paired-row threshold, then
+511, 512 and 513 around the second AVX-512 batch. The 4 KiB and 64 KiB
+cases remain aligned controls. For the AVX-512 table backend, use 63, 64
+and 65 to isolate the single-vector recovery path. It writes the completed
+row once and leaves other lengths on the coefficient-streaming path.
 
 For x86, check the detected backend before timing. To measure generated AVX2
 rows on a GFNI-capable CPU, enable only `simd-avx2` alongside the default

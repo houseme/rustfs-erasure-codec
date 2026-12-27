@@ -9,11 +9,16 @@ use super::super::{BackendId, GFNI_MULTIPLY_MATRICES, active_backend_id};
 use crate::Error;
 
 type DotFn = unsafe fn(&[u8], &[&[u8]], &mut [u8], usize);
+type PairFn = unsafe fn(&[&[u8]; 2], &[&[u8]], [&mut [u8]; 2], usize);
+
+// A complete four-vector batch even at the wider AVX-512 width.
+const PAIR_MIN_BYTES: usize = 4 * 64;
 
 /// The callback is private and selected only from the immutable GFNI backend.
 #[derive(Clone, Copy)]
 pub(crate) struct SelectedRowKernel {
     code: DotFn,
+    pair: PairFn,
     width: usize,
 }
 
@@ -22,28 +27,28 @@ impl SelectedRowKernel {
         match backend {
             BackendId::RustGfniAvx2 => Some(Self {
                 code: dot_avx2,
+                pair: pair_avx2,
                 width: 32,
             }),
             BackendId::RustGfniAvx512 => Some(Self {
                 code: dot_avx512,
+                pair: pair_avx512,
                 width: 64,
             }),
             _ => None,
         }
     }
 
-    /// Amortize preparation across multiple outputs and a full four-vector
-    /// batch. Single-output rows retain coefficient streaming: its matrix stays
-    /// in a register across the complete input instead of being reloaded per
-    /// row tile. This policy also preserves the existing small-input path.
+    /// Short multi-output rows need one vector, or a masked AVX-512 load.
+    /// Single-output rows keep coefficient streaming.
     pub(crate) fn select(inputs: usize, outputs: usize, shard_len: usize) -> Option<Self> {
-        if !(4..=32).contains(&inputs) || !(2..=4).contains(&outputs) || shard_len < 128 {
+        if !(4..=32).contains(&inputs) || !(2..=4).contains(&outputs) || shard_len == 0 {
             return None;
         }
         static SELECTED: spin::Once<Option<SelectedRowKernel>> = spin::Once::new();
         SELECTED
             .call_once(|| Self::from_backend(active_backend_id()))
-            .filter(|kernel| shard_len >= kernel.width * 4)
+            .filter(|kernel| kernel.width == 64 || shard_len >= kernel.width)
     }
 
     /// Check every view before the first output write. Chunk boundaries remain
@@ -77,8 +82,41 @@ impl SelectedRowKernel {
         {
             return Err(Error::IncorrectShardSize);
         }
+        // For a single vector, matrix lookup is cheaper than building a
+        // per-row plan. Keep the mask in a register across all outputs.
+        if self.width == 64 && (1..=64).contains(&shard_len) && chunk_len >= shard_len {
+            // SAFETY: only the GFNI + AVX-512F/BW backend has width 64.
+            // Counts, all coefficient rows and all lengths were checked above.
+            unsafe { short_rows_avx512(rows, inputs, outputs, shard_len) };
+            return Ok(());
+        }
+        // Keep sparse rows on the kernel that skips zeros and handles units
+        // with XOR alone. A short last chunk still uses the original path.
+        let paired = shard_len.min(chunk_len) >= PAIR_MIN_BYTES
+            && rows.len().is_multiple_of(2)
+            && rows.iter().all(|row| row.iter().all(|&c| c > 1));
         for start in (0..shard_len).step_by(chunk_len) {
             let end = start.saturating_add(chunk_len).min(shard_len);
+            if paired && end - start >= PAIR_MIN_BYTES {
+                for (pair, [a, b]) in rows
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .zip(outputs.as_chunks_mut::<2>().0)
+                {
+                    // SAFETY: identical ISA and checked input bounds to the
+                    // row kernel. Both disjoint outputs span at least 256 bytes.
+                    unsafe {
+                        (self.pair)(
+                            pair,
+                            inputs,
+                            [&mut a[start..end], &mut b[start..end]],
+                            start,
+                        )
+                    };
+                }
+                continue;
+            }
             for (row, output) in rows.iter().zip(outputs.iter_mut()) {
                 // SAFETY: selection follows the detected immutable GFNI ISA;
                 // all coefficient counts are 4..=32 and every input spans
@@ -88,6 +126,31 @@ impl SelectedRowKernel {
             }
         }
         Ok(())
+    }
+}
+
+/// # Safety
+/// The CPU supports GFNI and AVX-512F/BW. Each input and output spans
+/// `len` bytes, with 1 <= len <= 64. Every row has one coefficient per input.
+#[target_feature(enable = "gfni,avx512f,avx512bw")]
+unsafe fn short_rows_avx512(
+    rows: &[&[u8]],
+    inputs: &[&[u8]],
+    outputs: &mut [&mut [u8]],
+    len: usize,
+) {
+    use core::arch::x86_64::{_mm512_mask_storeu_epi8, _mm512_maskz_loadu_epi8};
+    let mask = u64::MAX >> (64 - len);
+    for (row, output) in rows.iter().zip(outputs) {
+        let mut sum = _mm512_setzero_si512();
+        for (&coefficient, input) in row.iter().zip(inputs) {
+            let matrix = _mm512_set1_epi64(GFNI_MULTIPLY_MATRICES[coefficient as usize]);
+            // SAFETY: only the low len lanes access the validated input.
+            let v = unsafe { _mm512_maskz_loadu_epi8(mask, input.as_ptr().cast()) };
+            sum = _mm512_xor_si512(sum, _mm512_gf2p8affine_epi64_epi8::<0>(v, matrix));
+        }
+        // SAFETY: the same mask covers exactly the exclusive output slice.
+        unsafe { _mm512_mask_storeu_epi8(output.as_mut_ptr().cast(), mask, sum) };
     }
 }
 
@@ -117,8 +180,68 @@ fn scalar_tail(row: &[u8], inputs: &[&[u8]], output: &mut [u8], start: usize) {
 }
 
 macro_rules! dot_kernel {
-    ($name:ident, $features:literal, $width:literal, $zero:ident, $load:ident,
+    ($name:ident, $pair:ident, $features:literal, $width:literal, $zero:ident, $load:ident,
      $broadcast:ident, $affine:ident, $xor:ident, $store:ident) => {
+        /// # Safety
+        /// The selected ISA is available. Both rows have inputs.len() <= 32
+        /// coefficients. The outputs are equally long and span at least four
+        /// vectors, and all inputs cover start..start+output.len().
+        #[target_feature(enable = $features)]
+        unsafe fn $pair(rows: &[&[u8]; 2], inputs: &[&[u8]], [a, b]: [&mut [u8]; 2], start: usize) {
+            let mut matrices = [(0i64, 0i64); 32];
+            let matrices = &mut matrices[..inputs.len()];
+            for ((term, &x), &y) in matrices.iter_mut().zip(rows[0]).zip(rows[1]) {
+                *term = (
+                    GFNI_MULTIPLY_MATRICES[x as usize],
+                    GFNI_MULTIPLY_MATRICES[y as usize],
+                );
+            }
+            let tail = a.len() % (4 * $width);
+            // One extra vector is enough for a small remainder. In particular,
+            // a 257-byte row must not recompute almost an entire 256-byte batch.
+            let short_tail = (1..=$width).contains(&tail);
+            let span = if short_tail { a.len() - tail } else { a.len() };
+            for offset in super::super::overwrite_offsets::<{ 4 * $width }>(0, span) {
+                let mut left = [$zero(); 4];
+                let mut right = [$zero(); 4];
+                // SAFETY: every offset covers four full unaligned vectors.
+                // Both sums use only the immutable inputs, so overlapping the
+                // last batch recomputes the same bytes in each destination.
+                unsafe {
+                    for (input, &(x, y)) in inputs.iter().zip(matrices.iter()) {
+                        let x = $broadcast(x);
+                        let y = $broadcast(y);
+                        let src = input.as_ptr().add(start + offset);
+                        for i in 0..4 {
+                            let v = $load(src.add(i * $width).cast());
+                            left[i] = $xor(left[i], $affine::<0>(v, x));
+                            right[i] = $xor(right[i], $affine::<0>(v, y));
+                        }
+                    }
+                    for i in 0..4 {
+                        $store(a.as_mut_ptr().add(offset + i * $width).cast(), left[i]);
+                        $store(b.as_mut_ptr().add(offset + i * $width).cast(), right[i]);
+                    }
+                }
+            }
+            if short_tail {
+                let offset = a.len() - $width;
+                let mut left = $zero();
+                let mut right = $zero();
+                // SAFETY: the last vector ends at the checked chunk boundary.
+                // As above, both results are overwrites from immutable inputs.
+                unsafe {
+                    for (input, &(x, y)) in inputs.iter().zip(matrices.iter()) {
+                        let v = $load(input.as_ptr().add(start + offset).cast());
+                        left = $xor(left, $affine::<0>(v, $broadcast(x)));
+                        right = $xor(right, $affine::<0>(v, $broadcast(y)));
+                    }
+                    $store(a.as_mut_ptr().add(offset).cast(), left);
+                    $store(b.as_mut_ptr().add(offset).cast(), right);
+                }
+            }
+        }
+
         /// # Safety
         /// The CPU supports the declared ISA. There are 4..=32 equally sized
         /// inputs and the same number of coefficients; every input covers
@@ -127,6 +250,25 @@ macro_rules! dot_kernel {
         unsafe fn $name(row: &[u8], inputs: &[&[u8]], output: &mut [u8], start: usize) {
             if output.len() < $width {
                 return scalar_tail(row, inputs, output, start);
+            }
+            // A few vectors don't amortize the per-row term array. Accumulate
+            // directly and reuse the checked final-vector overwrite rule.
+            if output.len() < 4 * $width {
+                for offset in super::super::overwrite_offsets::<$width>(0, output.len()) {
+                    let mut sum = $zero();
+                    // SAFETY: every offset fits a full vector in this chunk.
+                    // Each input covers the chunk at start, and the destination
+                    // is overwritten only after all input terms have been read.
+                    unsafe {
+                        for (&c, input) in row.iter().zip(inputs) {
+                            let matrix = $broadcast(GFNI_MULTIPLY_MATRICES[c as usize]);
+                            let v = $load(input.as_ptr().add(start + offset).cast());
+                            sum = $xor(sum, $affine::<0>(v, matrix));
+                        }
+                        $store(output.as_mut_ptr().add(offset).cast(), sum);
+                    }
+                }
+                return;
             }
             // Fill from both ends in one pass. The two ranges cannot cross:
             // each input contributes at most one term. Unit terms only XOR,
@@ -198,7 +340,7 @@ macro_rules! dot_kernel {
             }
             let (groups, tail) = products.as_chunks::<4>();
             let (units, unit_tail) = copies.as_chunks::<4>();
-            for offset in super::overwrite_offsets::<$width>(batched, output.len()) {
+            for offset in super::super::overwrite_offsets::<$width>(batched, output.len()) {
                 let at = start + offset;
                 let mut a = $zero();
                 let mut b = $zero();
@@ -265,6 +407,7 @@ macro_rules! dot_kernel {
 
 dot_kernel!(
     dot_avx2,
+    pair_avx2,
     "gfni,avx2",
     32,
     _mm256_setzero_si256,
@@ -276,6 +419,7 @@ dot_kernel!(
 );
 dot_kernel!(
     dot_avx512,
+    pair_avx512,
     "gfni,avx512f,avx512bw",
     64,
     _mm512_setzero_si512,

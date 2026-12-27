@@ -84,8 +84,10 @@ pub(crate) fn rust_avx2_mul_slice_xor(c: u8, input: &[u8], out: &mut [u8]) {
 #[target_feature(enable = "avx2")]
 unsafe fn rust_avx2_mul_impl<const XOR: bool>(c: u8, input: &[u8], out: &mut [u8]) {
     use core::arch::x86_64::{
-        __m256i, _mm256_and_si256, _mm256_loadu_si256, _mm256_set1_epi8, _mm256_shuffle_epi8,
-        _mm256_srli_epi64, _mm256_storeu_si256, _mm256_xor_si256,
+        __m256i, _mm_and_si128, _mm_loadu_si128, _mm_shuffle_epi8, _mm_srli_epi64,
+        _mm_storeu_si128, _mm_xor_si128, _mm256_and_si256, _mm256_castsi256_si128,
+        _mm256_loadu_si256, _mm256_set1_epi8, _mm256_shuffle_epi8, _mm256_srli_epi64,
+        _mm256_storeu_si256, _mm256_xor_si256,
     };
 
     let (low_half, high_half) = super::load_table_halves(c);
@@ -93,18 +95,9 @@ unsafe fn rust_avx2_mul_impl<const XOR: bool>(c: u8, input: &[u8], out: &mut [u8
     let (low_tbl, high_tbl): (__m256i, __m256i) = unsafe { load_tables_avx2(low_half, high_half) };
     let nibble_mask: __m256i = _mm256_set1_epi8(0x0f);
 
-    // Round down to 32-byte boundary so all SIMD loads/stores are in-bounds.
-    let bytes_done = input.len() & !31usize;
-    let (simd_input, tail_input) = input.split_at(bytes_done);
-    let (simd_out, tail_out) = out.split_at_mut(bytes_done);
-
-    let (simd_input_chunks, []) = simd_input.as_chunks::<32>() else {
-        unreachable!("AVX2 input is split on a 32-byte boundary");
-    };
-    let (simd_out_chunks, []) = simd_out.as_chunks_mut::<32>() else {
-        unreachable!("AVX2 output is split on a 32-byte boundary");
-    };
-    for (input_chunk, out_chunk) in simd_input_chunks.iter().zip(simd_out_chunks.iter_mut()) {
+    let (inputs, tail_input) = input.as_chunks::<32>();
+    let (outputs, tail_out) = out[..input.len()].as_chunks_mut::<32>();
+    for (input_chunk, out_chunk) in inputs.iter().zip(outputs) {
         // SAFETY: `as_chunks::<32>()` yields exactly 32 valid bytes for this unaligned load.
         let input_vec = unsafe { _mm256_loadu_si256(input_chunk.as_ptr().cast()) };
         let low = _mm256_and_si256(input_vec, nibble_mask);
@@ -129,6 +122,31 @@ unsafe fn rust_avx2_mul_impl<const XOR: bool>(c: u8, input: &[u8], out: &mut [u8
         }
     }
 
+    if tail_input.is_empty() {
+        return;
+    }
+    // Each 128-bit lane already holds a complete pair of lookup tables.
+    // Process the half-vector once, even when accumulating into existing data.
+    let (blocks, tail_input) = tail_input.as_chunks::<16>();
+    let (destinations, tail_out) = tail_out.as_chunks_mut::<16>();
+    if let ([src], [dst]) = (blocks, destinations) {
+        let mask = _mm256_castsi256_si128(nibble_mask);
+        // SAFETY: both arrays contain 16 bytes. The loads and store are
+        // unaligned, and the dispatcher has already established AVX2.
+        unsafe {
+            let x = _mm_loadu_si128(src.as_ptr().cast());
+            let low = _mm_and_si128(x, mask);
+            let high = _mm_and_si128(_mm_srli_epi64::<4>(x), mask);
+            let mut product = _mm_xor_si128(
+                _mm_shuffle_epi8(_mm256_castsi256_si128(low_tbl), low),
+                _mm_shuffle_epi8(_mm256_castsi256_si128(high_tbl), high),
+            );
+            if XOR {
+                product = _mm_xor_si128(product, _mm_loadu_si128(dst.as_ptr().cast()));
+            }
+            _mm_storeu_si128(dst.as_mut_ptr().cast(), product);
+        }
+    }
     if XOR {
         super::super::scalar::mul_slice_xor_pure_rust(c, tail_input, tail_out);
     } else {

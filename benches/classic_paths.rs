@@ -58,7 +58,9 @@ fn progressive_parity(c: &mut Criterion) {
 fn classic_tail(c: &mut Criterion) {
     let codec = ReedSolomon::new(10, 4).unwrap();
     let mut group = c.benchmark_group("classic_tail");
-    for len in [31, 63, 64, 65, 511, 512, 513, 4095, 4096, 65536] {
+    for len in [
+        15, 16, 17, 31, 63, 64, 65, 255, 256, 257, 511, 512, 513, 4095, 4096, 4097, 65536, 65549,
+    ] {
         let mut shards = common::make_full_shards(common::BASE_SEED, 10, 4, len);
         codec.encode(&mut shards).unwrap();
         group.bench_function(format!("encode/{len}"), |b| {
@@ -67,6 +69,9 @@ fn classic_tail(c: &mut Criterion) {
         assert!(codec.verify(&shards).unwrap());
         let mut slots: Vec<_> = shards.iter().cloned().map(ShardSlot::new_present).collect();
         for losses in [1, 2] {
+            for slot in &mut slots[..losses] {
+                slot.as_inner_mut().fill(0xa5);
+            }
             let mut recover = || {
                 for slot in &mut slots[..losses] {
                     slot.mark_missing();

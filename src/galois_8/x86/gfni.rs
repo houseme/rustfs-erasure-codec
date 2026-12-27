@@ -155,31 +155,34 @@ unsafe fn rust_gfni_avx2_mul_impl<const XOR: bool>(c: u8, input: &[u8], out: &mu
     if tail_input.is_empty() {
         return;
     }
-    // GFNI also has a 128-bit form. Consume up to one half-vector without
-    // overlapping an earlier XOR or requiring AVX-512 byte masking.
-    let (tail_input, tail_out) = if tail_input.len() >= 16 {
-        let (src, rest) = tail_input.split_at(16);
-        let (dst, remaining) = tail_out.split_at_mut(16);
-        // SAFETY: both prefixes contain exactly 16 bytes and the dispatcher
-        // checked GFNI. The unaligned accesses stay within these prefixes.
+    if tail_input.len() >= 16 {
+        // For 16..31 bytes both windows are in bounds. Compute both sums
+        // from the original destination before writing either window, so
+        // overlapping bytes always receive exactly one XOR contribution.
+        let last = tail_input.len() - 16;
+        // SAFETY: equal-length remainders each span last + 16 bytes.
+        // All accesses are unaligned and GFNI was checked by the dispatcher.
         unsafe {
-            let x = _mm_loadu_si128(src.as_ptr().cast());
-            let product = _mm_gf2p8affine_epi64_epi8::<0>(x, _mm256_castsi256_si128(matrix));
-            let result = if XOR {
-                _mm_xor_si128(product, _mm_loadu_si128(dst.as_ptr().cast()))
-            } else {
-                product
+            let src = tail_input.as_ptr();
+            let dst = tail_out.as_mut_ptr();
+            let product = |i| {
+                let x = _mm_loadu_si128(src.add(i).cast());
+                let mut value = _mm_gf2p8affine_epi64_epi8::<0>(x, _mm256_castsi256_si128(matrix));
+                if XOR {
+                    value = _mm_xor_si128(value, _mm_loadu_si128(dst.add(i).cast()));
+                }
+                value
             };
-            _mm_storeu_si128(dst.as_mut_ptr().cast(), result);
+            let first = product(0);
+            if last != 0 {
+                _mm_storeu_si128(dst.add(last).cast(), product(last));
+            }
+            _mm_storeu_si128(dst.cast(), first);
         }
-        (rest, remaining)
-    } else {
-        (tail_input, tail_out)
-    };
-    if let [byte] = tail_input {
+    } else if let [byte] = tail_input {
         let product = super::super::mul(c, *byte);
         tail_out[0] = if XOR { tail_out[0] ^ product } else { product };
-    } else if !tail_input.is_empty() {
+    } else {
         scalar_tail::<XOR>(c, tail_input, tail_out);
     }
 }

@@ -510,6 +510,35 @@ impl<F: Field> ReedSolomon<F> {
                 return;
             }
         }
+        // These stable views have already been checked by the recovery plan.
+        // For one short output, borrow the row once and skip the chunk and
+        // output adapters. Larger rows retain the scheduled kernels.
+        #[cfg(rse_x86_avx512)]
+        if F::ORDER == 256
+            && let [output] = outputs
+            && output.len() <= super::CODE_SLICE_MIN_CHUNK_BYTES
+            && (!cfg!(feature = "experimental-pr1-kernels") || output.len() < 128)
+        {
+            #[cfg(feature = "std")]
+            self.runtime_profile_metrics.record_code_some(
+                false,
+                output.len(),
+                inputs.len(),
+                1,
+                output.len(),
+            );
+            let row = rows.row(0);
+            if output.len() == 64
+                && crate::galois_8::x86::avx512::try_recover_vector::<F>(row, inputs, output)
+            {
+                return;
+            }
+            F::mul_slice(row[0], inputs[0], output);
+            for (&coefficient, &input) in row[1..].iter().zip(&inputs[1..]) {
+                F::mul_slice_add(coefficient, input, output);
+            }
+            return;
+        }
         #[cfg(feature = "experimental-pr1-kernels")]
         self.code_reconstruction_slices(rows, inputs, outputs);
         #[cfg(not(feature = "experimental-pr1-kernels"))]

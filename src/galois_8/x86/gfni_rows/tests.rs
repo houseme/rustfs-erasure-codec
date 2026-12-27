@@ -9,14 +9,14 @@ fn compare(
     len: usize,
     shifted: bool,
     chunk: usize,
-    seed: u8,
+    sparse_seed: Option<u8>,
 ) {
     let input_start = usize::from(shifted);
     let output_start = if shifted { 3 } else { 0 };
     let data: Vec<Vec<u8>> = (0..n)
         .map(|j| {
             (0..len + input_start + 5)
-                .map(|i| (j * 73 + i * 109 + 17) as u8)
+                .map(|i| (j * 73 + i * 109 + i / 13 + 17) as u8)
                 .collect()
         })
         .collect();
@@ -27,10 +27,13 @@ fn compare(
     let rows: Vec<Vec<u8>> = (0..p)
         .map(|j| {
             (0..n)
-                .map(|i| match (i + j) % 4 {
-                    0 => 0,
-                    1 => 1,
-                    _ => seed.wrapping_add((i * 37 + j * 19) as u8),
+                .map(|i| match sparse_seed {
+                    None => (2 + (j * 37 + i * 53) % 254) as u8,
+                    Some(seed) => match (i + j) % 4 {
+                        0 => 0,
+                        1 => 1,
+                        _ => seed.wrapping_add((i * 37 + j * 19) as u8),
+                    },
                 })
                 .collect()
         })
@@ -99,11 +102,26 @@ fn native_gfni_rows_match_scalar_across_coefficients_groups_offsets_and_tails() 
             continue;
         }
         let kernel = SelectedRowKernel::from_backend(backend).unwrap();
+        for len in 1..=64 {
+            compare(kernel, 10, 4, len, true, len, Some(0x9a));
+            compare(kernel, 4, 2, len, true, len, None);
+        }
+        // Exercise paired dense rows, an unaligned full chunk and a short
+        // final chunk. Keep guard bytes on both sides of every destination.
+        for n in [4, 10, 32] {
+            for p in [2, 3, 4] {
+                for len in [
+                    255, 256, 257, 511, 512, 513, 4095, 4096, 4097, 8191, 8192, 8193, 16449,
+                ] {
+                    compare(kernel, n, p, len, true, 8191, None);
+                }
+            }
+        }
         for tail in 0..kernel.width {
             // Exercise both a short final chunk and a partial vector following
             // a full four-vector batch, with unaligned input and output views.
             let chunk = 4 * kernel.width + tail;
-            compare(kernel, 10, 4, chunk * 2 + tail, true, chunk, 0x9a);
+            compare(kernel, 10, 4, chunk * 2 + tail, true, chunk, Some(0x9a));
         }
         for n in [4, 5, 8, 10, 31, 32] {
             for p in [1, 4] {
@@ -112,14 +130,14 @@ fn native_gfni_rows_match_scalar_across_coefficients_groups_offsets_and_tails() 
                 ] {
                     for shifted in [false, true] {
                         for chunk in [97, 4096] {
-                            compare(kernel, n, p, len, shifted, chunk, 0x9a);
+                            compare(kernel, n, p, len, shifted, chunk, Some(0x9a));
                         }
                     }
                 }
             }
         }
         for c in 0..=u8::MAX {
-            compare(kernel, 4, 1, 257, true, 64, c);
+            compare(kernel, 4, 1, 257, true, 64, Some(c));
         }
         // Fill the complete 32-term plan with general coefficients, alongside
         // its all-zero and all-unit rows. 257 bytes spans a complete batch and
@@ -192,11 +210,13 @@ fn row_execution_rejects_complete_invalid_views_before_any_write() {
     }
     let kernel = SelectedRowKernel {
         code: overwrite,
+        pair: |_, _, _, _| panic!("invalid views dispatched"),
         width: 1,
     };
-    let input = [0x3c; 64];
-    let short = [0x3c; 63];
-    let rows = [[1; 4]; 2];
+    // Valid versions of these views would enter the dense pair kernel.
+    let input = [0x3c; PAIR_MIN_BYTES];
+    let short = &input[..PAIR_MIN_BYTES - 1];
+    let rows = [[2; 4]; 2];
     let rows: Vec<&[u8]> = rows.iter().map(|row| row.as_slice()).collect();
     for invalid in 0..7 {
         let mut rows = rows.clone();
@@ -208,7 +228,7 @@ fn row_execution_rejects_complete_invalid_views_before_any_write() {
         }
         let mut data = vec![&input[..]; 4];
         if invalid == 0 {
-            data[3] = &short;
+            data[3] = short;
         }
         if invalid == 1 {
             data.truncate(3);
@@ -216,12 +236,12 @@ fn row_execution_rejects_complete_invalid_views_before_any_write() {
         if invalid == 2 {
             data.resize(33, &input);
         }
-        let mut a = [0xa5; 64];
-        let mut b = [0xa5; 64];
+        let mut a = [0xa5; PAIR_MIN_BYTES];
+        let mut b = [0xa5; PAIR_MIN_BYTES];
         let mut outputs = [
             &mut a[..],
             if invalid == 3 {
-                &mut b[..63]
+                &mut b[..PAIR_MIN_BYTES - 1]
             } else {
                 &mut b[..]
             },
@@ -232,12 +252,12 @@ fn row_execution_rejects_complete_invalid_views_before_any_write() {
                     &rows,
                     &data,
                     &mut outputs,
-                    64,
-                    if invalid == 4 { 0 } else { 64 }
+                    PAIR_MIN_BYTES,
+                    if invalid == 4 { 0 } else { PAIR_MIN_BYTES }
                 )
                 .is_err()
         );
-        assert_eq!(a, [0xa5; 64]);
-        assert_eq!(b, [0xa5; 64]);
+        assert_eq!(a, [0xa5; PAIR_MIN_BYTES]);
+        assert_eq!(b, [0xa5; PAIR_MIN_BYTES]);
     }
 }
