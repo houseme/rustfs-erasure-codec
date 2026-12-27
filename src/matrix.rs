@@ -199,6 +199,7 @@ impl<F: Field> Matrix<F> {
         acc!(self, r, c) = val;
     }
 
+    #[cfg(test)]
     pub fn multiply(&self, rhs: &Matrix<F>) -> Result<Matrix<F>, Error> {
         if self.col_count != rhs.row_count {
             return Err(Error::IncompatibleDimensions);
@@ -220,10 +221,40 @@ impl<F: Field> Matrix<F> {
         Ok(result)
     }
 
-    /// Build a systematic Vandermonde product while retaining the inverse in
-    /// the right half of its augmented elimination workspace.
+    /// Multiply by the inverse of the top square, stored either alone or
+    /// in the right half of the augmented elimination workspace.
+    pub(crate) fn make_systematic(&mut self, inverse: &Self) {
+        let n = self.col_count;
+        debug_assert!(n > 0 && self.row_count >= n);
+        debug_assert_eq!(inverse.row_count, n);
+        let offset = inverse.col_count - n;
+        let byte_rows = F::as_gf8_slice(&[]).is_some();
+        let (top, parity) = self.data.split_at_mut(n * n);
+        // The top product is I. Borrow its first row as temporary storage
+        // so each parity row can be replaced in place, in coefficient order.
+        let input = &mut top[..n];
+        for output in parity.chunks_exact_mut(n) {
+            input.copy_from_slice(output);
+            output.fill(F::zero());
+            for (inner, &coefficient) in input.iter().enumerate() {
+                if coefficient != F::zero() {
+                    Self::add_scaled_slice(
+                        coefficient,
+                        &inverse.get_row(inner)[offset..],
+                        output,
+                        byte_rows,
+                    );
+                }
+            }
+        }
+        top.fill(F::zero());
+        for diagonal in top.iter_mut().step_by(n + 1) {
+            *diagonal = F::one();
+        }
+    }
+
     #[cfg(feature = "experimental-matrix-builder")]
-    pub(crate) fn systematic_from_vandermonde(&self) -> Result<Matrix<F>, Error> {
+    pub(crate) fn make_systematic_with_workspace(&mut self) -> Result<(), Error> {
         let n = self.col_count;
         if self.row_count < n {
             return Err(Error::IncompatibleDimensions);
@@ -235,23 +266,8 @@ impl<F: Field> Matrix<F> {
             acc!(work, row, n + row) = F::one();
         }
         work.gaussian_elim()?;
-        let mut result = Self::new(self.row_count, n);
-        let byte_rows = F::as_gf8_slice(&[]).is_some();
-        for row in 0..self.row_count {
-            let start = row * n;
-            let output = &mut result.data[start..start + n];
-            for (inner, &coefficient) in self.get_row(row).iter().enumerate() {
-                if coefficient != F::zero() {
-                    Self::add_scaled_slice(
-                        coefficient,
-                        &work.get_row(inner)[n..],
-                        output,
-                        byte_rows,
-                    );
-                }
-            }
-        }
-        Ok(result)
+        self.make_systematic(&work);
+        Ok(())
     }
 
     pub fn augment(&self, rhs: &Matrix<F>) -> Result<Matrix<F>, Error> {

@@ -2,8 +2,58 @@
 mod common;
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
-use rustfs_erasure_codec::{CodecOptions, galois_8::ReedSolomon};
+use rustfs_erasure_codec::{CodecOptions, galois_8::ReedSolomon, galois_16};
 use std::hint::black_box;
+
+fn classic_setup(c: &mut Criterion) {
+    let mut group = c.benchmark_group("classic_setup");
+    for (data, parity) in [(4, 2), (10, 4), (64, 8)] {
+        group.bench_function(format!("gf8/{data}x{parity}"), |b| {
+            b.iter(|| ReedSolomon::new(black_box(data), black_box(parity)).unwrap())
+        });
+        group.bench_function(format!("gf16/{data}x{parity}"), |b| {
+            b.iter(|| galois_16::ReedSolomon::new(black_box(data), black_box(parity)).unwrap())
+        });
+    }
+    group.finish();
+}
+
+fn progressive_parity(c: &mut Criterion) {
+    let mut group = c.benchmark_group("progressive_parity");
+    for (data, parity, losses) in [(10, 4, 1), (32, 16, 0), (64, 8, 2), (128, 8, 4)] {
+        let codec = ReedSolomon::new(data, parity).unwrap();
+        let mut shards = common::make_full_shards(common::BASE_SEED, data, parity, 65);
+        codec.encode(&mut shards).unwrap();
+        let total = data + parity;
+        let mask: Vec<_> = (0..total).map(|i| i >= losses).collect();
+        let inputs: Vec<_> = (losses..losses + data)
+            .step_by(8)
+            .map(|start| {
+                let mut input = vec![None; total];
+                for i in start..(start + 8).min(losses + data) {
+                    input[i] = Some(shards[i].clone());
+                }
+                input
+            })
+            .collect();
+        let mut dst = vec![None; total];
+        dst[total - 1] = Some(vec![0; 65]);
+        let mut recover = || {
+            dst[total - 1].as_mut().unwrap().fill(0);
+            for input in &inputs {
+                codec
+                    .decode_idx(black_box(&mut dst), Some(&mask), input)
+                    .unwrap();
+            }
+        };
+        group.bench_function(format!("{data}x{parity}/missing{losses}"), |b| {
+            b.iter(&mut recover)
+        });
+        recover();
+        assert_eq!(dst[total - 1].as_ref(), Some(&shards[total - 1]));
+    }
+    group.finish();
+}
 
 fn classic_paths(c: &mut Criterion) {
     for (data, parity, len) in [
@@ -91,5 +141,5 @@ fn classic_paths(c: &mut Criterion) {
     }
 }
 
-criterion_group!(benches, classic_paths);
+criterion_group!(benches, classic_paths, classic_setup, progressive_parity);
 criterion_main!(benches);

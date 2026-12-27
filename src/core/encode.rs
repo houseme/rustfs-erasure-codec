@@ -29,9 +29,6 @@ struct ShardChange<'a, E> {
 // several disjoint writes land in the same coding chunk.
 fn changed_range<E: PartialEq>(old: &[E], new: &[E]) -> Option<core::ops::Range<usize>> {
     const BLOCK: usize = 256;
-    if old == new {
-        return None;
-    }
     if old.len() <= BLOCK {
         return Some(0..old.len());
     }
@@ -373,9 +370,8 @@ impl<F: Field> ReedSolomon<F> {
             }
             rows.push(bytes);
         }
-        let Ok(mut views) = ByteShardViews::<[&[u8]; 32], [&mut [u8]; 4]>::prepare::<F, _, _>(
-            inputs, outputs, shard_len,
-        ) else {
+        let Ok(mut views) = ByteShardViews::<32, 4>::prepare::<F, _, _>(inputs, outputs, shard_len)
+        else {
             return false;
         };
         kernel
@@ -504,9 +500,8 @@ impl<F: Field> ReedSolomon<F> {
             }
             rows.push(bytes);
         }
-        let Ok(mut views) = ByteShardViews::<[&[u8]; 16], [&mut [u8]; 4]>::prepare::<F, _, _>(
-            inputs, outputs, shard_len,
-        ) else {
+        let Ok(mut views) = ByteShardViews::<16, 4>::prepare::<F, _, _>(inputs, outputs, shard_len)
+        else {
             return false;
         };
         kernel
@@ -866,10 +861,8 @@ impl<F: Field> ReedSolomon<F> {
             }
             rows.push(bytes);
         }
-        let mut views = ByteShardViews::<[&[u8]; 32], [&mut [u8]; 4]>::prepare::<F, _, _>(
-            data, parity, shard_len,
-        )
-        .ok()?;
+        let mut views =
+            ByteShardViews::<32, 4>::prepare::<F, _, _>(data, parity, shard_len).ok()?;
         let mut jobs = split_native_encode_jobs(&mut views.parity, shard_len, decision.jobs);
         let chunk_len = decision.chunk_len.max(1);
         let effective_chunk_len = chunk_len.min(jobs[0].outputs[0].len());
@@ -1065,11 +1058,27 @@ impl<F: Field> ReedSolomon<F> {
         Ok(())
     }
 
+    // A failed incremental write must be retryable. Check every actual destination
+    // before adding any contribution, then keep the same views across chunks.
+    #[inline]
+    fn collect_incremental_outputs<'a, U: AsMut<[F::Elem]>>(
+        parity: &'a mut [U],
+        len: usize,
+        outputs: &mut SmallVec<&'a mut [F::Elem], 64>,
+    ) -> Result<(), Error> {
+        outputs.extend(parity.iter_mut().map(AsMut::as_mut));
+        if outputs.iter().any(|output| output.len() != len) {
+            return Err(Error::IncorrectShardSize);
+        }
+        Ok(())
+    }
+
     /// Accumulate one indexed data shard into separate parity shards.
     ///
     /// Start with zeroed parity and supply each data index once, in any order.
     /// Every call adds its contribution, including index zero. Only Classic
-    /// codecs support this operation.
+    /// codecs support this operation. All writable parity lengths are checked
+    /// before the first write. Up to 64 destination views are kept inline.
     pub fn encode_idx<U: AsRef<[F::Elem]> + AsMut<[F::Elem]>>(
         &self,
         i_data: usize,
@@ -1081,7 +1090,16 @@ impl<F: Field> ReedSolomon<F> {
         }
         check_slice_index!(data => self, i_data);
         check_piece_count!(parity => self, parity);
-        check_slices!(multi => parity, single => data);
+        let shard_len = parity[0].as_ref().len();
+        if shard_len == 0 {
+            return Err(Error::EmptyShard);
+        }
+        if data.len() != shard_len || parity[1..].iter().any(|p| p.as_ref().len() != shard_len) {
+            return Err(Error::IncorrectShardSize);
+        }
+        let mut outputs = SmallVec::new();
+        Self::collect_incremental_outputs(parity, shard_len, &mut outputs)?;
+        let outputs = outputs.as_mut_slice();
 
         // Reuse each input chunk while it is hot across the parity rows.
         let rows = self.get_parity_rows();
@@ -1089,12 +1107,8 @@ impl<F: Field> ReedSolomon<F> {
         for (chunk, input) in data.chunks(chunk_len).enumerate() {
             let start = chunk * chunk_len;
             let end = start + input.len();
-            for (row, output) in parity.iter_mut().enumerate() {
-                F::mul_slice_add(
-                    rows.get_row(row)[i_data],
-                    input,
-                    &mut output.as_mut()[start..end],
-                );
+            for (row, output) in outputs.iter_mut().enumerate() {
+                F::mul_slice_add(rows.get_row(row)[i_data], input, &mut output[start..end]);
             }
         }
         Ok(())
@@ -1262,7 +1276,9 @@ impl<F: Field> ReedSolomon<F> {
     /// `old_data` contains the previous data shards; `new_data` contains `Some(new)` for
     /// changed shards and `None` for unchanged ones. Not supported for Leopard families.
     /// All shard counts and lengths are validated before modifying parity, even
-    /// when no shard changed. Delta scratch is bounded by the serial encoding
+    /// when no shard changed. Before applying changes, the writable parity
+    /// views are checked and retained across chunks, with up to 64 views inline.
+    /// Delta scratch is bounded by the serial encoding
     /// chunk size and reused across changed shards. In the general matrix path,
     /// identical chunks need no parity arithmetic. Equal leading and trailing
     /// blocks of 256 elements are skipped within changed chunks. Single-parity
@@ -1293,6 +1309,7 @@ impl<F: Field> ReedSolomon<F> {
         }
         // Keep the views we validate. A second AsRef call can expose a
         // different length, silently truncating a zipped delta computation.
+        let chunk_len = self.code_chunk_len(shard_len);
         let mut changes = SmallVec::<ShardChange<'_, F::Elem>, 16>::new();
         for (index, new) in new_data.iter().enumerate() {
             let Some(new) = new else { continue };
@@ -1301,37 +1318,44 @@ impl<F: Field> ReedSolomon<F> {
             if old.len() != shard_len || new.len() != shard_len {
                 return Err(Error::IncorrectShardSize);
             }
-            changes.push(ShardChange { index, old, new });
+            // Check single chunks here so a no-op needs no destination views.
+            // Larger shards are compared one chunk at a time below.
+            if shard_len != chunk_len || old != new {
+                changes.push(ShardChange { index, old, new });
+            }
         }
         if changes.is_empty() {
             return Ok(());
         }
 
+        let mut outputs = SmallVec::new();
+        Self::collect_incremental_outputs(parity, shard_len, &mut outputs)?;
+        let outputs = outputs.as_mut_slice();
         if self.fast_one_parity_enabled() {
-            let parity = parity[0].as_mut();
             for &ShardChange { old, new, .. } in &changes {
-                for ((dst, old_byte), new_byte) in parity.iter_mut().zip(old).zip(new) {
+                for ((dst, old_byte), new_byte) in outputs[0].iter_mut().zip(old).zip(new) {
                     *dst = F::add(*dst, F::add(*old_byte, *new_byte));
                 }
             }
             return Ok(());
         }
 
-        let matrix = self.encoding_format().matrix();
-        let chunk_len = self.code_chunk_len(shard_len);
-        // Keep the inline scratch in a separate frame and limit its element
-        // size so custom fields and larger shards retain the existing path.
-        #[cfg(feature = "experimental-small-update")]
+        // A single changed block needs neither chunk iteration nor trimming.
+        // Keep the optional inline scratch in a separate, size-bounded frame.
         if shard_len <= 256 && core::mem::size_of::<F::Elem>() <= 3 {
-            self.update_small_delta(&changes, parity);
+            self.update_small_delta(&changes, outputs);
             return Ok(());
         }
+        let matrix = self.encoding_format().matrix();
         let mut delta = Vec::new();
 
         for &ShardChange { index, old, new } in &changes {
             for (chunk_index, (old, new)) in
                 old.chunks(chunk_len).zip(new.chunks(chunk_len)).enumerate()
             {
+                if shard_len != chunk_len && old == new {
+                    continue;
+                }
                 let Some(range) = changed_range(old, new) else {
                     continue;
                 };
@@ -1343,9 +1367,9 @@ impl<F: Field> ReedSolomon<F> {
                 delta.reserve_exact(old.len());
                 delta.extend(old.iter().zip(new).map(|(&old, &new)| F::add(old, new)));
                 let end = start + delta.len();
-                for (row, output) in parity.iter_mut().enumerate() {
+                for (row, output) in outputs.iter_mut().enumerate() {
                     let coefficient = matrix.get(self.data_shard_count() + row, index);
-                    F::mul_slice_add(coefficient, &delta, &mut output.as_mut()[start..end]);
+                    F::mul_slice_add(coefficient, &delta, &mut output[start..end]);
                 }
             }
         }
@@ -1353,24 +1377,24 @@ impl<F: Field> ReedSolomon<F> {
         Ok(())
     }
 
-    #[cfg(feature = "experimental-small-update")]
     #[inline(never)]
-    fn update_small_delta<U>(&self, changes: &[ShardChange<'_, F::Elem>], parity: &mut [U])
-    where
-        U: AsMut<[F::Elem]>,
-    {
+    fn update_small_delta(
+        &self,
+        changes: &[ShardChange<'_, F::Elem>],
+        parity: &mut [&mut [F::Elem]],
+    ) {
         let matrix = self.encoding_format().matrix();
+        #[cfg(feature = "experimental-small-update")]
         let mut delta: SmallVec<F::Elem, 256> = SmallVec::new();
+        #[cfg(not(feature = "experimental-small-update"))]
+        let mut delta = Vec::with_capacity(changes[0].old.len());
 
         for &ShardChange { index, old, new } in changes {
-            if old == new {
-                continue;
-            }
             delta.clear();
             delta.extend(old.iter().zip(new).map(|(&old, &new)| F::add(old, new)));
             for (row, output) in parity.iter_mut().enumerate() {
                 let coefficient = matrix.get(self.data_shard_count() + row, index);
-                F::mul_slice_add(coefficient, &delta, output.as_mut());
+                F::mul_slice_add(coefficient, &delta, output);
             }
         }
     }

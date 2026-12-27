@@ -19,8 +19,6 @@ pub(crate) struct CompactDecodeMatrix<F: Field> {
     data_shards: usize,
     missing: SmallVec<usize, 4>,
     coefficients: Vec<F::Elem>,
-    zero: F::Elem,
-    one: F::Elem,
 }
 
 impl<F: Field> Clone for DecodeMatrix<F> {
@@ -51,8 +49,6 @@ impl<F: Field> DecodeMatrix<F> {
             data_shards,
             missing: SmallVec::from(missing),
             coefficients,
-            zero: F::zero(),
-            one: F::one(),
         }))
     }
 
@@ -72,9 +68,39 @@ impl<F: Field> DecodeMatrix<F> {
         }
     }
 
+    /// Project a parity equation onto all selected inputs or one progressive batch.
+    /// Surviving data contributes its original coefficient directly. Only missing
+    /// data needs substitution, with one compact-row lookup per missing shard.
+    pub(crate) fn compose_parity_row(
+        &self,
+        parity: &[F::Elem],
+        selected: &[usize],
+        missing_data: &[usize],
+        columns: impl Iterator<Item = usize> + Clone,
+    ) -> SmallVec<F::Elem, 32> {
+        let mut row: SmallVec<_, 32> = columns
+            .clone()
+            .map(|column| {
+                parity
+                    .get(selected[column])
+                    .copied()
+                    .unwrap_or_else(F::zero)
+            })
+            .collect();
+        for &data in missing_data {
+            let coefficients = self.missing_row(data);
+            let scale = parity[data];
+            for (value, column) in row.iter_mut().zip(columns.clone()) {
+                *value = F::add(*value, F::mul(scale, coefficients[column]));
+            }
+        }
+        row
+    }
+
     /// Read any logical row, including a surviving systematic data row.
     /// All selected systematic inputs precede selected parity inputs, so a
     /// survivor's unit column is its index minus earlier missing data rows.
+    #[cfg(test)]
     pub(crate) fn get(&self, data_index: usize, input_column: usize) -> F::Elem {
         match self {
             Self::Dense(matrix) => matrix.get(data_index, input_column),
@@ -84,9 +110,9 @@ impl<F: Field> DecodeMatrix<F> {
                     Ok(row) => matrix.coefficients[row * matrix.data_shards + input_column],
                     Err(earlier_missing) => {
                         if input_column == data_index - earlier_missing {
-                            matrix.one
+                            F::one()
                         } else {
-                            matrix.zero
+                            F::zero()
                         }
                     }
                 }

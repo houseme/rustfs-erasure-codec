@@ -1,4 +1,3 @@
-#![cfg(feature = "experimental-matrix-builder")]
 use rustfs_erasure_codec::{Field, ReedSolomon, galois_8, galois_16};
 
 struct ThreeByteField;
@@ -33,12 +32,15 @@ impl Field for ThreeByteField {
     }
 }
 
+#[cfg(feature = "experimental-matrix-builder")]
 struct OptInThreeByteField;
+#[cfg(feature = "experimental-matrix-builder")]
 impl OptInThreeByteField {
     fn wrap(v: u8) -> [u8; 3] {
         [v, v.rotate_left(1), v.rotate_left(3)]
     }
 }
+#[cfg(feature = "experimental-matrix-builder")]
 impl Field for OptInThreeByteField {
     const ORDER: usize = 256;
     type Elem = [u8; 3];
@@ -113,7 +115,7 @@ fn reference<F: Field>(data: usize, parity: usize) -> Vec<Vec<F::Elem>> {
 }
 
 fn check<F: Field>() {
-    for data in [16, 22, 23, 24, 32, 64] {
+    for data in [1, 4, 10, 16, 22, 23, 24, 32, 33, 64] {
         for parity in [2, 16] {
             let expected = reference::<F>(data, parity);
             let codec = ReedSolomon::<F>::new(data, parity).unwrap();
@@ -130,14 +132,30 @@ fn check<F: Field>() {
 
 #[test]
 fn vandermonde_rows_match_independent_scalar_reference_across_the_inline_boundary() {
-    assert!(galois_8::Field::supports_matrix_workspace_reuse());
-    assert!(galois_16::Field::supports_matrix_workspace_reuse());
-    assert!(!ThreeByteField::supports_matrix_workspace_reuse());
-    assert!(OptInThreeByteField::supports_matrix_workspace_reuse());
     check::<galois_8::Field>();
     check::<galois_16::Field>();
     check::<ThreeByteField>();
-    check::<OptInThreeByteField>();
+    #[cfg(feature = "experimental-matrix-builder")]
+    {
+        assert!(galois_8::Field::supports_matrix_workspace_reuse());
+        assert!(galois_16::Field::supports_matrix_workspace_reuse());
+        assert!(!ThreeByteField::supports_matrix_workspace_reuse());
+        assert!(OptInThreeByteField::supports_matrix_workspace_reuse());
+        check::<OptInThreeByteField>();
+    }
+}
+
+#[test]
+fn tower_vandermonde_matches_full_product_across_the_gf8_subfield_boundary() {
+    // Rows 255 and 256 use [0, 255] and [1, 0] as evaluation points.
+    let codec = galois_16::ReedSolomon::new(4, 255).unwrap();
+    let expected = reference::<galois_16::Field>(4, 255);
+    for (index, row) in expected.iter().enumerate() {
+        assert_eq!(
+            codec.encoding_format().matrix_row(index),
+            Some(row.as_slice())
+        );
+    }
 }
 
 // Deliberately violates nth() uniqueness to exercise the singular-matrix
@@ -146,6 +164,7 @@ struct SingularField;
 impl Field for SingularField {
     const ORDER: usize = 256;
     type Elem = u8;
+    #[cfg(feature = "experimental-matrix-builder")]
     fn supports_matrix_workspace_reuse() -> bool {
         true
     }

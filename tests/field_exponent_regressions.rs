@@ -59,6 +59,7 @@ fn gf8_full_usize_exponents_match_polynomial_reference() {
             let expected = reference_power(a, n, 1, polynomial_mul8);
             assert_eq!(galois_8::exp(a, n), expected, "base={a}, exponent={n}");
             assert_eq!(galois_8::Field::exp(a, n), expected);
+            assert_eq!(galois_16::Field::exp([0, a], n), [0, expected]);
         }
     }
 }

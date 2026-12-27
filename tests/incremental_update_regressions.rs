@@ -377,8 +377,8 @@ fn no_changes_allocate_nothing_and_tower_delta_storage_is_bounded() {
 }
 
 #[test]
-fn wide_parity_updates_do_not_allocate_row_metadata() {
-    for parity_count in [32, 33] {
+fn parity_updates_keep_up_to_64_destination_views_inline() {
+    for parity_count in [32, 33, 64] {
         let codec = rustfs_erasure_codec::galois_8::ReedSolomon::new(4, parity_count).unwrap();
         let original = data::<rustfs_erasure_codec::galois_8::Field>(4, 65);
         let mut changed = original.clone();
@@ -450,6 +450,67 @@ fn complete_validation_precedes_empty_update_and_any_parity_write() {
             codec.update(&refs, &none, &mut parity),
             Err(Error::UnsupportedCodecFamily)
         );
+    }
+}
+
+#[test]
+fn incremental_writes_validate_and_reuse_the_actual_parity_views() {
+    struct Output {
+        bytes: Vec<u8>,
+        valid_once: bool,
+    }
+    impl AsRef<[u8]> for Output {
+        fn as_ref(&self) -> &[u8] {
+            &self.bytes
+        }
+    }
+    impl AsMut<[u8]> for Output {
+        fn as_mut(&mut self) -> &mut [u8] {
+            if std::mem::take(&mut self.valid_once) {
+                &mut self.bytes
+            } else {
+                &mut self.bytes[..1]
+            }
+        }
+    }
+
+    for (fast, count) in [(false, 2), (true, 1), (false, 65)] {
+        let codec = rustfs_erasure_codec::galois_8::ReedSolomon::with_options(
+            2,
+            count,
+            CodecOptions::builder().fast_one_parity(fast).build(),
+        )
+        .unwrap();
+        for len in [65, 65_537] {
+            let zero = vec![0u8; len];
+            let input = vec![0xa5; len];
+            let mut expected = vec![zero.clone(); count];
+            codec.encode_sep(&[&zero, &input], &mut expected).unwrap();
+            for indexed in [false, true] {
+                let mut outputs: Vec<_> = (0..count)
+                    .map(|i| Output {
+                        bytes: zero.clone(),
+                        valid_once: i + 1 < count,
+                    })
+                    .collect();
+                let apply = |outputs: &mut [Output]| {
+                    if indexed {
+                        codec.encode_idx(1, &input, outputs)
+                    } else {
+                        codec.update(&[&zero, &zero], &[None, Some(&input)], outputs)
+                    }
+                };
+                assert_eq!(apply(&mut outputs), Err(Error::IncorrectShardSize));
+                for output in &mut outputs {
+                    assert_eq!(output.bytes, zero);
+                    output.valid_once = true;
+                }
+                apply(&mut outputs).unwrap();
+                for (output, reference) in outputs.iter().zip(&expected) {
+                    assert_eq!(&output.bytes, reference);
+                }
+            }
+        }
     }
 }
 

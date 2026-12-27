@@ -68,24 +68,24 @@ impl<F: Field> ReedSolomon<F> {
         data_shards: usize,
         total_shards: usize,
     ) -> Result<Matrix<F>, Error> {
-        let vandermonde = Matrix::vandermonde(total_shards, data_shards);
+        let mut vandermonde = Matrix::vandermonde(total_shards, data_shards);
 
         #[cfg(feature = "experimental-matrix-builder")]
         if core::mem::size_of::<F::Elem>() != 0
             && F::supports_matrix_workspace_reuse()
             && data_shards.saturating_mul(data_shards) > 512
         {
-            return vandermonde
-                .systematic_from_vandermonde()
-                .map_err(|_| Error::InvalidCustomMatrix);
+            vandermonde
+                .make_systematic_with_workspace()
+                .map_err(|_| Error::InvalidCustomMatrix)?;
+            return Ok(vandermonde);
         }
 
         let top = vandermonde.sub_matrix(0, 0, data_shards, data_shards);
         let top_inverted = top.invert().map_err(|_| Error::InvalidCustomMatrix)?;
 
-        vandermonde
-            .multiply(&top_inverted)
-            .map_err(|_| Error::InvalidCustomMatrix)
+        vandermonde.make_systematic(&top_inverted);
+        Ok(vandermonde)
     }
 
     pub(crate) fn build_cauchy_matrix(

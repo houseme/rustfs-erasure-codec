@@ -628,13 +628,12 @@ impl Element {
     }
 
     fn exp(self, n: usize) -> Element {
-        if n == 0 {
-            Element::constant(1)
-        } else if self == Element::zero() {
-            Element::zero()
+        // Constants stay in the GF8 subfield, including the first 256
+        // Vandermonde evaluation points. GF8 also defines zero to zero as one.
+        if self.0[0] == 0 {
+            Element::constant(galois_8::exp(self.0[1], n))
         } else {
-            // Nonzero elements form a group of order 65535. Reduce only after
-            // the zero check, so zero to a positive multiple of the period is zero.
+            // The remaining elements are nonzero and have order dividing 65535.
             let n = n % (<Field as crate::Field>::ORDER - 1);
             if n == 0 {
                 return Element::constant(1);

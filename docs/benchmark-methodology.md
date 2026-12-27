@@ -286,6 +286,7 @@ sooner, with no inference about unrelated API paths or fleet throughput.
 ```bash
 cargo bench --locked --features simd-accel --bench classic_paths -- --test
 cargo bench --locked --features simd-accel --bench classic_paths -- 'classic_update/4x2/65536'
+cargo bench --locked --features simd-accel --bench classic_paths -- '^(classic_setup|progressive_parity)/'
 cargo test --locked --test codec_stress
 RSE_STRESS_ROUNDS=128 cargo test --locked --release --features "simd-accel benchmark-metrics" \
   --test codec_stress sustained_codec_stress -- --ignored --nocapture
@@ -298,6 +299,14 @@ latency. Update alternates forward and reverse changes in the same parity
 storage. Input generation, full reference encoding and result checks are
 outside the timed loop. Use identical harnesses for both revisions, prebuild
 the binaries and check both repeat drifts before attributing a timing change.
+
+`classic_setup` measures construction and drop of default Vandermonde codecs
+for GF8 and tower GF16. `progressive_parity` measures GF8 recovery of one
+65-byte parity shard, including clearing its destination and applying all
+batches of up to eight selected inputs. The mask excludes the first indicated
+number of data shards and selects all later shards. Only the first `k` selected
+shards contribute. The benchmark keeps the codec and input buffers across
+iterations and compares the result with the original encoded parity.
 
 `codec_stress` shares codecs across callers and reuses a separate verification
 workspace per worker. The regular test exercises short inputs. The ignored

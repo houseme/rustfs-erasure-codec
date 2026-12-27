@@ -1,5 +1,3 @@
-#![cfg(feature = "experimental-matrix-builder")]
-
 use rustfs_erasure_codec::{CodecOptions, Field, MatrixMode, ReedSolomon};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
@@ -112,6 +110,7 @@ impl OptInThreeByteField {
 impl Field for OptInThreeByteField {
     const ORDER: usize = 256;
     type Elem = [u8; 3];
+    #[cfg(feature = "experimental-matrix-builder")]
     fn supports_matrix_workspace_reuse() -> bool {
         true
     }
@@ -180,7 +179,19 @@ fn check<F: Field>(field: &str) {
                     let (_, control) = counted(|| {
                         ReedSolomon::<F>::with_options(data_count, parity_count, options).unwrap()
                     });
-                    let extra = if field == "custom3" { 4 } else { 2 };
+                    // The 48x32 generator spills in either configuration.
+                    // Only the 32x64 elimination workspace always spills. The
+                    // two 32x32 matrices spill with the smaller inline limit
+                    // when the field uses the ordinary inversion path.
+                    #[cfg(feature = "experimental-matrix-builder")]
+                    let reuse = F::supports_matrix_workspace_reuse();
+                    #[cfg(not(feature = "experimental-matrix-builder"))]
+                    let reuse = false;
+                    let extra = if cfg!(feature = "experimental-matrix-inline512") && !reuse {
+                        3
+                    } else {
+                        1
+                    };
                     assert!(
                         requests.calls <= control.calls + extra,
                         "{field}: {requests:?} control={control:?}"

@@ -658,7 +658,6 @@ impl crate::ReedSolomon<super::Field> {
     /// In merge mode, the two lists must have the same length.
     /// Only Classic codecs support this operation.
     #[cfg(feature = "std")]
-    #[allow(clippy::needless_range_loop)]
     pub fn decode_idx(
         &self,
         dst: &mut [Option<Vec<u8>>],
@@ -683,23 +682,25 @@ impl crate::ReedSolomon<super::Field> {
                 return Err(crate::Error::InvalidShardFlags);
             }
 
-            let mut valid_indices =
-                smallvec::SmallVec::<usize, 32>::with_capacity(self.data_shard_count());
-            let mut invalid_indices =
-                smallvec::SmallVec::<usize, 32>::with_capacity(self.parity_shard_count());
-
+            // Only erasures before the kth selected shard affect the inverse.
+            // Still validate the entire batch, including unselected suffix lengths.
+            let data_count = self.data_shard_count();
+            let mut valid_indices = smallvec::SmallVec::<usize, 32>::with_capacity(data_count);
+            let mut invalid_indices = smallvec::SmallVec::<usize, 32>::new();
             for (idx, expected) in expect_input.iter().copied().enumerate() {
                 if expected {
                     valid_indices.push(idx);
+                    if valid_indices.len() == data_count {
+                        break;
+                    }
                 } else {
                     invalid_indices.push(idx);
                 }
             }
 
-            if valid_indices.len() < self.data_shard_count() {
+            if valid_indices.len() < data_count {
                 return Err(crate::Error::TooFewShardsPresent);
             }
-            valid_indices.truncate(self.data_shard_count());
 
             let shard_len = input
                 .iter()
@@ -746,27 +747,39 @@ impl crate::ReedSolomon<super::Field> {
                 return Ok(());
             }
 
-            let data_decode_matrix =
-                self.get_data_decode_matrix(&valid_indices, &invalid_indices)?;
-            let parity_rows = self.get_parity_rows();
+            let missing_count = invalid_indices.partition_point(|&i| i < data_count);
+            let missing_data = &invalid_indices[..missing_count];
+            let inverse = if missing_data.is_empty() {
+                None
+            } else {
+                Some(self.get_data_decode_matrix(&valid_indices, &invalid_indices)?)
+            };
+            let matrix = self.encoding_format().matrix();
             let mut reduced_rows: smallvec::SmallVec<smallvec::SmallVec<u8, 32>, 32> =
                 smallvec::SmallVec::with_capacity(output_indices.len());
             for &idx in &output_indices {
-                let mut row = smallvec::SmallVec::<u8, 32>::with_capacity(input_positions.len());
-                if idx < self.data_shard_count() {
-                    for &col in &input_positions {
-                        row.push(data_decode_matrix.get(idx, col));
+                let columns = input_positions.iter().copied();
+                let row = match &inverse {
+                    // With all systematic inputs selected the inverse is the identity.
+                    None => {
+                        let encoding = matrix.get_row(idx);
+                        columns.map(|col| encoding[col]).collect()
                     }
-                } else {
-                    let parity_row = parity_rows.get_row(idx - self.data_shard_count());
-                    for &col in &input_positions {
-                        let mut acc = 0u8;
-                        for i in 0..self.data_shard_count() {
-                            acc ^= super::mul(parity_row[i], data_decode_matrix.get(i, col));
-                        }
-                        row.push(acc);
+                    // A selected destination receives just its own contribution.
+                    Some(_) if expect_input[idx] && idx <= valid_indices[data_count - 1] => columns
+                        .map(|col| u8::from(valid_indices[col] == idx))
+                        .collect(),
+                    Some(inverse) if idx < data_count => {
+                        let coefficients = inverse.missing_row(idx);
+                        columns.map(|col| coefficients[col]).collect()
                     }
-                }
+                    Some(inverse) => inverse.compose_parity_row(
+                        matrix.get_row(idx),
+                        &valid_indices,
+                        missing_data,
+                        columns,
+                    ),
+                };
                 reduced_rows.push(row);
             }
 

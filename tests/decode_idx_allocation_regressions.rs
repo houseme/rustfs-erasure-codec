@@ -1,6 +1,6 @@
 #![cfg(feature = "std")]
 
-use rustfs_erasure_codec::{Error, galois_8::ReedSolomon};
+use rustfs_erasure_codec::{CodecOptions, Error, MatrixMode, galois_8::ReedSolomon};
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -47,6 +47,104 @@ unsafe impl GlobalAlloc for CountingAllocator {
 
 #[global_allocator]
 static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+#[test]
+fn progressive_contributions_match_full_reconstruction_for_every_small_mask() {
+    for mode in [
+        MatrixMode::Vandermonde,
+        MatrixMode::Cauchy,
+        MatrixMode::JerasureLike,
+    ] {
+        let codec =
+            ReedSolomon::with_options(3, 3, CodecOptions::builder().matrix_mode(mode).build())
+                .unwrap();
+        for bits in 0u8..64 {
+            if bits.count_ones() < 3 {
+                continue;
+            }
+            let mask: [bool; 6] = std::array::from_fn(|i| bits & (1 << i) != 0);
+            let selected: Vec<_> = (0..6).filter(|&i| mask[i]).take(3).collect();
+            for source in (0..6).filter(|&i| mask[i]) {
+                let mut input = vec![None; 6];
+                input[source] = Some((0..65).map(|i| (i * 13 + source * 17) as u8).collect());
+                // Isolate this column by zeroing all other selected inputs.
+                // An extra source after the first three must contribute nothing.
+                let mut expected = vec![None; 6];
+                for &i in &selected {
+                    expected[i] = Some(input[i].clone().unwrap_or_else(|| vec![0; 65]));
+                }
+                codec.reconstruct(&mut expected).unwrap();
+                let mut actual = vec![Some(vec![0; 65]); 6];
+                codec.decode_idx(&mut actual, Some(&mask), &input).unwrap();
+                assert_eq!(actual, expected, "{mode:?} mask={mask:?} source={source}");
+            }
+        }
+    }
+}
+
+#[test]
+fn singular_progressive_batch_does_not_publish_selected_or_recovered_outputs() {
+    let codec = ReedSolomon::with_custom_matrix(
+        2,
+        3,
+        &[vec![1, 1], vec![1, 1], vec![1, 2]],
+        CodecOptions::default(),
+    )
+    .unwrap();
+    let input = [None, None, Some(vec![7; 65]), None, None];
+    let mut dst = vec![Some(vec![0xa5; 65]); 5];
+    let before = dst.clone();
+    assert_eq!(
+        codec.decode_idx(&mut dst, Some(&[false, false, true, true, true]), &input),
+        Err(Error::InvalidCustomMatrix)
+    );
+    assert_eq!(dst, before);
+}
+
+#[test]
+fn all_data_selected_needs_no_inverse_or_extra_mask_storage() {
+    let codec = ReedSolomon::new(32, 96).unwrap();
+    let mut shards: Vec<Vec<u8>> = (0..128)
+        .map(|i| (0..65).map(|j| (i * 31 + j * 19) as u8).collect())
+        .collect();
+    codec.encode(&mut shards).unwrap();
+    let mut input = vec![None; 128];
+    // Extra selected inputs must be validated but never contribute.
+    input[127] = Some(vec![0xff; 65]);
+    let mut dst = vec![None; 128];
+    for i in [0, 31, 32, 127] {
+        dst[i] = Some(vec![0; 65]);
+    }
+    for batch in [0..16, 16..32] {
+        input[..32].fill(None);
+        for i in batch {
+            input[i] = Some(shards[i].clone());
+        }
+        ALLOCATIONS.with(|count| count.set(Some(0)));
+        let result = codec.decode_idx(&mut dst, Some(&[true; 128]), &input);
+        let allocations = ALLOCATIONS.with(|count| count.replace(None).unwrap());
+        result.unwrap();
+        assert_eq!(allocations, 0);
+    }
+    assert_eq!(codec.reconstruction_cache_memory().entries, 0);
+    for i in [0, 31, 32, 127] {
+        assert_eq!(dst[i].as_ref(), Some(&shards[i]));
+    }
+
+    let before = dst.clone();
+    input[127].as_mut().unwrap().pop();
+    assert_eq!(
+        codec.decode_idx(&mut dst, Some(&[true; 128]), &input),
+        Err(Error::IncorrectShardSize)
+    );
+    let mut mask = [true; 128];
+    mask[127] = false;
+    assert_eq!(
+        codec.decode_idx(&mut dst, Some(&mask), &input),
+        Err(Error::InvalidShardFlags)
+    );
+    assert_eq!(dst, before);
+}
 
 #[test]
 fn warmed_progressive_decode_keeps_small_metadata_inline_above_32_total_shards() {
