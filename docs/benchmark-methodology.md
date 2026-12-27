@@ -354,6 +354,12 @@ Repeat `classic_tail/encode4x2` with `simd-accel` and each of
 widths finish on a full vector. One byte more requires a final overlapping
 store. Compare these boundaries in both a shared process and independent
 executables, and keep the results separate.
+For GFNI + AVX-512, include 319/320/321, 383/384/385, 447/448/449 and
+511/512/513 to check the last four vector boundaries and the fallback.
+For table AVX-512, compare masked rows at 32 and 63 bytes with 64 bytes.
+For table AVX2, repeat 32, 65, 96 and 128 bytes at different stack offsets.
+Measure the full in-place encode separately from the kernel because the
+former includes length checks for all six shards.
 
 `codec_stress` shares codecs across callers and reuses a separate verification
 workspace per worker. The regular test exercises short inputs. The ignored

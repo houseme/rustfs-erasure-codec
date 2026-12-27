@@ -1157,10 +1157,16 @@ impl<F: Field> ReedSolomon<F> {
         if shard_len == 0 {
             return Err(Error::EmptyShard);
         }
-        if slices[1..]
-            .iter()
-            .any(|shard| shard.as_ref().len() != shard_len)
-        {
+        let rest = &slices[1..];
+        let mismatch = |shard: &T| shard.as_ref().len() != shard_len;
+        // A fixed trip count lets LLVM unroll the five remaining checks for
+        // 4+2 stripes. Keep the same read order and stop at the first error.
+        let invalid = if let Ok(five) = <&[T; 5]>::try_from(rest) {
+            five.iter().any(mismatch)
+        } else {
+            rest.iter().any(mismatch)
+        };
+        if invalid {
             return Err(Error::IncorrectShardSize);
         }
         if self.is_leopard_family() {

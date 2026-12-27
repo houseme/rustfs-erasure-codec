@@ -149,7 +149,10 @@ macro_rules! table_four_two {
                 }
             }
             let len = a.len();
-            for offset in super::overwrite_offsets::<$width>(0, len.max($width)) {
+            // A masked AVX-512 row shorter than one vector finishes at zero.
+            let last = len.saturating_sub($width);
+            let mut offset = 0;
+            loop {
                 let mut sums = [$zero(); 2];
                 // SAFETY: a sub-vector AVX-512 stripe uses offset zero with
                 // exactly len active lanes. All other windows fit in every
@@ -167,6 +170,10 @@ macro_rules! table_four_two {
                     table_four_two!(store $width, a.as_mut_ptr().add(offset), len, sums[0]);
                     table_four_two!(store $width, b.as_mut_ptr().add(offset), len, sums[1]);
                 }
+                if offset == last {
+                    break;
+                }
+                offset = (offset + $width).min(last);
             }
         }
     };

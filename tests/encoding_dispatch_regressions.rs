@@ -61,6 +61,22 @@ fn in_place_encoding_checks_the_output_layout_once_before_writing() {
     }
 }
 
+#[test]
+fn in_place_length_checks_reject_each_bad_shard_before_writing() {
+    for data_count in [3, 4, 5] {
+        let codec = galois_8::ReedSolomon::new(data_count, 2).unwrap();
+        for len in [32, 63, 65, 96, 511, 512] {
+            for bad in 0..data_count + 2 {
+                let mut shards = data_shards(data_count + 2, len);
+                shards[bad].pop();
+                let before = shards.clone();
+                assert_eq!(codec.encode(&mut shards), Err(Error::IncorrectShardSize));
+                assert_eq!(shards, before, "data={data_count} len={len} bad={bad}");
+            }
+        }
+    }
+}
+
 // Each failure is a safe Field implementation. Classic must finish preparation
 // before any kernel write, then use ordinary field arithmetic on the original
 // elements when a native view is missing or inconsistent.
