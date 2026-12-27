@@ -303,6 +303,15 @@ macro_rules! dot_kernel {
                     }
                 }
             };
+            // One or two AVX2 windows need no loop. At exactly 32 bytes
+            // the final window is also the first, so write it only once.
+            if $width == 32 && len <= 64 {
+                if last != 0 {
+                    encode(0);
+                }
+                encode(last);
+                return;
+            }
             let mut offset = 0;
             if $width == 64 {
                 // Keep the AVX-512 loop stride constant. Only the final
@@ -428,6 +437,11 @@ macro_rules! dot_kernel {
             if EIGHT_VECTORS {
                 debug_assert_eq!(output.len().div_ceil($width), DIRECT_VECTORS);
                 return direct!(DIRECT_VECTORS);
+            }
+            // A 64-byte recovery row is exactly one AVX-512 vector.
+            // Skip the vector-count dispatch and keep the checked stores.
+            if $width == 64 && output.len() == 64 {
+                return direct!(1);
             }
             match output.len().div_ceil($width) {
                 1 => direct!(1),

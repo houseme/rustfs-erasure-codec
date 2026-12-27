@@ -338,6 +338,11 @@ For table AVX-512, use `RSE_BACKEND_OVERRIDE=rust-avx512` and repeat
 the 10+4 single- and double-loss cases at 63, 64 and 65 bytes. Only the
 64-byte case fits exactly one unmasked AVX-512 vector. Confirm the
 selected backend before comparing the two orders.
+Repeat with `rust-gfni-avx512` to check the single-vector recovery path.
+For `rust-gfni-avx2`, compare 4+2 encoding at 32/33 and 63/64/65 bytes
+to cover the one-window, overlapping, adjacent and loop cases. Retain
+the original baseline executable as well as a rebuild when investigating
+differences between separate executables and a shared process.
 Force the AVX2 and AVX-512 table backends separately. Check 63/64/65 and
 255/256/257 around the short table row path for recovery and multi-output
 encoding with 5 to 32 inputs. It accumulates an entire row before writing

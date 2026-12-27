@@ -219,11 +219,15 @@ fn four_two_matches_scalar_across_unaligned_tails() {
     ) {
         return;
     }
-    let data: [[u8; 514]; 4] =
+    let data: [[u8; 576]; 4] =
         core::array::from_fn(|i| core::array::from_fn(|j| (i * 89 + j * 37 + i * j) as u8));
     for len in 31..=513 {
         let rows = [[0, 1, len as u8, 255], [42, !(len as u8), 1, 0]];
-        let inputs = data.each_ref().map(|s| &s[1..=len]);
+        // Exercise different vector and cache-line offsets in each input.
+        let inputs = core::array::from_fn(|i| {
+            let start = [1, 16, 31, 63][i];
+            &data[i][start..start + len]
+        });
         let mut actual = [[0xa5; 516]; 2];
         let mut expected = actual;
         let [a, b] = &mut actual;

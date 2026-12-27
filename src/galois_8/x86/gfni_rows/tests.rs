@@ -221,7 +221,7 @@ fn native_gfni_rows_match_scalar_across_coefficients_groups_offsets_and_tails() 
     }
 }
 
-#[cfg(all(rse_x86_avx512, feature = "std"))]
+#[cfg(all(any(rse_x86_avx2, rse_x86_avx512), feature = "std"))]
 #[test]
 fn short_recovery_checks_the_last_survivor_before_storing() {
     use crate::galois_8::x86::try_recover_short;
@@ -232,26 +232,31 @@ fn short_recovery_checks_the_last_survivor_before_storing() {
     ) {
         return;
     }
-    let data = core::array::from_fn::<_, 4, _>(|i| {
+    let data = core::array::from_fn::<_, 10, _>(|i| {
         core::array::from_fn::<_, 257, _>(|j| (i * 17 + j * 73) as u8)
     });
-    let row = [0, 1, 42, 255];
-    for len in 64..=256 {
-        let mut inputs = data.each_ref().map(|s| &s[1..=len]);
-        let mut out = [0xa5; 258];
-        inputs[3] = &data[3][1..len];
-        assert!(try_recover_short::<Field>(&row, &inputs, &mut out[1..=len]).is_none());
-        assert_eq!(out, [0xa5; 258]);
-        inputs[3] = &data[3][1..=len];
-        try_recover_short::<Field>(&row, &inputs, &mut out[1..=len]).unwrap();
-        for i in 1..=len {
-            assert_eq!(
-                out[i],
-                data[1][i] ^ mul(42, data[2][i]) ^ mul(255, data[3][i])
-            );
+    let row = [0, 1, 42, 255, 7, 91, 33, 216, 125, 173];
+    for count in [4, 10] {
+        let row = &row[..count];
+        for len in 64..=256 {
+            let mut views = data.each_ref().map(|s| &s[1..=len]);
+            let inputs = &mut views[..count];
+            let mut out = [0xa5; 258];
+            inputs[count - 1] = &data[count - 1][1..len];
+            assert!(try_recover_short::<Field>(row, inputs, &mut out[1..=len]).is_none());
+            assert_eq!(out, [0xa5; 258]);
+            inputs[count - 1] = &data[count - 1][1..=len];
+            try_recover_short::<Field>(row, inputs, &mut out[1..=len]).unwrap();
+            for i in 1..=len {
+                let expected = row
+                    .iter()
+                    .zip(&data)
+                    .fold(0, |sum, (&c, shard)| sum ^ mul(c, shard[i]));
+                assert_eq!(out[i], expected, "len={len}, byte={i}");
+            }
+            assert_eq!(out[0], 0xa5);
+            assert_eq!(out[len + 1], 0xa5);
         }
-        assert_eq!(out[0], 0xa5);
-        assert_eq!(out[len + 1], 0xa5);
     }
 }
 
