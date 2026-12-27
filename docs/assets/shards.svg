@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 490" fill="none">
+<defs>
+  <linearGradient id="blue" x2=".75" y2="1">
+    <stop stop-color="#a9e1ff"/><stop offset=".38" stop-color="#559fff"/><stop offset=".82" stop-color="#2261fa"/><stop offset="1" stop-color="#103fc6"/>
+  </linearGradient>
+  <linearGradient id="orange" x2=".66" y2="1">
+    <stop stop-color="#ffdf9a"/><stop offset=".5" stop-color="#ff913d"/><stop offset="1" stop-color="#f44c07"/>
+  </linearGradient>
+  <pattern id="grid" width="16" height="16" patternUnits="userSpaceOnUse">
+    <path d="M0 16V0H16" stroke="white" stroke-opacity=".42" stroke-width=".9"/>
+  </pattern>
+  <pattern id="pixels" width="112" height="144" patternUnits="userSpaceOnUse">
+    <path fill="white" opacity=".32" d="M1 1h14v14H1zM17 17h14v14H17zM65 17h14v14H65zM81 65h14v14H81zM49 97h14v14H49zM1 97h14v14H1zM33 81h14v14H33zM97 129h14v14H97z"/>
+    <path fill="currentColor" opacity=".24" d="M33 17h14v14H33zM65 65h14v14H65zM1 49h14v14H1zM81 113h14v14H81zM65 129h14v14H65zM49 49h14v14H49z"/>
+  </pattern>
+  <filter id="blur" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="14"/></filter>
+  <g id="pane" transform="skewY(27)">
+    <rect x="6" y="-6" width="160" height="208" rx="7" fill="currentColor" fill-opacity=".23" stroke="currentColor"/>
+    <path d="M4 0l6-6h151l-6 6" fill="white" stroke="currentColor"/>
+    <path d="M160 6l6-6v196l-6 8" fill="currentColor" opacity=".82"/>
+    <rect width="160" height="208" rx="7" fill-opacity=".87" stroke="currentColor" stroke-width="1.5"/>
+    <rect width="160" height="208" rx="7" fill="url(#pixels)"/>
+    <rect width="160" height="208" rx="7" fill="url(#grid)"/>
+    <rect x="2" y="2" width="156" height="204" rx="6" fill="none" stroke="white" stroke-opacity=".65"/>
+    <path d="M10 22V10h12m116 188h12v-12" stroke="white" stroke-width="2"/>
+  </g>
+</defs>
+<g stroke="#8ea3c5" stroke-width=".8" stroke-dasharray="4 5">
+  <path d="M0 390L600 84M0 478L600 172M0 305L361 489M120 490L600 245M242 183L600 366M0 159L314 319M82 143L360 1"/>
+</g>
+<g filter="url(#blur)" opacity=".33">
+  <path fill="#376cff" d="M44 367l265-135 163 84-266 135z"/>
+  <path fill="#ff8134" d="M327 226l84-44 160 84-84 44z"/>
+</g>
+<g color="#ed5c10" fill="url(#orange)">
+  <use href="#pane" x="395" y="24"/><use href="#pane" x="349" y="47.5"/>
+</g>
+<g color="#164deb" fill="url(#blue)">
+  <use href="#pane" x="274" y="86"/><use href="#pane" x="228" y="109.5"/>
+  <use href="#pane" x="182" y="133"/><use href="#pane" x="136" y="156.5"/>
+  <use href="#pane" x="90" y="180"/><use href="#pane" x="44" y="203.5"/>
+</g>
+<path d="M45 103h86l39 52" stroke="#215cf4"/><circle cx="170" cy="155" r="4" stroke="white" fill="#215cf4"/>
+<path d="M532 271v83l-38 38h-51" stroke="#ec6320"/><circle cx="532" cy="271" r="4" stroke="white" fill="#ec6320"/>
+<path stroke="#8da1bd" d="M32 35h12m-6-6v12M562 444h12m-6-6v12M373 430h10m-5-5v10"/>
+</svg>

@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RustFS Erasure Codec · Rust Reed-Solomon 纠删码库</title>
+<meta name="description" content="RustFS Erasure Codec — Reed-Solomon erasure coding for Rust. 了解分片恢复、SIMD 加速、流式处理和 Rust 快速入门。">
+<link rel="icon" href="assets/logo.svg">
+<link rel="stylesheet" href="assets/style.css">
+<script src="assets/site.js" defer></script>
+</head>
+<body id="top">
+<svg style="display:none" xmlns="http://www.w3.org/2000/svg">
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+<symbol id="copy" viewBox="0 0 24 24"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M15 5V4a1 1 0 0 0-1-1H4a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h1"/></symbol>
+<symbol id="github" viewBox="0 0 24 24"><path stroke="none" fill="currentColor" d="M12 0a12 12 0 0 0-3.79 23.38c.6.11.82-.26.82-.58v-2.24c-3.34.73-4.04-1.42-4.04-1.42-.55-1.39-1.34-1.76-1.34-1.76-1.09-.74.08-.73.08-.73 1.2.09 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.49.99.11-.78.42-1.31.76-1.61-2.67-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.12-.31-.54-1.53.12-3.18 0 0 1.01-.32 3.3 1.23a11.49 11.49 0 0 1 6 0c2.29-1.55 3.29-1.23 3.29-1.23.67 1.65.25 2.87.13 3.18.77.84 1.23 1.91 1.23 3.22 0 4.61-2.81 5.62-5.48 5.92.43.37.81 1.1.81 2.22v3.32c0 .32.22.7.83.58A12 12 0 0 0 12 0"/></symbol>
+</svg>
+<header><div class="wrap bar">
+<a class="brand" href="#top"><img src="assets/logo.svg" alt="">RustFS <span>Erasure Codec</span></a>
+<nav id="nav">
+<a href="#demo" data-en="Playground">恢复演示</a>
+<a href="#features" data-en="Features">核心特性</a>
+<a href="#performance" data-en="Performance">性能</a>
+<a href="#start" data-en="Quick start">快速开始</a>
+</nav>
+<div class="tools">
+<button id="lang"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4" ry="10"/><path d="M2 12h20"/></svg><span data-en="中文">EN</span></button>
+<a href="https://github.com/houseme/rustfs-erasure-codec" aria-label="GitHub"><svg><use href="#github"/></svg></a>
+<button id="menu" aria-controls="nav" aria-expanded="false" aria-label="菜单 / Menu"><svg viewBox="0 0 24 24"><path d="M2 6h20M2 12h20M2 18h20"/></svg></button>
+</div></div></header>
+<main>
+<div class="hero"><div class="wrap intro">
+<div>
+<div class="meta"><a href="https://crates.io/crates/rustfs-erasure-codec">v9.2.1</a> RUST 2024 <i></i> MIT LICENSE</div>
+<h1>RustFS<br>Erasure Codec<span>.</span></h1>
+<p data-en="A Reed-Solomon library for Rust. Encode, verify and recover shards with SIMD acceleration, targeted repair and block streaming.">面向 Rust 的高性能 Reed-Solomon 纠删码库。支持 SIMD 加速、定向恢复和分块流式处理，为存储系统提供分片编码、校验与重建能力。</p>
+<div class="actions"><a class="primary" href="#start"><span data-en="Get started">快速开始</span><svg><use href="#arrow"/></svg></a>
+<a class="outline" href="https://docs.rs/rustfs-erasure-codec"><svg viewBox="0 0 24 24"><path d="M12 6Q8 3 2 5v14q6-2 10 1 4-3 10-1V5Q16 3 12 6v14"/></svg><span data-en="API docs">API 文档</span></a></div>
+<div class="install"><code id="cargo">cargo add rustfs-erasure-codec</code><button data-copy="cargo" aria-label="复制 / Copy"><svg><use href="#copy"/></svg></button></div>
+</div>
+<figure aria-label="6 + 2"><img src="assets/shards.svg" alt=""><figcaption><span data-en="6 data shards">6 个数据分片</span><span data-en="2 parity shards">2 个校验分片</span></figcaption></figure>
+</div></div>
+<section class="wrap" id="demo">
+<div class="eyebrow">01 / <span data-en="PLAYGROUND">交互演示</span></div>
+<h2 data-en="How many shards can you lose?">丢失多少分片，还能恢复？</h2>
+<p data-en="Toggle shards to simulate loss. With 6 data and 2 parity shards, any 6 intact shards are enough to rebuild the original data.">点击分片模拟丢失。在 6 个数据分片和 2 个校验分片中，任意保留 6 个完好分片就能重建原始数据。</p>
+<div class="panel">
+<div class="legend"><span data-en="Data">数据分片</span><span data-en="Parity">校验分片</span><span data-en="Missing">已丢失</span>
+<button id="reset"><svg viewBox="0 0 24 24"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7"/></svg><span data-en="Reset">重置</span></button></div>
+<div id="shards"></div>
+<div class="result"><strong id="status" role="status"></strong><button class="primary" id="repair" data-en="Reconstruct">重建分片</button></div>
+</div>
+</section>
+<section class="wrap" id="features">
+<div class="eyebrow">02 / <span data-en="FEATURES">核心特性</span></div>
+<h2 data-en="Choose a codec for your workload">按工作负载选择编码器</h2>
+<div class="cards">
+<article><small>GF(2⁸) · GF(2¹⁶)</small><h3>Classic</h3><p data-en="The default matrix codec. Choose this for incremental parity updates with update or progressive decoding with decode_idx as shards arrive.">默认的矩阵编码器。需要通过 update 增量更新校验分片，或在分片陆续到达时通过 decode_idx 渐进解码，选用 Classic。</p></article>
+<article><small>FFT · GF(2⁸)</small><h3>Leopard GF8</h3><p data-en="FFT encoding on galois_8 for up to 256 total shards. Benchmark it against Classic with your typical shard sizes and counts.">基于 galois_8 的 FFT 编码器，数据和校验分片合计最多 256 个。可用实际分片大小和数量与 Classic 对比测试。</p></article>
+<article><small>FFT · GF(2¹⁶)</small><h3>Leopard GF16</h3><p data-en="For wide layouts, including those beyond the GF8 shard limit. Both Leopard variants require equal shard lengths in multiples of 64 bytes.">适合分片数量较多、尤其是超过 GF8 分片上限的布局。两种 Leopard 编码器都要求分片等长，且长度是 64 字节的整数倍。</p></article>
+</div>
+<dl>
+<dt data-en="Targeted recovery">定向恢复</dt><dd data-en="Use reconstruct_data for missing data only, or reconstruct_some to select specific outputs. Identify damaged shards before marking them missing.">使用 reconstruct_data 只恢复数据，或通过 reconstruct_some 指定要重建的分片。遇到损坏时，先定位问题分片，再将其标记为缺失。</dd>
+<dt data-en="Block streaming">分块流式处理</dt><dd data-en="With std, StreamCodec processes large files block by block. Split, encode, verify, reconstruct and join streams without loading the entire file.">启用 std 后，StreamCodec 可逐块处理大文件。拆分、编码、校验、重建和合并数据流时，无需将整个文件读入内存。</dd>
+<dt data-en="Reusable workspaces">复用工作区</dt><dd data-en="Reuse VerifyWorkspace across verification calls. For recurring loss patterns, prepare a reconstruction workspace once. Give each concurrent operation its own workspace.">反复校验时复用 VerifyWorkspace。对于固定的分片缺失模式，可预先准备重建工作区。每个并发操作使用独立工作区。</dd>
+<dt data-en="Format identity">编码格式标识</dt><dd data-en="Store encoding_format().stable_id_bytes() separately in metadata and compare it before reusing shards. The identifier is never added to the payload.">将 encoding_format().stable_id_bytes() 单独保存到元数据，复用分片前比对格式标识。编码器不会把标识写入分片内容。</dd>
+<dt>no_std &amp; WebAssembly</dt><dd><span data-en="Disable default features for no_std. A separate WASM package exposes encode and reconstruct in browsers and Node.js.">关闭默认特性即可构建 no_std 版本。独立的 WASM 包为浏览器和 Node.js 提供编码与重建接口。</span> <a href="https://github.com/houseme/rustfs-erasure-codec/blob/main/wasm/README.md" data-en="WASM guide ↗">WASM 指南 ↗</a></dd>
+</dl>
+</section>
+<section class="wrap" id="performance">
+<div class="eyebrow">03 / <span data-en="PERFORMANCE">性能</span></div>
+<h2 data-en="Runtime SIMD dispatch">运行时选择 SIMD 后端</h2>
+<p data-en="Enable simd-accel for galois_8 to select a supported backend at runtime. Options include SSSE3, AVX2, AVX-512 and GFNI on x86-64, NEON on AArch64 and VSX on PowerPC64. A scalar fallback handles unsupported CPUs.">为 galois_8 启用 simd-accel 后，运行时会选择可用后端，包括 x86-64 的 SSSE3、AVX2、AVX-512 和 GFNI，AArch64 的 NEON，以及 PowerPC64 的 VSX。没有可用指令集时回退到标量实现。</p>
+<table>
+<caption data-en="Latency change · v9.2.1 vs v9.2.0">操作耗时变化 · v9.2.1 相较 v9.2.0</caption>
+<thead><tr><th data-en="Native benchmark">原机测试场景</th><th>x86_64</th><th>aarch64</th></tr></thead>
+<tbody>
+<tr><td data-en="4+2 encode · 128 B">4+2 编码 · 128 B</td><td>−3.44%</td><td>−1.13%</td></tr>
+<tr><td data-en="10+4 full verification">10+4 完整校验</td><td>−11.73%</td><td>−3.15%</td></tr>
+<tr><td data-en="Verify with corruption at the start">首部损坏校验</td><td>−76.72%</td><td>−75.20%</td></tr>
+<tr><td data-en="Single edit in the middle">中间单点更新</td><td>−52.91%</td><td>−46.25%</td></tr>
+<tr><td data-en="Update with identical data">相同内容更新</td><td>+0.30%</td><td>+0.81%</td></tr>
+</tbody></table>
+<p class="note" data-en="Selected native runs from 2026-12-19. Negative values mean less time. Small changes can fall within run-to-run variation. These version comparisons do not isolate SIMD gains.">摘自 2026-12-19 原机复测。负值表示耗时减少，小幅变化可能落在重复测试的波动范围内。这里比较的是版本间差异，无法单独归因于 SIMD。</p>
+<div class="links"><a href="https://github.com/houseme/rustfs-erasure-codec/blob/main/docs/gf8-native-2026-12-19.md" data-en="Native results (Chinese) ↗">原始报告 ↗</a><a href="https://github.com/houseme/rustfs-erasure-codec/blob/main/docs/benchmark-methodology.md" data-en="Methodology ↗">测试方法 ↗</a></div>
+</section>
+<section class="wrap" id="start">
+<div class="eyebrow">04 / <span data-en="QUICK START">快速开始</span></div>
+<h2 data-en="Recover a missing shard in Rust">用 Rust 重建丢失的分片</h2>
+<p data-en="Create a binary with cargo new shard-demo and enter it with cd shard-demo. Add the dependency below, replace src/main.rs with the example and run cargo run.">使用 cargo new shard-demo 创建项目，执行 cd shard-demo 进入目录。添加下方依赖，用示例替换 src/main.rs，然后执行 cargo run。</p>
+<div class="editor"><div>Cargo.toml<button data-copy="dependency" data-en="Copy">复制</button></div>
+<pre><code id="dependency">[dependencies]
+rustfs-erasure-codec = { version = "9.2.1", features = ["simd-accel"] }</code></pre></div>
+<div class="editor"><div>src/main.rs<button data-copy="example" data-en="Copy">复制</button></div>
+<pre><code id="example"><b>use</b> rustfs_erasure_codec::galois_8::ReedSolomon;
+
+<b>fn</b> main() {
+    <b>let</b> rs = ReedSolomon::new(6, 2).unwrap();
+    <b>let mut</b> shards: Vec&lt;Vec&lt;u8&gt;&gt; = (0..8).map(|i| vec![i; 1024]).collect();
+    rs.encode(&amp;mut shards).unwrap();
+
+    <b>let mut</b> parts: Vec&lt;_&gt; = shards.into_iter().map(Some).collect();
+    parts[2] = None;
+    parts[7] = None;
+    rs.reconstruct(&amp;mut parts).unwrap();
+
+    <b>let</b> rebuilt: Vec&lt;_&gt; = parts.into_iter().map(Option::unwrap).collect();
+    assert_eq!(rebuilt[2], vec![2; 1024]);
+    assert!(rs.verify(&amp;rebuilt).unwrap());
+}</code></pre></div>
+<p data-en="The first six buffers hold data. Encoding fills the last two with parity. The example removes D3 and P2, rebuilds both and checks the recovered bytes and parity.">前六个缓冲区存放数据，编码时会将校验结果写入最后两个缓冲区。示例移除 D3 和 P2，重建后检查 D3 的内容和整组分片的校验结果。</p>
+<div class="links"><a href="https://docs.rs/rustfs-erasure-codec" data-en="API reference ↗">API 参考 ↗</a><a href="https://github.com/houseme/rustfs-erasure-codec/blob/main/docs/rust-stream-file-processing-guide.md" data-en="File streaming ↗">文件流处理 ↗</a><a href="https://github.com/houseme/rustfs-erasure-codec/blob/main/CHANGELOG.md" data-en="Changelog ↗">更新日志 ↗</a></div>
+</section>
+</main>
+<footer><div class="wrap"><a class="brand" href="#top"><img src="assets/logo.svg" alt="">RustFS Erasure Codec</a><a href="https://github.com/houseme/rustfs-erasure-codec/blob/main/LICENSE">MIT License ↗</a></div></footer>
+</body></html>
