@@ -190,6 +190,7 @@ fn scalar_tail(row: &[u8], inputs: &[&[u8]], output: &mut [u8], start: usize) {
 /// # Safety
 /// The caller must pass the active, ISA-checked GFNI backend.
 #[cfg(any(rse_x86_avx2, rse_x86_avx512))]
+#[inline(always)]
 pub(super) unsafe fn recover_short<F: crate::Field>(
     backend: BackendId,
     row: &[F::Elem],
@@ -206,11 +207,30 @@ pub(super) unsafe fn recover_short<F: crate::Field>(
     // covers the entire output and no offset is applied.
     unsafe {
         match backend {
+            BackendId::RustGfniAvx2 if len == 64 => {
+                recover_line_avx2(row, inputs, output.try_into().ok()?)
+            }
             BackendId::RustGfniAvx2 => direct_avx2(row, inputs, output, 0),
             BackendId::RustGfniAvx512 => direct_avx512(row, inputs, output, 0),
             _ => None,
         }
     }
+}
+
+/// Carry the fixed length across the ISA boundary so the direct kernel
+/// compiles to two AVX2 vectors without a runtime vector-count dispatch.
+///
+/// # Safety
+/// GFNI and AVX2 must be available and each accepted input must span 64 bytes.
+#[cfg(any(rse_x86_avx2, rse_x86_avx512))]
+#[target_feature(enable = "gfni,avx2")]
+unsafe fn recover_line_avx2<'a>(
+    row: &[u8],
+    inputs: impl Iterator<Item = Option<&'a [u8]>>,
+    output: &mut [u8; 64],
+) -> Option<()> {
+    // SAFETY: the checked views cover the full output at offset zero.
+    unsafe { direct_avx2(row, inputs, output, 0) }
 }
 
 macro_rules! dot_kernel {

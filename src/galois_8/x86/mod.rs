@@ -478,6 +478,7 @@ impl ShortTableKernel {
 /// Select the short recovery kernel once, before requesting any field views.
 /// Each kernel validates the complete row before its first destination store.
 #[cfg(any(rse_x86_avx2, rse_x86_avx512))]
+#[inline(always)]
 pub(crate) fn try_recover_short<F: crate::Field>(
     row: &[F::Elem],
     inputs: &[&[F::Elem]],

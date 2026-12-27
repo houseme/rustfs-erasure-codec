@@ -326,6 +326,10 @@ GFNI + AVX2 and 512/513 bytes on GFNI + AVX-512.
 With `simd-accel`, compare `recover1` and `recover2` at 63/64 and 256/257
 bytes around the short GFNI recovery path. It checks each survivor view
 and accumulates the row before the first output store.
+For GFNI + AVX2, pin `RSE_BACKEND_OVERRIDE=rust-gfni-avx2` and compare
+`classic_tail/recover2/64` against 63 and 65 bytes. The 64-byte row uses
+two AVX2 vectors with a fixed length at the ISA boundary. Include a
+single-loss control and retain both ABBA and BAAB runs.
 Force the AVX2 and AVX-512 table backends separately. Check 63/64/65 and
 255/256/257 around the short table row path for recovery and multi-output
 encoding with 5 to 32 inputs. It accumulates an entire row before writing

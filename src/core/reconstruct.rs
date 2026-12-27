@@ -639,7 +639,13 @@ impl<F: Field> ReedSolomon<F> {
         let mut survivors = plan.shape.valid_indices.as_slice();
         let mut data_targets = plan.data_targets();
         let mut parity_targets = plan.parity_targets();
-        for (index, shard) in shards.iter_mut().enumerate() {
+        // The k distinct, ordered survivors end at or after data index k - 1.
+        // Only requested parity can require visiting a later slot.
+        let end = survivors
+            .last()
+            .max(parity_targets.last())
+            .map_or(shards.len(), |&index| index + 1);
+        for (index, shard) in shards[..end].iter_mut().enumerate() {
             if survivors.first() == Some(&index) {
                 let input = shard.get().ok_or(Error::TooFewShardsPresent)?;
                 if input.len() != plan.shape.shard_len {

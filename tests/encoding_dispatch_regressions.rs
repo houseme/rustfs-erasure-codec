@@ -182,6 +182,44 @@ fn recovery_rejects_inconsistent_native_views_before_writing_a_vector() {
 }
 
 #[test]
+fn short_dual_recovery_preserves_bytes_and_publication_order() {
+    let codec = galois_8::ReedSolomon::new(10, 4).unwrap();
+    for len in [63, 64, 65] {
+        let mut expected = data_shards(10, len);
+        let mut parity = vec![vec![0; len]; 4];
+        for (i, shard) in expected.iter().enumerate() {
+            codec.encode_single_sep(i, shard, &mut parity).unwrap();
+        }
+        expected.extend(parity);
+        for first in 0..10 {
+            for second in first + 1..10 {
+                let mut slots: Vec<_> = expected.iter().cloned().map(|s| (s, true)).collect();
+                slots[first] = (vec![0xa5; len], false);
+                slots[second] = (vec![0x5a; len - 1], false);
+                assert_eq!(
+                    codec.reconstruct_data(&mut slots),
+                    Err(Error::IncorrectShardSize)
+                );
+                assert!(slots[first].1);
+                assert_eq!(slots[first].0, expected[first]);
+                assert!(!slots[second].1);
+                assert_eq!(slots[second].0, vec![0x5a; len - 1]);
+
+                // Repeat with the same erasure pattern and a valid second slot.
+                slots[first].0.fill(0xa5);
+                slots[first].1 = false;
+                slots[second].0.push(0x5a);
+                codec.reconstruct_data(&mut slots).unwrap();
+                for ((bytes, present), original) in slots.iter().zip(&expected) {
+                    assert!(*present);
+                    assert_eq!(bytes, original, "len={len}, losses={first},{second}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn failed_native_preparation_falls_back_before_any_parity_write() {
     for (k, p, len) in [
         (10, 4, 65),
