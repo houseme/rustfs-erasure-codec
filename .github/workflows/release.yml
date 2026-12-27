@@ -1,0 +1,98 @@
+name: Release
+
+on:
+  push:
+    tags: ['[0-9]*', 'v[0-9]*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing published tag to sync to GitHub Releases only
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.event_name == 'push' && !github.event.deleted
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    name: Publish to crates.io
+    needs: verify
+    if: github.event_name == 'push' && github.ref_type == 'tag' && needs.verify.outputs.accepted_tag == github.ref_name
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: crates-io-rustfs-erasure-codec
+      cancel-in-progress: false
+    outputs:
+      checksum: ${{ steps.receipt.outputs.checksum }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require the tagged commit on main
+        run: git merge-base --is-ancestor HEAD origin/main
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+      - name: Check live tag, package and registry
+        id: publication
+        run: bash scripts/verify-publication.sh prepare
+      - name: Authenticate with crates.io Trusted Publishing
+        id: auth
+        if: steps.publication.outputs.upload == 'true'
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+      - name: Publish new version
+        if: steps.publication.outputs.upload == 'true'
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish --locked --registry crates-io --package rustfs-erasure-codec
+      - name: Verify uploaded archive
+        if: steps.publication.outputs.upload == 'true'
+        run: bash scripts/verify-publication.sh confirm
+      - name: Read verified registry checksum
+        id: receipt
+        run: |
+          checksum=$(jq -er --arg sha "$GITHUB_SHA" --arg tag "$GITHUB_REF_NAME" \
+            'select(.registry_verified and .source_commit == $sha and .tag == $tag) | .registry_checksum' \
+            target/publication/receipt.json)
+          [[ "$checksum" =~ ^[0-9a-f]{64}$ ]]
+          echo "checksum=$checksum" >> "$GITHUB_OUTPUT"
+      - name: Preserve verified publication receipt
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: publication-${{ github.run_id }}-${{ github.run_attempt }}
+          path: target/publication/receipt.json
+          if-no-files-found: error
+
+  github-release:
+    name: Create GitHub Release
+    needs: publish
+    if: >-
+      !cancelled() && (needs.publish.result == 'success' ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify tag and crate, then publish release notes and asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+          EXPECTED_CHECKSUM: ${{ needs.publish.outputs.checksum }}
+        run: bash scripts/github-release.sh

@@ -398,9 +398,10 @@ a failed threshold fails this workflow. It has no registry upload step.
 The weekly schedule exercises the sampler and storage diagnostics only.
 It does not grant performance acceptance.
 
-The [default publication workflow](../.github/workflows/ci.yml) uses functional
-and compatibility acceptance. Run `gh workflow run ci.yml --ref main -f release_tag=9.3.0`
-to rehearse. Only a tag push can publish. The release does not require
+The [default publication workflow](../.github/workflows/release.yml) requires
+[functional and compatibility acceptance](../.github/workflows/ci.yml).
+Run `gh workflow run ci.yml --ref main -f release_tag=9.3.0` to rehearse.
+Only a tag push can publish to crates.io. The release does not require
 `RSE_RELEASE_EVIDENCE_REF`. Neither successful publication nor a short benchmark
 campaign qualifies the controlled performance profile.
 

@@ -106,6 +106,9 @@ git)
   case "$1 $2" in
     'rev-parse HEAD') printf '%s\n' "$GITHUB_SHA" ;;
     'rev-parse FETCH_HEAD^{commit}') printf '%s\n' "${TAG_SOURCE:-$GITHUB_SHA}" ;;
+    'rev-parse --verify') [ "${MISSING_TAG:-0}" = 0 ]; printf '%s\n' "${TAG_SOURCE:-$GITHUB_SHA}" ;;
+    'merge-base --is-ancestor') [ "${OFF_MAIN:-0}" = 0 ] ;;
+    show*) printf '## Unreleased\nFuture\n## 9.3.0\n### Changed\nRelease details\n## 9.2.1\nOlder\n' ;;
     'status --porcelain') ;;
     'fetch --quiet') [ "${MISSING_TAG:-0}" = 0 ] ;;
     *) exit 90 ;;
@@ -122,7 +125,7 @@ curl)
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --output) output=$2; shift 2 ;;
-      --retry|--retry-delay|--user-agent|--write-out) shift 2 ;;
+      --retry|--retry-delay|--user-agent|--write-out|--max-time) shift 2 ;;
       --*) shift ;;
       *) url=$1; shift ;;
     esac
@@ -142,11 +145,21 @@ curl)
         printf '404'
       fi ;;
   esac ;;
+gh)
+  case "$1 $2" in
+    'api --paginate') printf '%s\n' "${RELEASES:-[]}" ;;
+    api*) printf '%s\n' "${LIVE_TAG:-$GITHUB_SHA}" ;;
+    'release create')
+      cmp "$4" "$FIXTURE"
+      while [ "$1" != --notes-file ]; do shift; done
+      cp "$2" "$STATE/notes" ;;
+    *) exit 94 ;;
+  esac ;;
 sha256sum) exec shasum -a 256 "$@" ;;
 *) exit 93 ;;
 esac
 "#;
-            for name in ["git", "cargo", "curl", "sha256sum"] {
+            for name in ["git", "cargo", "curl", "gh", "sha256sum"] {
                 let path = base.join("bin").join(name);
                 fs::write(&path, stub).unwrap();
                 fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
@@ -197,6 +210,20 @@ esac
 
         fn trace(&self) -> String {
             fs::read_to_string(self.directory.0.join("trace")).unwrap()
+        }
+
+        fn github_release(&self, overrides: &[(&str, &str)]) -> Output {
+            fs::write(self.directory.0.join("state/published"), "").unwrap();
+            Command::new("bash")
+                .arg(root().join("scripts/github-release.sh"))
+                .current_dir(&self.directory.0)
+                .env_clear()
+                .envs(&self.environment)
+                .env("RELEASE_TAG", "9.3.0")
+                .env("EXPECTED_CHECKSUM", &self.environment["REGISTRY_CHECKSUM"])
+                .envs(overrides.iter().copied())
+                .output()
+                .unwrap()
         }
     }
 
@@ -279,6 +306,66 @@ esac
                 .join("target/publication/receipt.json")
                 .exists()
         );
+    }
+
+    #[test]
+    fn github_release_uses_only_the_tagged_section_and_verified_crate() {
+        let fixture = Publication::new();
+        let result = fixture.github_release(&[]);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let notes = fs::read_to_string(fixture.directory.0.join("state/notes")).unwrap();
+        assert!(notes.contains("### Changed\nRelease details"));
+        assert!(!notes.contains("Future") && !notes.contains("Older"));
+        assert!(fixture.trace().contains("gh release create 9.3.0 "));
+        assert!(fixture.trace().contains("--verify-tag"));
+        assert!(!fixture.trace().contains("cargo publish"));
+    }
+
+    #[test]
+    fn github_release_can_backfill_a_prefixed_tag_without_uploading_to_crates_io() {
+        let fixture = Publication::new();
+        let result = fixture.github_release(&[
+            ("GITHUB_EVENT_NAME", "workflow_dispatch"),
+            ("GITHUB_REF", "refs/heads/main"),
+            ("EXPECTED_CHECKSUM", ""),
+            ("RELEASE_TAG", "v9.3.0"),
+        ]);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        assert!(fixture.trace().contains("gh release create v9.3.0 "));
+        assert!(!fixture.trace().contains("cargo publish"));
+    }
+
+    #[test]
+    fn github_release_preserves_existing_notes_and_rejects_unsafe_inputs() {
+        let published = r#"[{"tag_name":"9.3.0","draft":false}]"#;
+        let draft = r#"[{"tag_name":"9.3.0","draft":true}]"#;
+        for (key, value) in [
+            ("RELEASES", published),
+            ("RELEASES", draft),
+            ("MISSING_TAG", "1"),
+            ("OFF_MAIN", "1"),
+            ("LIVE_TAG", "moved"),
+            ("TAG_SOURCE", "moved"),
+            ("GITHUB_EVENT_NAME", "pull_request"),
+            ("GITHUB_REF", "refs/heads/main"),
+            ("EXPECTED_CHECKSUM", ""),
+            ("EXPECTED_CHECKSUM", &"0".repeat(64)),
+            ("REGISTRY_CHECKSUM", &"0".repeat(64)),
+            ("RELEASE_TAG", "../main"),
+        ] {
+            let fixture = Publication::new();
+            let result = fixture.github_release(&[(key, value)]);
+            assert_eq!(result.status.success(), value == published, "{key}");
+            assert!(!fixture.directory.0.join("state/notes").exists());
+        }
     }
 }
 #[cfg(unix)]

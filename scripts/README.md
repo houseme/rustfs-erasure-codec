@@ -75,10 +75,29 @@ No controller changes THP policy or claims physical-host exclusivity.
    and ARM64 stress, platform builds, security, resource checks and packaging.
    Main pushes run the same acceptance checks using the package version.
 3. Match `source_commit` and `tag` in the `functional-acceptance-<run>-<attempt>`
-   artifact to the intended release. Confirm `CRATES_IO_TOKEN` is configured.
-   Only an authorized tag push can upload the package. Push one tag at the
-   tested commit. The tag workflow repeats the checks and verifies the remote
-   tag before publication.
+   artifact to the intended release. Push one version tag at the tested
+   commit on `main`. Both `9.3.0` and `v9.3.0` are supported spellings.
+   [Release](../.github/workflows/release.yml) calls the complete CI matrix
+   again and requires its accepted tag to match before publishing.
+
+## Trusted Publishing and GitHub Releases
+
+Configure the `release` environment in GitHub to accept version tags only.
+In the [crate settings](https://crates.io/crates/rustfs-erasure-codec/settings),
+add a [GitHub Trusted Publisher](https://crates.io/docs/trusted-publishing)
+with owner `houseme`, repository `rustfs-erasure-codec`, workflow filename
+`release.yml` and environment `release`. Only the registry job can request
+an OIDC token, and only a new version needs a temporary Cargo credential.
+
+After registry verification, a separate job with `contents: write` creates
+the GitHub Release for the existing tag. It uses the tagged changelog section,
+or GitHub-generated notes if the section is absent, and attaches the verified
+crates.io archive. Prerelease versions are marked as prereleases.
+
+To backfill an existing published version without publishing another crate, run
+`gh workflow run release.yml --ref main -f tag=9.3.0`. This checks the exact
+tag on `main`, the registry checksum, and the archive's source commit.
+Published releases are left intact. If a draft exists, review it before retrying.
 
 Controlled performance acceptance has its own [manual workflow](../.github/workflows/performance-acceptance.yml).
 It requires [complete evidence](../docs/release-evidence.md). Its result is

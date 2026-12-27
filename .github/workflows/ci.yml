@@ -10,9 +10,11 @@ on:
       - 'refactor/**'
       - 'fix/**'
       - beta
-    tags:
-      - "v*"
-      - "[0-9]*"
+  workflow_call:
+    outputs:
+      accepted_tag:
+        description: Exact tag accepted by the full release matrix
+        value: ${{ jobs.release-preflight.outputs.tag }}
   pull_request:
     branches:
       - main
@@ -107,6 +109,7 @@ jobs:
           cargo xtask audit-no-python
           bash -n scripts/release-check.sh
           bash -n scripts/verify-publication.sh
+          bash -n scripts/github-release.sh
 
       - name: Check fuzz targets and run the recovery plan benchmark cases
         run: |
@@ -434,6 +437,8 @@ jobs:
     name: Functional and compatibility acceptance
     if: *candidate
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ needs.release-inputs.outputs.tag }}
     needs:
       - release-inputs
       - typos
@@ -463,49 +468,4 @@ jobs:
         with:
           name: functional-acceptance-${{ github.run_id }}-${{ github.run_attempt }}
           path: acceptance.json
-          if-no-files-found: error
-
-  publish:
-    name: Publish to crates.io
-    timeout-minutes: 30
-    concurrency:
-      group: crates-io-rustfs-erasure-codec
-      cancel-in-progress: false
-    runs-on: ubuntu-latest
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
-    needs:
-      - release-preflight
-    env:
-      RUSTFLAGS: ""
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Check live tag, package and registry
-        id: publication
-        run: bash scripts/verify-publication.sh prepare
-
-      - name: Publish new version
-        if: steps.publication.outputs.upload == 'true'
-        env:
-          CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
-        run: |
-          : "${CARGO_REGISTRY_TOKEN:?Configure CRATES_IO_TOKEN before publishing}"
-          cargo publish --locked --registry crates-io --package rustfs-erasure-codec
-
-      - name: Verify uploaded archive
-        if: steps.publication.outputs.upload == 'true'
-        run: bash scripts/verify-publication.sh confirm
-
-      - name: Preserve verified publication receipt
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: publication-${{ github.run_id }}-${{ github.run_attempt }}
-          path: target/publication/receipt.json
           if-no-files-found: error
