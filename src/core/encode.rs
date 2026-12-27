@@ -350,15 +350,14 @@ impl<F: Field> ReedSolomon<F> {
 
     /// Keep the bounded native metadata in its final callee frame; unsupported
     /// fields, views and shapes fall back before any output write.
-    #[cfg(rse_x86_gfni)]
+    #[cfg(any(rse_x86_gfni, rse_x86_avx2, rse_x86_avx512))]
     #[inline(never)]
-    fn try_gfni_rows<T: AsRef<[F::Elem]>, U: AsMut<[F::Elem]>>(
-        kernel: crate::galois_8::x86::gfni_rows::SelectedRowKernel,
+    fn try_byte_rows<T: AsRef<[F::Elem]>, U: AsMut<[F::Elem]>>(
         matrix_rows: &(impl MatrixRows<F::Elem> + ?Sized),
         inputs: &[T],
         outputs: &mut [U],
         shard_len: usize,
-        chunk_len: usize,
+        execute: impl FnOnce(&[&[u8]], &[&[u8]], &mut [&mut [u8]]) -> bool,
     ) -> bool {
         let mut rows: SmallVec<&[u8], 4> = SmallVec::new();
         for index in 0..matrix_rows.len() {
@@ -374,9 +373,7 @@ impl<F: Field> ReedSolomon<F> {
         else {
             return false;
         };
-        kernel
-            .execute(&rows, &views.data, &mut views.parity, shard_len, chunk_len)
-            .is_ok()
+        execute(&rows, &views.data, &mut views.parity)
     }
 
     /// Use table rows only after reconstruction has obtained stable slice views.
@@ -518,27 +515,18 @@ impl<F: Field> ReedSolomon<F> {
         shard_len: usize,
         chunk_len: usize,
     ) -> bool {
+        let execute = |rows: &[&[u8]], data: &[&[u8]], parity: &mut [&mut [u8]]| {
+            kernel
+                .execute(rows, data, parity, shard_len, chunk_len)
+                .is_ok()
+        };
         if let Some(contiguous) = outputs.contiguous() {
-            Self::try_gfni_rows(
-                kernel,
-                matrix_rows,
-                inputs,
-                contiguous,
-                shard_len,
-                chunk_len,
-            )
+            Self::try_byte_rows(matrix_rows, inputs, contiguous, shard_len, execute)
         } else {
             // SelectedRowKernel permits at most four outputs, kept inline.
             let mut views: SmallVec<&mut [F::Elem], 4> =
                 outputs.iter_mut().map(|output| output.as_mut()).collect();
-            Self::try_gfni_rows(
-                kernel,
-                matrix_rows,
-                inputs,
-                &mut views,
-                shard_len,
-                chunk_len,
-            )
+            Self::try_byte_rows(matrix_rows, inputs, &mut views, shard_len, execute)
         }
     }
 
@@ -616,6 +604,29 @@ impl<F: Field> ReedSolomon<F> {
             if executed {
                 return;
             }
+        }
+        // Short multi-output table rows fit in registers. Reuse the checked
+        // byte views so a failed Field conversion never publishes a prefix.
+        #[cfg(any(rse_x86_avx2, rse_x86_avx512))]
+        if F::ORDER == 256
+            && (64..=256).contains(&shard_len)
+            && chunk_len >= shard_len
+            && (5..=32).contains(&inputs.len())
+            && inputs.len() == self.data_shard_count()
+            && (2..=4).contains(&outputs.len())
+            && matrix_rows.len() == outputs.len()
+            && let Some(kernel) = crate::galois_8::x86::ShortTableKernel::select()
+            && let Some(data) = inputs.contiguous()
+            && let Some(parity) = outputs.contiguous()
+            && Self::try_byte_rows(
+                matrix_rows,
+                data,
+                parity,
+                shard_len,
+                |rows, inputs, outputs| kernel.execute(rows, inputs, outputs),
+            )
+        {
+            return;
         }
         let mut start = 0;
         while start < shard_len {

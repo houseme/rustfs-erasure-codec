@@ -1,42 +1,65 @@
 #[cfg(test)]
 extern crate alloc;
 
-/// Accumulate both halves of a 64-byte recovery row before publishing it.
+/// Compute both parity bytes for each input byte in parallel. Each lane of a
+/// shuffle table holds one output's coefficients, so the eight table vectors
+/// leave room for the indices and accumulators in the AVX2 register file.
 ///
 /// # Safety
-/// The active backend must support AVX2.
+/// AVX2 must be active and all checked views must span at least 32 bytes.
 #[target_feature(enable = "avx2")]
-pub(super) unsafe fn recover_vector<F: crate::Field>(
-    row: &[F::Elem],
-    inputs: &[&[F::Elem]],
-    output: &mut [F::Elem],
-) -> Option<()> {
+pub(super) unsafe fn four_two(views: super::FourTwo<'_>) {
     use core::arch::x86_64::{
-        _mm256_and_si256, _mm256_loadu_si256, _mm256_set1_epi8, _mm256_setzero_si256,
-        _mm256_shuffle_epi8, _mm256_srli_epi64, _mm256_storeu_si256, _mm256_xor_si256,
+        _mm_loadu_si128, _mm_storeu_si128, _mm256_and_si256, _mm256_broadcastsi128_si256,
+        _mm256_castsi128_si256, _mm256_castsi256_si128, _mm256_extracti128_si256,
+        _mm256_inserti128_si256, _mm256_set1_epi8, _mm256_setzero_si256, _mm256_shuffle_epi8,
+        _mm256_srli_epi64, _mm256_xor_si256,
     };
-    let coefficients = F::as_gf8_slice(row).filter(|v| v.len() == inputs.len())?;
+    let super::FourTwo {
+        rows,
+        inputs,
+        outputs: [a, b],
+    } = views;
     let mask = _mm256_set1_epi8(0x0f);
-    let mut sums = [_mm256_setzero_si256(); 2];
-    for (&c, input) in coefficients.iter().zip(inputs) {
-        let bytes: &[u8; 64] = F::as_gf8_slice(input)?.try_into().ok()?;
-        let (low, high) = super::load_table_halves(c);
-        // SAFETY: the table halves each span 16 bytes and AVX2 is active.
-        let (low, high) = unsafe { load_tables_avx2(low, high) };
-        for (sum, chunk) in sums.iter_mut().zip(bytes.as_chunks::<32>().0) {
-            // SAFETY: each fixed chunk contains exactly one unaligned vector.
-            let x = unsafe { _mm256_loadu_si256(chunk.as_ptr().cast()) };
-            let lo = _mm256_shuffle_epi8(low, _mm256_and_si256(x, mask));
-            let hi = _mm256_shuffle_epi8(high, _mm256_and_si256(_mm256_srli_epi64::<4>(x), mask));
-            *sum = _mm256_xor_si256(*sum, _mm256_xor_si256(lo, hi));
+    let mut tables = [(_mm256_setzero_si256(), _mm256_setzero_si256()); 4];
+    for (i, table) in tables.iter_mut().enumerate() {
+        let (al, ah) = super::load_table_halves(rows[0][i]);
+        let (bl, bh) = super::load_table_halves(rows[1][i]);
+        let pack = |x: &[u8; 16], y: &[u8; 16]| {
+            // SAFETY: both halves contain a complete unaligned 128-bit table.
+            unsafe {
+                _mm256_inserti128_si256::<1>(
+                    _mm256_castsi128_si256(_mm_loadu_si128(x.as_ptr().cast())),
+                    _mm_loadu_si128(y.as_ptr().cast()),
+                )
+            }
+        };
+        *table = (pack(al, bl), pack(ah, bh));
+    }
+
+    for offset in super::super::overwrite_offsets::<16>(0, a.len()) {
+        let mut sum = _mm256_setzero_si256();
+        // SAFETY: each 16-byte window fits every view. The final window can
+        // overlap because neither output participates in the computation.
+        unsafe {
+            for (input, &(low, high)) in inputs.iter().zip(&tables) {
+                let v =
+                    _mm256_broadcastsi128_si256(_mm_loadu_si128(input.as_ptr().add(offset).cast()));
+                let lo = _mm256_shuffle_epi8(low, _mm256_and_si256(v, mask));
+                let hi =
+                    _mm256_shuffle_epi8(high, _mm256_and_si256(_mm256_srli_epi64::<4>(v), mask));
+                sum = _mm256_xor_si256(sum, _mm256_xor_si256(lo, hi));
+            }
+            _mm_storeu_si128(
+                a.as_mut_ptr().add(offset).cast(),
+                _mm256_castsi256_si128(sum),
+            );
+            _mm_storeu_si128(
+                b.as_mut_ptr().add(offset).cast(),
+                _mm256_extracti128_si256::<1>(sum),
+            );
         }
     }
-    let dst: &mut [u8; 64] = F::as_gf8_slice_mut(output)?.try_into().ok()?;
-    for (chunk, sum) in dst.as_chunks_mut::<32>().0.iter_mut().zip(sums) {
-        // SAFETY: each exclusive 32-byte chunk receives one unaligned store.
-        unsafe { _mm256_storeu_si256(chunk.as_mut_ptr().cast(), sum) };
-    }
-    Some(())
 }
 
 #[cfg(all(

@@ -326,9 +326,10 @@ GFNI + AVX2 and 512/513 bytes on GFNI + AVX-512.
 With `simd-accel`, compare `recover1` and `recover2` at 63/64 and 256/257
 bytes around the short GFNI recovery path. It checks each survivor view
 and accumulates the row before the first output store.
-Force the AVX2 and AVX-512 table backends separately. Use 63, 64 and 65
-bytes to isolate 64-byte recovery with two AVX2 vectors or one AVX-512
-vector. Both accumulate the full row before writing the destination.
+Force the AVX2 and AVX-512 table backends separately. Check 63/64/65 and
+255/256/257 around the short table row path for recovery and multi-output
+encoding with 5 to 32 inputs. It accumulates an entire row before writing
+the destination. Use both 8+3 and 10+4 to check 256-byte rows.
 
 For x86, check the detected backend before timing. To measure generated AVX2
 rows on a GFNI-capable CPU, enable only `simd-avx2` alongside the default
@@ -336,8 +337,14 @@ features and leave `RSE_BACKEND_OVERRIDE` unset. An explicit table backend
 override disables generated rows. Run `classic_tail/encode4x2` with
 `RSE_BACKEND_OVERRIDE=rust-avx2` and `rust-avx512` separately to check
 the short table kernels. They share nibble indices across two outputs
-from 32 through 512 bytes. Compare 31/32/33 at entry, 63/64/65 at the
-AVX-512 mask boundary, 128/129 and 192/193 for overlap, and 511/512/513 at exit.
+from 32 through 512 bytes. Up to 256 bytes, AVX2 keeps one parity row in
+each 128-bit lane of a shuffle table and advances 16 input bytes at a time.
+Longer rows use the full 32-byte input window per output. Compare
+127/128/129 and 191/192/193, then 143/144/145 and 207/208/209 for
+the next full vector. Use 31/32/33 at entry, 63/64/65 at the AVX-512
+mask boundary and 511/512/513 at exit. For independent executables,
+run both ABBA and BAAB before releasing the host. Report each order
+separately and exclude groups that fail the repeatability checks.
 Use `rust-gfni-avx2` or
 `rust-gfni-avx512` with `simd-accel` to exercise the corresponding GFNI rows.
 

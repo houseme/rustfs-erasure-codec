@@ -12,7 +12,7 @@ pub const DECODE_MATRIX_SOURCE: &str = "src/core/decode_matrix.rs";
 // Review changes to the production sources and instrumentation before updating.
 #[cfg(test)]
 pub(super) const REVIEWED_PATCH_SHA256: &str =
-    "c22db2cf185926f4f7bd73103b3f489e3e1d8b0b53f9b3cf6c3fc4376ced864d";
+    "e6a902f5828fb8b5080361da46f61b5f0d6447b5256d5cc2159a64920308d472";
 
 pub fn compact_decode_source(text: &str) -> bool {
     text.contains("Result<DecodeMatrix<F>, Error>")

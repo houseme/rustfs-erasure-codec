@@ -91,6 +91,8 @@ where
     }
     let encode: unsafe fn(FourTwo<'_>) = match super::active_backend_id() {
         #[cfg(rse_x86_avx2)]
+        BackendId::RustAvx2 if len <= 256 => avx2::four_two,
+        #[cfg(rse_x86_avx2)]
         BackendId::RustAvx2 => four_two_avx2,
         #[cfg(rse_x86_avx512)]
         BackendId::RustAvx512 => four_two_avx512,
@@ -237,6 +239,73 @@ fn four_two_matches_scalar_across_unaligned_tails() {
     }
 }
 
+#[cfg(all(test, rse_x86_avx2))]
+#[test]
+fn avx2_four_two_keeps_parity_lanes_independent() {
+    use crate::galois_8::{BackendId, Field, active_backend_id, mul};
+    if active_backend_id() != BackendId::RustAvx2 {
+        return;
+    }
+    let data: [[u8; 256]; 4] =
+        core::array::from_fn(|i| core::array::from_fn(|j| (i * 43 + j * 79) as u8));
+    for len in [128, 193] {
+        for shift in 0..32 {
+            let inputs = data.each_ref().map(|s| &s[shift..shift + len]);
+            let mut a = [0xa5; 256];
+            let mut b = [0x5a; 256];
+            let mut outputs = [
+                &mut a[shift..shift + len],
+                &mut b[31 - shift..31 - shift + len],
+            ];
+            let rows = [[1, 0, 0, 0], [0, 0, 0, 0x9d]];
+            try_four_two::<Field, _, _>(
+                rows.each_ref().map(|r| r.as_slice()),
+                inputs.each_ref(),
+                outputs.each_mut(),
+                len,
+            )
+            .unwrap();
+            let mut expected_a = [0xa5; 256];
+            let mut expected_b = [0x5a; 256];
+            expected_a[shift..shift + len].copy_from_slice(inputs[0]);
+            for (out, &input) in expected_b[31 - shift..].iter_mut().zip(inputs[3]) {
+                *out = mul(0x9d, input);
+            }
+            assert_eq!(a, expected_a);
+            assert_eq!(b, expected_b);
+        }
+    }
+}
+
+#[cfg(all(test, any(rse_x86_avx2, rse_x86_avx512)))]
+#[test]
+fn short_table_rows_match_scalar_and_reject_incomplete_survivors() {
+    use crate::galois_8::{Field, mul};
+    if ShortTableKernel::select().is_none() {
+        return;
+    }
+    let data: [[u8; 257]; 8] =
+        core::array::from_fn(|i| core::array::from_fn(|j| (i * 47 + j * 73 + i * j) as u8));
+    let row = [0, 1, 49, 127, 255, 4, 0, 13];
+    for len in 64..=256 {
+        let mut inputs = data.each_ref().map(|s| &s[1..=len]);
+        let mut out = [0xa5; 260];
+        inputs[7] = &data[7][1..len];
+        assert!(try_recover_short::<Field>(&row, &inputs, &mut out[3..3 + len]).is_none());
+        assert_eq!(out, [0xa5; 260]);
+        inputs[7] = &data[7][1..=len];
+        try_recover_short::<Field>(&row, &inputs, &mut out[3..3 + len]).unwrap();
+        let mut expected = [0xa5; 260];
+        for i in 0..len {
+            expected[3 + i] = row
+                .iter()
+                .zip(inputs)
+                .fold(0, |sum, (&c, s)| sum ^ mul(c, s[i]));
+        }
+        assert_eq!(out, expected, "len={len}");
+    }
+}
+
 #[cfg(all(test, any(rse_x86_avx2, rse_x86_avx512)))]
 #[test]
 fn table_recovery_checks_both_halves_before_writing() {
@@ -269,6 +338,137 @@ fn table_recovery_checks_both_halves_before_writing() {
     }
 }
 
+/// Short table rows consume each survivor and its two tables once. The
+/// final vector may overlap its predecessor but never crosses the output.
+#[cfg(any(rse_x86_avx2, rse_x86_avx512))]
+macro_rules! short_table_row {
+    ($name:ident, $features:literal, $width:literal, $tables:path, $set:ident, $zero:ident,
+     $load:ident, $and:ident, $shift:ident, $shuffle:ident, $xor:ident, $store:ident) => {
+        /// # Safety
+        /// The caller has verified the selected table backend's ISA.
+        #[target_feature(enable = $features)]
+        unsafe fn $name<F: crate::Field>(
+            row: &[F::Elem],
+            inputs: &[&[F::Elem]],
+            output: &mut [F::Elem],
+        ) -> Option<()> {
+            use core::arch::x86_64::*;
+            let len = output.len();
+            if !(64..=256).contains(&len) {
+                return None;
+            }
+            let coefficients = F::as_gf8_slice(row).filter(|v| v.len() == inputs.len())?;
+            let mask = $set(0x0f);
+            macro_rules! accumulate {
+                ($n:expr) => {{
+                    let mut offsets: [usize; $n] = core::array::from_fn(|i| i * $width);
+                    offsets[$n - 1] = len - $width;
+                    let mut sums = [$zero(); $n];
+                    for (&c, input) in coefficients.iter().zip(inputs) {
+                        let bytes = F::as_gf8_slice(input).filter(|v| v.len() == len)?;
+                        let (l, h) = load_table_halves(c);
+                        // SAFETY: both table halves contain 16 bytes. The
+                        // first n-1 vectors fit and the last ends at len.
+                        unsafe {
+                            let (low, high) = $tables(l, h);
+                            for i in 0..$n {
+                                let v = $load(bytes.as_ptr().add(offsets[i]).cast());
+                                let lo = $shuffle(low, $and(v, mask));
+                                let hi = $shuffle(high, $and($shift::<4>(v), mask));
+                                sums[i] = $xor(sums[i], $xor(lo, hi));
+                            }
+                        }
+                    }
+                    let dst = F::as_gf8_slice_mut(output).filter(|v| v.len() == len)?;
+                    for i in 0..$n {
+                        // SAFETY: exclusive, equally sized view. Overlapping
+                        // stores have identical bytes from immutable inputs.
+                        unsafe { $store(dst.as_mut_ptr().add(offsets[i]).cast(), sums[i]) };
+                    }
+                    Some(())
+                }};
+            }
+            match len.div_ceil($width) {
+                1 => accumulate!(1),
+                2 => accumulate!(2),
+                3 => accumulate!(3),
+                4 => accumulate!(4),
+                5 => accumulate!(5),
+                6 => accumulate!(6),
+                7 => accumulate!(7),
+                8 => accumulate!(8),
+                _ => None,
+            }
+        }
+    };
+}
+
+#[cfg(rse_x86_avx2)]
+short_table_row!(
+    short_avx2,
+    "avx2",
+    32,
+    avx2::load_tables_avx2,
+    _mm256_set1_epi8,
+    _mm256_setzero_si256,
+    _mm256_loadu_si256,
+    _mm256_and_si256,
+    _mm256_srli_epi64,
+    _mm256_shuffle_epi8,
+    _mm256_xor_si256,
+    _mm256_storeu_si256
+);
+#[cfg(rse_x86_avx512)]
+short_table_row!(
+    short_avx512,
+    "avx512f,avx512bw",
+    64,
+    avx512::load_tables_avx512,
+    _mm512_set1_epi8,
+    _mm512_setzero_si512,
+    _mm512_loadu_si512,
+    _mm512_and_si512,
+    _mm512_srli_epi64,
+    _mm512_shuffle_epi8,
+    _mm512_xor_si512,
+    _mm512_storeu_si512
+);
+
+#[cfg(any(rse_x86_avx2, rse_x86_avx512))]
+type ShortRowFn = unsafe fn(&[u8], &[&[u8]], &mut [u8]) -> Option<()>;
+
+/// Only the active table backend can construct a short row kernel.
+#[cfg(any(rse_x86_avx2, rse_x86_avx512))]
+pub(crate) struct ShortTableKernel(ShortRowFn);
+
+#[cfg(any(rse_x86_avx2, rse_x86_avx512))]
+impl ShortTableKernel {
+    pub(crate) fn select() -> Option<Self> {
+        use super::{BackendId, Field};
+        match super::active_backend_id() {
+            #[cfg(rse_x86_avx2)]
+            BackendId::RustAvx2 => Some(Self(short_avx2::<Field>)),
+            #[cfg(rse_x86_avx512)]
+            BackendId::RustAvx512 => Some(Self(short_avx512::<Field>)),
+            _ => None,
+        }
+    }
+
+    /// Called only after complete byte view validation in try_byte_rows.
+    pub(crate) fn execute(
+        self,
+        rows: &[&[u8]],
+        inputs: &[&[u8]],
+        outputs: &mut [&mut [u8]],
+    ) -> bool {
+        rows.iter().zip(outputs).all(|(row, output)| {
+            // SAFETY: selection established the exact ISA. Short rows check
+            // the coefficient count and each byte length before writing.
+            unsafe { (self.0)(row, inputs, output).is_some() }
+        })
+    }
+}
+
 /// Select the short recovery kernel once, before requesting any field views.
 /// Each kernel validates the complete row before its first destination store.
 #[cfg(any(rse_x86_avx2, rse_x86_avx512))]
@@ -283,13 +483,9 @@ pub(crate) fn try_recover_short<F: crate::Field>(
     unsafe {
         match super::active_backend_id() {
             #[cfg(rse_x86_avx2)]
-            BackendId::RustAvx2 if output.len() == 64 => {
-                avx2::recover_vector::<F>(row, inputs, output)
-            }
+            BackendId::RustAvx2 => short_avx2::<F>(row, inputs, output),
             #[cfg(rse_x86_avx512)]
-            BackendId::RustAvx512 if output.len() == 64 => {
-                avx512::recover_vector::<F>(row, inputs, output)
-            }
+            BackendId::RustAvx512 => short_avx512::<F>(row, inputs, output),
             #[cfg(rse_x86_gfni)]
             backend @ (BackendId::RustGfniAvx2 | BackendId::RustGfniAvx512) => {
                 gfni_rows::recover_short::<F>(backend, row, inputs, output)

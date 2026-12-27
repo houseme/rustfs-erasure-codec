@@ -516,7 +516,7 @@ impl<F: Field> ReedSolomon<F> {
         #[cfg(any(rse_x86_avx2, rse_x86_avx512))]
         if F::ORDER == 256
             && let [output] = outputs
-            && (cfg!(rse_x86_avx512) || output.len() == 64)
+            && (cfg!(rse_x86_avx512) || (64..=256).contains(&output.len()))
             && output.len() <= super::CODE_SLICE_MIN_CHUNK_BYTES
             && (!cfg!(feature = "experimental-pr1-kernels") || output.len() < 128)
         {
