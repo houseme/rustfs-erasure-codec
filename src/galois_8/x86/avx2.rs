@@ -37,7 +37,11 @@ pub(super) unsafe fn four_two(views: super::FourTwo<'_>) {
         *table = (pack(al, bl), pack(ah, bh));
     }
 
-    for offset in super::super::overwrite_offsets::<16>(0, a.len()) {
+    // Clamp the last step to the final full window, so aligned and partial
+    // tails share the same loop and the last window is written exactly once.
+    let last = a.len() - 16;
+    let mut offset = 0;
+    loop {
         let mut sum = _mm256_setzero_si256();
         // SAFETY: each 16-byte window fits every view. The final window can
         // overlap because neither output participates in the computation.
@@ -59,6 +63,10 @@ pub(super) unsafe fn four_two(views: super::FourTwo<'_>) {
                 _mm256_extracti128_si256::<1>(sum),
             );
         }
+        if offset == last {
+            break;
+        }
+        offset = (offset + 16).min(last);
     }
 }
 

@@ -73,7 +73,7 @@ impl<'a> FourTwo<'a> {
 }
 
 #[cfg(any(rse_x86_avx2, rse_x86_avx512, rse_x86_gfni))]
-#[inline]
+#[inline(always)]
 pub(crate) fn try_four_two<F, T, U>(
     rows: [&[F::Elem]; 2],
     inputs: [&T; 4],
@@ -89,19 +89,22 @@ where
     if !(32..=512).contains(&len) {
         return None;
     }
-    let encode: unsafe fn(FourTwo<'_>) = match super::active_backend_id() {
+    // Only the ISA is process-wide. Keep both widths so the first stripe
+    // cannot fix the kernel for a later stripe of a different length.
+    type Kernel = unsafe fn(FourTwo<'_>);
+    static SELECTED: spin::Once<Option<(Kernel, Kernel)>> = spin::Once::new();
+    let (short, long) = (*SELECTED.call_once(|| match super::active_backend_id() {
         #[cfg(rse_x86_avx2)]
-        BackendId::RustAvx2 if len <= 256 => avx2::four_two,
-        #[cfg(rse_x86_avx2)]
-        BackendId::RustAvx2 => four_two_avx2,
+        BackendId::RustAvx2 => Some((avx2::four_two, four_two_avx2)),
         #[cfg(rse_x86_avx512)]
-        BackendId::RustAvx512 => four_two_avx512,
+        BackendId::RustAvx512 => Some((four_two_avx512, four_two_avx512)),
         #[cfg(rse_x86_gfni)]
-        BackendId::RustGfniAvx2 => gfni_rows::four_two_avx2,
+        BackendId::RustGfniAvx2 => Some((gfni_rows::four_two_avx2, gfni_rows::four_two_avx2)),
         #[cfg(rse_x86_gfni)]
-        BackendId::RustGfniAvx512 => gfni_rows::four_two_avx512,
-        _ => return None,
-    };
+        BackendId::RustGfniAvx512 => Some((gfni_rows::four_two_avx512, gfni_rows::four_two_avx512)),
+        _ => None,
+    }))?;
+    let encode = if len <= 256 { short } else { long };
     let views = FourTwo::prepare::<F>(
         rows,
         inputs.map(AsRef::as_ref),
@@ -246,13 +249,16 @@ fn avx2_four_two_keeps_parity_lanes_independent() {
     if active_backend_id() != BackendId::RustAvx2 {
         return;
     }
-    let data: [[u8; 256]; 4] =
+    // Cover every packed-kernel length and alignment. Keep a trailing
+    // guard byte even for the largest output at the largest shift.
+    const CAPACITY: usize = 256 + 32;
+    let data: [[u8; CAPACITY]; 4] =
         core::array::from_fn(|i| core::array::from_fn(|j| (i * 43 + j * 79) as u8));
-    for len in [128, 193] {
+    for len in 32..=256 {
         for shift in 0..32 {
             let inputs = data.each_ref().map(|s| &s[shift..shift + len]);
-            let mut a = [0xa5; 256];
-            let mut b = [0x5a; 256];
+            let mut a = [0xa5; CAPACITY];
+            let mut b = [0x5a; CAPACITY];
             let mut outputs = [
                 &mut a[shift..shift + len],
                 &mut b[31 - shift..31 - shift + len],
@@ -265,14 +271,14 @@ fn avx2_four_two_keeps_parity_lanes_independent() {
                 len,
             )
             .unwrap();
-            let mut expected_a = [0xa5; 256];
-            let mut expected_b = [0x5a; 256];
+            let mut expected_a = [0xa5; CAPACITY];
+            let mut expected_b = [0x5a; CAPACITY];
             expected_a[shift..shift + len].copy_from_slice(inputs[0]);
             for (out, &input) in expected_b[31 - shift..].iter_mut().zip(inputs[3]) {
                 *out = mul(0x9d, input);
             }
-            assert_eq!(a, expected_a);
-            assert_eq!(b, expected_b);
+            assert_eq!(a, expected_a, "first parity, len={len}, shift={shift}");
+            assert_eq!(b, expected_b, "second parity, len={len}, shift={shift}");
         }
     }
 }
