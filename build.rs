@@ -412,6 +412,20 @@ fn generate_encode_fn_avx2(f: &mut File, d: usize, p: usize) {
     }
 }
 
+fn generate_short_x86_row(f: &mut File, d: usize, pi: usize, width: usize) {
+    use std::io::Write;
+    writeln!(f, "        if shard_len < {width} {{").unwrap();
+    writeln!(f, "            for i in 0..shard_len {{").unwrap();
+    writeln!(f, "                let mut acc: u8 = 0;").unwrap();
+    for di in 0..d {
+        writeln!(f, "                acc ^= super::super::super::MUL_TABLE[parity_rows[{pi}][{di}] as usize][data[{di}][i] as usize];").unwrap();
+    }
+    writeln!(f, "                parity[{pi}][i] = acc;").unwrap();
+    writeln!(f, "            }}").unwrap();
+    writeln!(f, "            return;").unwrap();
+    writeln!(f, "        }}").unwrap();
+}
+
 fn generate_encode_parity_fn_avx2(f: &mut File, d: usize, p: usize, pi: usize) {
     use std::io::Write;
 
@@ -422,9 +436,10 @@ fn generate_encode_parity_fn_avx2(f: &mut File, d: usize, p: usize, pi: usize) {
     writeln!(f, "        parity: &mut [&mut [u8]],").unwrap();
     writeln!(f, "        shard_len: usize,").unwrap();
     writeln!(f, "    ) {{").unwrap();
+    generate_short_x86_row(f, d, pi, 32);
     writeln!(
         f,
-        "        // SAFETY: the parent dispatcher checked AVX2 availability and slice lengths."
+        "        // SAFETY: the dispatcher checked AVX2 and every shard length. Each offset\n        // spans 32 valid bytes, including the final overlapping overwrite."
     )
     .unwrap();
     writeln!(f, "        unsafe {{").unwrap();
@@ -463,12 +478,14 @@ fn generate_encode_parity_fn_avx2(f: &mut File, d: usize, p: usize, pi: usize) {
         writeln!(f, "            }};").unwrap();
     }
     writeln!(f).unwrap();
-    writeln!(f, "            let bytes_done = shard_len & !31usize;").unwrap();
-    writeln!(f, "            let mut offset = 0usize;").unwrap();
-    writeln!(f, "            while offset < bytes_done {{").unwrap();
     writeln!(
         f,
-        "                let data_vec: __m256i = _mm256_loadu_si256(data[0][offset..].as_ptr().cast());"
+        "            for offset in super::super::overwrite_offsets::<32>(0, shard_len) {{"
+    )
+    .unwrap();
+    writeln!(
+        f,
+        "                let data_vec: __m256i = _mm256_loadu_si256(data[0].as_ptr().add(offset).cast());"
     )
         .unwrap();
     writeln!(
@@ -500,7 +517,7 @@ fn generate_encode_parity_fn_avx2(f: &mut File, d: usize, p: usize, pi: usize) {
     for di in 1..d {
         writeln!(
             f,
-            "                let data_vec: __m256i = _mm256_loadu_si256(data[{di}][offset..].as_ptr().cast());"
+            "                let data_vec: __m256i = _mm256_loadu_si256(data[{di}].as_ptr().add(offset).cast());"
         )
             .unwrap();
         writeln!(
@@ -532,19 +549,9 @@ fn generate_encode_parity_fn_avx2(f: &mut File, d: usize, p: usize, pi: usize) {
     }
     writeln!(
         f,
-        "                _mm256_storeu_si256(parity[{pi}][offset..].as_mut_ptr().cast(), acc);"
+        "                _mm256_storeu_si256(parity[{pi}].as_mut_ptr().add(offset).cast(), acc);"
     )
     .unwrap();
-    writeln!(f, "                offset += 32;").unwrap();
-    writeln!(f, "            }}").unwrap();
-
-    writeln!(f).unwrap();
-    writeln!(f, "            for i in bytes_done..shard_len {{").unwrap();
-    writeln!(f, "                let mut acc: u8 = 0;").unwrap();
-    for di in 0..d {
-        writeln!(f, "                acc ^= super::super::super::MUL_TABLE[parity_rows[{pi}][{di}] as usize][data[{di}][i] as usize];").unwrap();
-    }
-    writeln!(f, "                parity[{pi}][i] = acc;").unwrap();
     writeln!(f, "            }}").unwrap();
     writeln!(f, "        }}").unwrap();
     writeln!(f, "    }}").unwrap();
@@ -606,9 +613,10 @@ fn generate_encode_parity_fn_avx512(f: &mut File, d: usize, p: usize, pi: usize)
     writeln!(f, "        parity: &mut [&mut [u8]],").unwrap();
     writeln!(f, "        shard_len: usize,").unwrap();
     writeln!(f, "    ) {{").unwrap();
+    generate_short_x86_row(f, d, pi, 64);
     writeln!(
         f,
-        "        // SAFETY: the parent dispatcher checked AVX-512BW availability and slice lengths."
+        "        // SAFETY: the dispatcher checked AVX-512F/BW and every shard length. Each\n        // offset spans 64 valid bytes, including the final overlapping overwrite."
     )
     .unwrap();
     writeln!(f, "        unsafe {{").unwrap();
@@ -647,12 +655,14 @@ fn generate_encode_parity_fn_avx512(f: &mut File, d: usize, p: usize, pi: usize)
         writeln!(f, "            }};").unwrap();
     }
     writeln!(f).unwrap();
-    writeln!(f, "            let bytes_done = shard_len & !63usize;").unwrap();
-    writeln!(f, "            let mut offset = 0usize;").unwrap();
-    writeln!(f, "            while offset < bytes_done {{").unwrap();
     writeln!(
         f,
-        "                let data_vec: __m512i = _mm512_loadu_si512(data[0][offset..].as_ptr().cast());"
+        "            for offset in super::super::overwrite_offsets::<64>(0, shard_len) {{"
+    )
+    .unwrap();
+    writeln!(
+        f,
+        "                let data_vec: __m512i = _mm512_loadu_si512(data[0].as_ptr().add(offset).cast());"
     )
     .unwrap();
     writeln!(
@@ -684,7 +694,7 @@ fn generate_encode_parity_fn_avx512(f: &mut File, d: usize, p: usize, pi: usize)
     for di in 1..d {
         writeln!(
             f,
-            "                let data_vec: __m512i = _mm512_loadu_si512(data[{di}][offset..].as_ptr().cast());"
+            "                let data_vec: __m512i = _mm512_loadu_si512(data[{di}].as_ptr().add(offset).cast());"
         )
         .unwrap();
         writeln!(
@@ -716,19 +726,9 @@ fn generate_encode_parity_fn_avx512(f: &mut File, d: usize, p: usize, pi: usize)
     }
     writeln!(
         f,
-        "                _mm512_storeu_si512(parity[{pi}][offset..].as_mut_ptr().cast(), acc);"
+        "                _mm512_storeu_si512(parity[{pi}].as_mut_ptr().add(offset).cast(), acc);"
     )
     .unwrap();
-    writeln!(f, "                offset += 64;").unwrap();
-    writeln!(f, "            }}").unwrap();
-
-    writeln!(f).unwrap();
-    writeln!(f, "            for i in bytes_done..shard_len {{").unwrap();
-    writeln!(f, "                let mut acc: u8 = 0;").unwrap();
-    for di in 0..d {
-        writeln!(f, "                acc ^= super::super::super::MUL_TABLE[parity_rows[{pi}][{di}] as usize][data[{di}][i] as usize];").unwrap();
-    }
-    writeln!(f, "                parity[{pi}][i] = acc;").unwrap();
     writeln!(f, "            }}").unwrap();
     writeln!(f, "        }}").unwrap();
     writeln!(f, "    }}").unwrap();

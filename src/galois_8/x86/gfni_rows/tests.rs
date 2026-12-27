@@ -99,6 +99,12 @@ fn native_gfni_rows_match_scalar_across_coefficients_groups_offsets_and_tails() 
             continue;
         }
         let kernel = SelectedRowKernel::from_backend(backend).unwrap();
+        for tail in 0..kernel.width {
+            // Exercise both a short final chunk and a partial vector following
+            // a full four-vector batch, with unaligned input and output views.
+            let chunk = 4 * kernel.width + tail;
+            compare(kernel, 10, 4, chunk * 2 + tail, true, chunk, 0x9a);
+        }
         for n in [4, 5, 8, 10, 31, 32] {
             for p in [1, 4] {
                 for len in [
@@ -117,7 +123,7 @@ fn native_gfni_rows_match_scalar_across_coefficients_groups_offsets_and_tails() 
         }
         // Fill the complete 32-term plan with general coefficients, alongside
         // its all-zero and all-unit rows. 257 bytes spans a complete batch and
-        // a scalar tail at both native vector widths.
+        // a one-byte remainder at both native vector widths.
         let dense_data: Vec<Vec<u8>> = (0..32)
             .map(|j| {
                 (0..257)

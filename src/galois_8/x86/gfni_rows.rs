@@ -125,13 +125,18 @@ macro_rules! dot_kernel {
         /// start..start+output.len(). Output is a valid exclusive byte slice.
         #[target_feature(enable = $features)]
         unsafe fn $name(row: &[u8], inputs: &[&[u8]], output: &mut [u8], start: usize) {
-            // Keep a bounded initialized plan: general products first, then
-            // unit coefficients. Zero coefficients require no input loads.
+            if output.len() < $width {
+                return scalar_tail(row, inputs, output, start);
+            }
+            // Fill from both ends in one pass. The two ranges cannot cross:
+            // each input contributes at most one term. Unit terms only XOR,
+            // so their order does not affect the result.
             let mut terms = [Term {
                 input: core::ptr::null(),
                 matrix: 0,
             }; 32];
             let mut general = 0;
+            let mut unit_start = terms.len();
             for (&coefficient, input) in row.iter().zip(inputs) {
                 if coefficient > 1 {
                     terms[general] = Term {
@@ -139,22 +144,17 @@ macro_rules! dot_kernel {
                         matrix: GFNI_MULTIPLY_MATRICES[coefficient as usize],
                     };
                     general += 1;
+                } else if coefficient == 1 {
+                    unit_start -= 1;
+                    terms[unit_start].input = input.as_ptr();
                 }
             }
-            let mut count = general;
-            for (&coefficient, input) in row.iter().zip(inputs) {
-                if coefficient == 1 {
-                    terms[count].input = input.as_ptr();
-                    count += 1;
-                }
-            }
-            if count == 0 {
+            let products = &terms[..general];
+            let copies = &terms[unit_start..];
+            if products.is_empty() && copies.is_empty() {
                 output.fill(0);
                 return;
             }
-            let (groups, tail) = terms[..general].as_chunks::<4>();
-            let (units, unit_tail) = terms[general..count].as_chunks::<4>();
-            let done = output.len() / $width * $width;
             // Reuse each matrix broadcast and input pointer for four vectors.
             // The four independent output sums remain in registers throughout
             // the complete row; no intermediate output is loaded or stored.
@@ -171,7 +171,7 @@ macro_rules! dot_kernel {
                 // its borrowed allocation provenance. The ISA and unaligned
                 // access requirements are identical to the single-vector path.
                 unsafe {
-                    for plan in &terms[..general] {
+                    for plan in products {
                         let input = plan.input.add(at);
                         let matrix = $broadcast(plan.matrix);
                         a = $xor(a, $affine::<0>($load(input.cast()), matrix));
@@ -179,7 +179,7 @@ macro_rules! dot_kernel {
                         c = $xor(c, $affine::<0>($load(input.add($width * 2).cast()), matrix));
                         d = $xor(d, $affine::<0>($load(input.add($width * 3).cast()), matrix));
                     }
-                    for plan in &terms[general..count] {
+                    for plan in copies {
                         let input = plan.input.add(at);
                         a = $xor(a, $load(input.cast()));
                         b = $xor(b, $load(input.add($width).cast()));
@@ -193,7 +193,12 @@ macro_rules! dot_kernel {
                     $store(destination.add($width * 3).cast(), d);
                 }
             }
-            for offset in (batched..done).step_by($width) {
+            if batched == output.len() {
+                return;
+            }
+            let (groups, tail) = products.as_chunks::<4>();
+            let (units, unit_tail) = copies.as_chunks::<4>();
+            for offset in super::overwrite_offsets::<$width>(batched, output.len()) {
                 let at = start + offset;
                 let mut a = $zero();
                 let mut b = $zero();
@@ -253,9 +258,6 @@ macro_rules! dot_kernel {
                     }
                     $store(output.as_mut_ptr().add(offset).cast(), sum);
                 }
-            }
-            if done < output.len() {
-                scalar_tail(row, inputs, &mut output[done..], start + done);
             }
         }
     };

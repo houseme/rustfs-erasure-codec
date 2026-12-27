@@ -136,40 +136,7 @@ mod tests {
             (6, 2),
         ] {
             let kernel = select_encode_kernel_avx2(data_count, parity_count).unwrap();
-            let rows: Vec<Vec<u8>> = (0..parity_count)
-                .map(|row| {
-                    (0..data_count)
-                        .map(|input| match (row + input) % 4 {
-                            0 => 0,
-                            1 => 1,
-                            _ => (row * 17 + input * 11) as u8,
-                        })
-                        .collect()
-                })
-                .collect();
-            let row_views: Vec<&[u8]> = rows.iter().map(Vec::as_slice).collect();
-            for len in [1, 31, 32, 33, 65, 65536] {
-                let data: Vec<Vec<u8>> = (0..data_count)
-                    .map(|input| (0..len).map(|i| (input * 41 + i * 13) as u8).collect())
-                    .collect();
-                let data_views: Vec<&[u8]> = data.iter().map(Vec::as_slice).collect();
-                let mut parity = vec![vec![0xa5; len]; parity_count];
-                let mut views: Vec<&mut [u8]> = parity.iter_mut().map(Vec::as_mut_slice).collect();
-                kernel
-                    .execute(&row_views, &data_views, &mut views, len)
-                    .unwrap();
-                for (row, output) in rows.iter().zip(&parity) {
-                    for (offset, &actual) in output.iter().enumerate() {
-                        let expected = row.iter().zip(&data).fold(0, |sum, (&c, input)| {
-                            sum ^ crate::galois_8::mul(c, input[offset])
-                        });
-                        assert_eq!(
-                            actual, expected,
-                            "shape {data_count}+{parity_count}, len {len}, offset {offset}"
-                        );
-                    }
-                }
-            }
+            assert_guarded_rows(kernel, data_count, parity_count);
         }
     }
 
@@ -208,43 +175,52 @@ mod tests {
             (8, 4),
         ] {
             let kernel = select_encode_kernel_avx512(data_count, parity_count).unwrap();
-            let rows: Vec<Vec<u8>> = (0..parity_count)
-                .map(|row| {
-                    (0..data_count)
-                        .map(|input| match (row + input) % 4 {
-                            0 => 0,
-                            1 => 1,
-                            _ => (row * 17 + input * 11) as u8,
-                        })
-                        .collect()
-                })
+            assert_guarded_rows(kernel, data_count, parity_count);
+        }
+    }
+
+    #[cfg(feature = "std")]
+    fn assert_guarded_rows(
+        kernel: crate::galois_8::codegen::SelectedEncodeKernel,
+        data_count: usize,
+        parity_count: usize,
+    ) {
+        let rows: Vec<Vec<u8>> = (0..parity_count)
+            .map(|row| {
+                (0..data_count)
+                    .map(|input| match (row + input) % 4 {
+                        0 => 0,
+                        1 => 1,
+                        _ => (row * 17 + input * 11) as u8,
+                    })
+                    .collect()
+            })
+            .collect();
+        let row_views: Vec<&[u8]> = rows.iter().map(Vec::as_slice).collect();
+        for len in (0..=129).chain([255, 256, 257, 65536]) {
+            let data: Vec<Vec<u8>> = (0..data_count)
+                .map(|input| (0..len + 2).map(|i| (input * 41 + i * 13) as u8).collect())
                 .collect();
-            let row_views: Vec<&[u8]> = rows.iter().map(Vec::as_slice).collect();
-            for len in [1, 31, 32, 63, 64, 65, 65536] {
-                let data: Vec<Vec<u8>> = (0..data_count)
-                    .map(|input| (0..len + 2).map(|i| (input * 41 + i * 13) as u8).collect())
-                    .collect();
-                let data_views: Vec<&[u8]> = data.iter().map(|shard| &shard[1..1 + len]).collect();
-                let mut parity = vec![vec![0xa5; len + 2]; parity_count];
-                let mut views: Vec<&mut [u8]> = parity
-                    .iter_mut()
-                    .map(|shard| &mut shard[1..1 + len])
-                    .collect();
-                kernel
-                    .execute(&row_views, &data_views, &mut views, len)
-                    .unwrap();
-                for (row, output) in rows.iter().zip(&parity) {
-                    assert_eq!(output[0], 0xa5);
-                    assert_eq!(output[len + 1], 0xa5);
-                    for (offset, &actual) in output[1..1 + len].iter().enumerate() {
-                        let expected = row.iter().zip(&data_views).fold(0, |sum, (&c, input)| {
-                            sum ^ crate::galois_8::mul(c, input[offset])
-                        });
-                        assert_eq!(
-                            actual, expected,
-                            "avx512 shape {data_count}+{parity_count}, len {len}, offset {offset}"
-                        );
-                    }
+            let data_views: Vec<&[u8]> = data.iter().map(|shard| &shard[1..1 + len]).collect();
+            let mut parity = vec![vec![0xa5; len + 2]; parity_count];
+            let mut views: Vec<&mut [u8]> = parity
+                .iter_mut()
+                .map(|shard| &mut shard[1..1 + len])
+                .collect();
+            kernel
+                .execute(&row_views, &data_views, &mut views, len)
+                .unwrap();
+            for (row, output) in rows.iter().zip(&parity) {
+                assert_eq!(output[0], 0xa5);
+                assert_eq!(output[len + 1], 0xa5);
+                for (offset, &actual) in output[1..1 + len].iter().enumerate() {
+                    let expected = row.iter().zip(&data_views).fold(0, |sum, (&c, input)| {
+                        sum ^ crate::galois_8::mul(c, input[offset])
+                    });
+                    assert_eq!(
+                        actual, expected,
+                        "shape {data_count}+{parity_count}, len {len}, offset {offset}"
+                    );
                 }
             }
         }

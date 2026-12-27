@@ -94,26 +94,19 @@ unsafe fn rust_avx512_mul_impl<const XOR: bool>(c: u8, input: &[u8], out: &mut [
         unsafe { load_tables_avx512(low_half, high_half) };
     let nibble_mask: __m512i = _mm512_set1_epi8(0x0f);
 
-    // Round down to 64-byte boundary so all SIMD loads/stores are in-bounds.
-    let bytes_done = input.len() & !63usize;
-    let (simd_input, tail_input) = input.split_at(bytes_done);
-    let (simd_out, tail_out) = out.split_at_mut(bytes_done);
-
-    let (simd_input_chunks, []) = simd_input.as_chunks::<64>() else {
-        unreachable!("AVX-512 input is split on a 64-byte boundary");
-    };
-    let (simd_out_chunks, []) = simd_out.as_chunks_mut::<64>() else {
-        unreachable!("AVX-512 output is split on a 64-byte boundary");
-    };
-    for (input_chunk, out_chunk) in simd_input_chunks.iter().zip(simd_out_chunks.iter_mut()) {
-        // SAFETY: `as_chunks::<64>()` guarantees 64 valid bytes for load/store.
-        let input_vec = unsafe { _mm512_loadu_si512(input_chunk.as_ptr().cast()) };
+    let multiply = |input_vec| {
         let low = _mm512_and_si512(input_vec, nibble_mask);
         let high = _mm512_and_si512(_mm512_srli_epi64::<4>(input_vec), nibble_mask);
-        let product = _mm512_xor_si512(
+        _mm512_xor_si512(
             _mm512_shuffle_epi8(low_tbl, low),
             _mm512_shuffle_epi8(high_tbl, high),
-        );
+        )
+    };
+    let (inputs, tail_input) = input.as_chunks::<64>();
+    let (outputs, tail_out) = out.as_chunks_mut::<64>();
+    for (input_chunk, out_chunk) in inputs.iter().zip(outputs) {
+        // SAFETY: the unaligned load reads one complete 64-byte chunk.
+        let product = multiply(unsafe { _mm512_loadu_si512(input_chunk.as_ptr().cast()) });
         if XOR {
             // SAFETY: `as_chunks_mut::<64>()` guarantees 64 valid bytes for load/store.
             let out_vec = unsafe { _mm512_loadu_si512(out_chunk.as_ptr().cast()) };
@@ -130,11 +123,9 @@ unsafe fn rust_avx512_mul_impl<const XOR: bool>(c: u8, input: &[u8], out: &mut [
         }
     }
 
-    if XOR {
-        super::super::scalar::mul_slice_xor_pure_rust(c, tail_input, tail_out);
-    } else {
-        super::super::scalar::mul_slice_pure_rust(c, tail_input, tail_out);
-    }
+    // SAFETY: the dispatcher checked the ISA. Equal-length slices have equal
+    // remainders of fewer than 64 bytes.
+    unsafe { super::map_tail_avx512::<XOR>(c, tail_input, tail_out, multiply) };
 }
 
 #[cfg(all(

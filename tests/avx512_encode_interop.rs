@@ -3,6 +3,35 @@
 use rustfs_erasure_codec::{CodecOptions, MatrixMode, galois_8::ReedSolomon};
 
 #[test]
+fn every_byte_tail_matches_scalar_with_unaligned_slices_and_nonzero_accumulators() {
+    use rustfs_erasure_codec::galois_8::{mul, mul_slice, mul_slice_xor};
+    let input: Vec<_> = (0..=260).map(|i| (i * 173 + 11) as u8).collect();
+    for coefficient in 0..=u8::MAX {
+        for len in (0..=129).chain(192..=257) {
+            let source = &input[1..1 + len];
+            let mut expected = [0xa5; 263];
+            let mut actual = expected;
+            for (dst, &x) in expected[3..3 + len].iter_mut().zip(source) {
+                *dst = mul(coefficient, x);
+            }
+            mul_slice(coefficient, source, &mut actual[3..3 + len]);
+            assert_eq!(actual, expected, "overwrite c={coefficient}, len={len}");
+
+            actual.fill(0x5a);
+            expected[..3].fill(0x5a);
+            expected[3 + len..].fill(0x5a);
+            for byte in &mut expected[3..3 + len] {
+                *byte ^= 0x5a;
+            }
+            mul_slice_xor(coefficient, source, &mut actual[3..3 + len]);
+            assert_eq!(actual, expected, "accumulate c={coefficient}, len={len}");
+            mul_slice_xor(coefficient, source, &mut actual[3..3 + len]);
+            assert_eq!(actual, [0x5a; 263], "retry c={coefficient}, len={len}");
+        }
+    }
+}
+
+#[test]
 fn generated_encode_matches_incremental_reference_and_reconstructs() {
     for (data_count, parity_count) in [(4, 2), (10, 4), (12, 4)] {
         for mode in [

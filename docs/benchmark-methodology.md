@@ -287,6 +287,7 @@ sooner, with no inference about unrelated API paths or fleet throughput.
 cargo bench --locked --features simd-accel --bench classic_paths -- --test
 cargo bench --locked --features simd-accel --bench classic_paths -- 'classic_update/4x2/65536'
 cargo bench --locked --features simd-accel --bench classic_paths -- '^(classic_setup|progressive_parity)/'
+cargo bench --locked --features simd-accel --bench classic_paths -- '^classic_tail/'
 cargo test --locked --test codec_stress
 RSE_STRESS_ROUNDS=128 cargo test --locked --release --features "simd-accel benchmark-metrics" \
   --test codec_stress sustained_codec_stress -- --ignored --nocapture
@@ -307,6 +308,18 @@ batches of up to eight selected inputs. The mask excludes the first indicated
 number of data shards and selects all later shards. Only the first `k` selected
 shards contribute. The benchmark keeps the codec and input buffers across
 iterations and compares the result with the original encoded parity.
+
+`classic_tail` measures 10+4 GF8 encoding and recovery of one or two data
+shards. It reuses the codec and allocated shard storage. Recovery includes
+marking the slots missing and uses a warmed inverse cache. Compare lengths
+511, 512 and 513 together to distinguish a partial vector from aligned work.
+The 4 KiB and 64 KiB cases serve as aligned controls.
+
+For x86, check the detected backend before timing. To measure generated AVX2
+rows on a GFNI-capable CPU, enable only `simd-avx2` alongside the default
+features and leave `RSE_BACKEND_OVERRIDE` unset. An explicit table backend
+override disables generated rows. Use `rust-gfni-avx2` or
+`rust-gfni-avx512` with `simd-accel` to exercise the corresponding GFNI rows.
 
 `codec_stress` shares codecs across callers and reuses a separate verification
 workspace per worker. The regular test exercises short inputs. The ignored

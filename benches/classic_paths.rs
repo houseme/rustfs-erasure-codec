@@ -2,7 +2,7 @@
 mod common;
 
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
-use rustfs_erasure_codec::{CodecOptions, galois_8::ReedSolomon, galois_16};
+use rustfs_erasure_codec::{CodecOptions, ShardSlot, galois_8::ReedSolomon, galois_16};
 use std::hint::black_box;
 
 fn classic_setup(c: &mut Criterion) {
@@ -51,6 +51,35 @@ fn progressive_parity(c: &mut Criterion) {
         });
         recover();
         assert_eq!(dst[total - 1].as_ref(), Some(&shards[total - 1]));
+    }
+    group.finish();
+}
+
+fn classic_tail(c: &mut Criterion) {
+    let codec = ReedSolomon::new(10, 4).unwrap();
+    let mut group = c.benchmark_group("classic_tail");
+    for len in [31, 63, 64, 65, 511, 512, 513, 4095, 4096, 65536] {
+        let mut shards = common::make_full_shards(common::BASE_SEED, 10, 4, len);
+        codec.encode(&mut shards).unwrap();
+        group.bench_function(format!("encode/{len}"), |b| {
+            b.iter(|| codec.encode(black_box(&mut shards)).unwrap())
+        });
+        assert!(codec.verify(&shards).unwrap());
+        let mut slots: Vec<_> = shards.iter().cloned().map(ShardSlot::new_present).collect();
+        for losses in [1, 2] {
+            let mut recover = || {
+                for slot in &mut slots[..losses] {
+                    slot.mark_missing();
+                }
+                codec.reconstruct_data(black_box(&mut slots)).unwrap();
+            };
+            recover();
+            group.bench_function(format!("recover{losses}/{len}"), |b| b.iter(&mut recover));
+            for i in 0..losses {
+                assert!(slots[i].is_present());
+                assert_eq!(slots[i].as_inner(), &shards[i]);
+            }
+        }
     }
     group.finish();
 }
@@ -141,5 +170,11 @@ fn classic_paths(c: &mut Criterion) {
     }
 }
 
-criterion_group!(benches, classic_paths, classic_setup, progressive_parity);
+criterion_group!(
+    benches,
+    classic_paths,
+    classic_setup,
+    progressive_parity,
+    classic_tail
+);
 criterion_main!(benches);

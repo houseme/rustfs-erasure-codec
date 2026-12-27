@@ -1,9 +1,8 @@
 #[cfg(test)]
 extern crate alloc;
 
-// Keep the general scalar loop out of the native vector frame. It is also
-// the direct path for inputs shorter than one vector; zero/unit shortcuts are
-// shared by the four checked entries below.
+// AVX2 uses a scalar remainder. AVX-512BW handles even sub-vector slices
+// with byte masks. Both paths share the zero/unit shortcuts below.
 #[inline(never)]
 fn scalar_tail<const XOR: bool>(c: u8, input: &[u8], out: &mut [u8]) {
     assert_eq!(input.len(), out.len());
@@ -19,7 +18,7 @@ fn scalar_tail<const XOR: bool>(c: u8, input: &[u8], out: &mut [u8]) {
 }
 
 #[inline]
-fn handle_scalar_case<const XOR: bool, const WIDTH: usize>(
+fn handle_scalar_case<const XOR: bool, const MIN_LEN: usize>(
     c: u8,
     input: &[u8],
     out: &mut [u8],
@@ -44,7 +43,7 @@ fn handle_scalar_case<const XOR: bool, const WIDTH: usize>(
         }
         return true;
     }
-    if input.len() < WIDTH {
+    if input.len() < MIN_LEN {
         scalar_tail::<XOR>(c, input, out);
         return true;
     }
@@ -58,7 +57,7 @@ fn handle_scalar_case<const XOR: bool, const WIDTH: usize>(
     not(any(target_os = "android", target_os = "ios"))
 ))]
 pub(crate) fn rust_gfni_avx2_mul_slice(c: u8, input: &[u8], out: &mut [u8]) {
-    if handle_scalar_case::<false, 32>(c, input, out) {
+    if handle_scalar_case::<false, 16>(c, input, out) {
         return;
     }
     // SAFETY: reached only after runtime `is_x86_feature_detected!` confirmed GFNI and AVX2 in the
@@ -73,7 +72,7 @@ pub(crate) fn rust_gfni_avx2_mul_slice(c: u8, input: &[u8], out: &mut [u8]) {
     not(any(target_os = "android", target_os = "ios"))
 ))]
 pub(crate) fn rust_gfni_avx2_mul_slice_xor(c: u8, input: &[u8], out: &mut [u8]) {
-    if handle_scalar_case::<true, 32>(c, input, out) {
+    if handle_scalar_case::<true, 16>(c, input, out) {
         return;
     }
     // SAFETY: reached only after runtime `is_x86_feature_detected!` confirmed GFNI and AVX2 in the
@@ -88,7 +87,7 @@ pub(crate) fn rust_gfni_avx2_mul_slice_xor(c: u8, input: &[u8], out: &mut [u8]) 
     not(any(target_os = "android", target_os = "ios"))
 ))]
 pub(crate) fn rust_gfni_avx512_mul_slice(c: u8, input: &[u8], out: &mut [u8]) {
-    if handle_scalar_case::<false, 64>(c, input, out) {
+    if handle_scalar_case::<false, 1>(c, input, out) {
         return;
     }
     // SAFETY: reached only after runtime `is_x86_feature_detected!` confirmed GFNI, AVX512F and AVX512BW
@@ -103,7 +102,7 @@ pub(crate) fn rust_gfni_avx512_mul_slice(c: u8, input: &[u8], out: &mut [u8]) {
     not(any(target_os = "android", target_os = "ios"))
 ))]
 pub(crate) fn rust_gfni_avx512_mul_slice_xor(c: u8, input: &[u8], out: &mut [u8]) {
-    if handle_scalar_case::<true, 64>(c, input, out) {
+    if handle_scalar_case::<true, 1>(c, input, out) {
         return;
     }
     // SAFETY: reached only after runtime `is_x86_feature_detected!` confirmed GFNI, AVX512F and AVX512BW
@@ -120,44 +119,67 @@ pub(crate) fn rust_gfni_avx512_mul_slice_xor(c: u8, input: &[u8], out: &mut [u8]
 #[target_feature(enable = "gfni,avx2")]
 unsafe fn rust_gfni_avx2_mul_impl<const XOR: bool>(c: u8, input: &[u8], out: &mut [u8]) {
     use core::arch::x86_64::{
-        _mm256_gf2p8affine_epi64_epi8, _mm256_loadu_si256, _mm256_set1_epi64x, _mm256_storeu_si256,
-        _mm256_xor_si256,
+        _mm_gf2p8affine_epi64_epi8, _mm_loadu_si128, _mm_storeu_si128, _mm_xor_si128,
+        _mm256_castsi256_si128, _mm256_gf2p8affine_epi64_epi8, _mm256_loadu_si256,
+        _mm256_set1_epi64x, _mm256_storeu_si256, _mm256_xor_si256,
     };
 
     let matrix = _mm256_set1_epi64x(super::super::GFNI_MULTIPLY_MATRICES[c as usize]);
 
-    // Round down to 32-byte boundary so all SIMD loads/stores are in-bounds.
-    let bytes_done = input.len() & !31usize;
-    let (simd_input, tail_input) = input.split_at(bytes_done);
-    let (simd_out, tail_out) = out.split_at_mut(bytes_done);
-
-    let (simd_input_chunks, []) = simd_input.as_chunks::<32>() else {
-        unreachable!("GFNI AVX2 input is split on a 32-byte boundary");
-    };
-    let (simd_out_chunks, []) = simd_out.as_chunks_mut::<32>() else {
-        unreachable!("GFNI AVX2 output is split on a 32-byte boundary");
-    };
-    for (input_chunk, out_chunk) in simd_input_chunks.iter().zip(simd_out_chunks.iter_mut()) {
-        // SAFETY: `as_chunks::<32>()` guarantees 32 valid bytes for load/store.
-        let input_vec = unsafe { _mm256_loadu_si256(input_chunk.as_ptr().cast()) };
-        let restored = _mm256_gf2p8affine_epi64_epi8(input_vec, matrix, 0);
-        if XOR {
-            // SAFETY: `as_chunks_mut::<32>()` guarantees 32 valid bytes for load/store.
-            let out_vec = unsafe { _mm256_loadu_si256(out_chunk.as_ptr().cast()) };
-            // SAFETY: `as_chunks_mut::<32>()` guarantees 32 valid bytes for this unaligned store.
-            unsafe {
-                _mm256_storeu_si256(
-                    out_chunk.as_mut_ptr().cast(),
-                    _mm256_xor_si256(out_vec, restored),
-                )
+    let vector = |src: &[u8; 32], dst: &mut [u8; 32]| {
+        // SAFETY: each array spans one complete unaligned AVX2 vector.
+        unsafe {
+            let x = _mm256_loadu_si256(src.as_ptr().cast());
+            let product = _mm256_gf2p8affine_epi64_epi8::<0>(x, matrix);
+            let result = if XOR {
+                _mm256_xor_si256(product, _mm256_loadu_si256(dst.as_ptr().cast()))
+            } else {
+                product
             };
-        } else {
-            // SAFETY: `as_chunks_mut::<32>()` guarantees 32 valid bytes for the store.
-            unsafe { _mm256_storeu_si256(out_chunk.as_mut_ptr().cast(), restored) };
+            _mm256_storeu_si256(dst.as_mut_ptr().cast(), result);
         }
+    };
+    let (inputs, tail_input) = input.as_chunks::<32>();
+    let (outputs, tail_out) = out[..input.len()].as_chunks_mut::<32>();
+    // Process pairs independently, leaving at most one complete vector.
+    let (pairs, last) = inputs.as_chunks::<2>();
+    let (destinations, remaining) = outputs.as_chunks_mut::<2>();
+    for ([a, b], [x, y]) in pairs.iter().zip(destinations) {
+        vector(a, x);
+        vector(b, y);
+    }
+    if let ([src], [dst]) = (last, remaining) {
+        vector(src, dst);
     }
 
-    if !tail_input.is_empty() {
+    if tail_input.is_empty() {
+        return;
+    }
+    // GFNI also has a 128-bit form. Consume up to one half-vector without
+    // overlapping an earlier XOR or requiring AVX-512 byte masking.
+    let (tail_input, tail_out) = if tail_input.len() >= 16 {
+        let (src, rest) = tail_input.split_at(16);
+        let (dst, remaining) = tail_out.split_at_mut(16);
+        // SAFETY: both prefixes contain exactly 16 bytes and the dispatcher
+        // checked GFNI. The unaligned accesses stay within these prefixes.
+        unsafe {
+            let x = _mm_loadu_si128(src.as_ptr().cast());
+            let product = _mm_gf2p8affine_epi64_epi8::<0>(x, _mm256_castsi256_si128(matrix));
+            let result = if XOR {
+                _mm_xor_si128(product, _mm_loadu_si128(dst.as_ptr().cast()))
+            } else {
+                product
+            };
+            _mm_storeu_si128(dst.as_mut_ptr().cast(), result);
+        }
+        (rest, remaining)
+    } else {
+        (tail_input, tail_out)
+    };
+    if let [byte] = tail_input {
+        let product = super::super::mul(c, *byte);
+        tail_out[0] = if XOR { tail_out[0] ^ product } else { product };
+    } else if !tail_input.is_empty() {
         scalar_tail::<XOR>(c, tail_input, tail_out);
     }
 }
@@ -177,18 +199,9 @@ unsafe fn rust_gfni_avx512_mul_impl<const XOR: bool>(c: u8, input: &[u8], out: &
 
     let matrix = _mm512_set1_epi64(super::super::GFNI_MULTIPLY_MATRICES[c as usize]);
 
-    // Round down to 64-byte boundary so all SIMD loads/stores are in-bounds.
-    let bytes_done = input.len() & !63usize;
-    let (simd_input, tail_input) = input.split_at(bytes_done);
-    let (simd_out, tail_out) = out.split_at_mut(bytes_done);
-
-    let (simd_input_chunks, []) = simd_input.as_chunks::<64>() else {
-        unreachable!("GFNI AVX-512 input is split on a 64-byte boundary");
-    };
-    let (simd_out_chunks, []) = simd_out.as_chunks_mut::<64>() else {
-        unreachable!("GFNI AVX-512 output is split on a 64-byte boundary");
-    };
-    for (input_chunk, out_chunk) in simd_input_chunks.iter().zip(simd_out_chunks.iter_mut()) {
+    let (inputs, tail_input) = input.as_chunks::<64>();
+    let (outputs, tail_out) = out.as_chunks_mut::<64>();
+    for (input_chunk, out_chunk) in inputs.iter().zip(outputs) {
         // SAFETY: `as_chunks::<64>()` guarantees 64 valid bytes for load/store.
         let input_vec = unsafe { _mm512_loadu_si512(input_chunk.as_ptr().cast()) };
         let restored = _mm512_gf2p8affine_epi64_epi8::<0>(input_vec, matrix);
@@ -208,9 +221,13 @@ unsafe fn rust_gfni_avx512_mul_impl<const XOR: bool>(c: u8, input: &[u8], out: &
         }
     }
 
-    if !tail_input.is_empty() {
-        scalar_tail::<XOR>(c, tail_input, tail_out);
-    }
+    // SAFETY: selection established GFNI and AVX-512F/BW. The checked slice
+    // lengths give matching partial vectors, including sub-64-byte inputs.
+    unsafe {
+        super::map_tail_avx512::<XOR>(c, tail_input, tail_out, |x| {
+            _mm512_gf2p8affine_epi64_epi8::<0>(x, matrix)
+        })
+    };
 }
 
 // Within each 128-bit lane, keep eight X coordinates followed by eight
@@ -614,10 +631,10 @@ mod tests {
                 }
             }
         }
-        check::<false, 32>();
-        check::<true, 32>();
-        check::<false, 64>();
-        check::<true, 64>();
+        check::<false, 16>();
+        check::<true, 16>();
+        check::<false, 1>();
+        check::<true, 1>();
         std::println!("GFNI_SCALAR_ENTRY_CONTRACT_EXECUTED");
     }
 
